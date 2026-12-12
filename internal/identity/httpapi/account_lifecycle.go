@@ -1,0 +1,310 @@
+package httpapi
+
+import (
+	"context"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/atrium-platform/atrium/internal/domain/events"
+	"github.com/atrium-platform/atrium/internal/identity/auth"
+	"github.com/atrium-platform/atrium/internal/identity/store"
+	"github.com/atrium-platform/atrium/internal/platform"
+	"github.com/atrium-platform/atrium/internal/platform/id"
+)
+
+const publicCSRFCookie = "atrium_public_csrf"
+
+type accountPageData struct {
+	Title       string
+	Tenant      string
+	Username    string
+	Email       string
+	DisplayName string
+	Token       string
+	CSRF        string
+	Message     string
+	Error       string
+	Disabled    bool
+}
+
+func (s *Server) publicCSRF(w http.ResponseWriter) string {
+	nonce := randomNonce()
+	http.SetCookie(w, &http.Cookie{
+		Name: publicCSRFCookie, Value: s.signedValue(nonce), Path: "/",
+		HttpOnly: true, Secure: !s.cfg.InsecureHTTP, SameSite: http.SameSiteLaxMode, MaxAge: 900,
+	})
+	return s.signedValue(nonce)
+}
+
+func (s *Server) verifyPublicCSRF(r *http.Request, submitted string) bool {
+	cookie, err := r.Cookie(publicCSRFCookie)
+	if err != nil || submitted == "" {
+		return false
+	}
+	if _, ok := s.verifySignedValue(cookie.Value); !ok {
+		return false
+	}
+	return subtleEqual(cookie.Value, submitted)
+}
+
+func (s *Server) registrationTenant(ctx context.Context) (*store.Tenant, bool) {
+	if strings.TrimSpace(s.cfg.RegistrationTenant) == "" {
+		return nil, false
+	}
+	tenant, err := s.st.TenantBySlug(ctx, s.cfg.RegistrationTenant)
+	if err != nil {
+		return nil, false
+	}
+	return tenant, true
+}
+
+func (s *Server) renderAccountPage(w http.ResponseWriter, status int, name string, data accountPageData) {
+	s.console.Render(w, status, name, data)
+}
+
+func (s *Server) registerPage(w http.ResponseWriter, r *http.Request) {
+	tenant, ok := s.registrationTenant(r.Context())
+	if !ok {
+		s.renderAccountPage(w, http.StatusNotFound, "auth_message", accountPageData{Title: "注册", Message: "当前部署未开放自助注册。"})
+		return
+	}
+	s.renderAccountPage(w, http.StatusOK, "register", accountPageData{
+		Title: "创建账号", Tenant: tenant.Name, CSRF: s.publicCSRF(w),
+		Disabled: s.mailer == nil,
+	})
+}
+
+func (s *Server) registerSubmit(w http.ResponseWriter, r *http.Request) {
+	tenant, ok := s.registrationTenant(r.Context())
+	if !ok {
+		s.renderAccountPage(w, http.StatusNotFound, "auth_message", accountPageData{Title: "注册", Message: "当前部署未开放自助注册。"})
+		return
+	}
+	if !s.verifyPublicCSRF(r, r.PostFormValue("csrf")) {
+		s.renderAccountPage(w, http.StatusForbidden, "register", accountPageData{Title: "创建账号", Tenant: tenant.Name, Error: "页面已过期，请重新打开。", CSRF: s.publicCSRF(w), Disabled: s.mailer == nil})
+		return
+	}
+	username := strings.TrimSpace(r.PostFormValue("username"))
+	email := strings.TrimSpace(r.PostFormValue("email"))
+	display := strings.TrimSpace(r.PostFormValue("display_name"))
+	password := r.PostFormValue("password")
+	if username == "" || email == "" || display == "" || password == "" {
+		s.renderAccountPage(w, http.StatusBadRequest, "register", accountPageData{Title: "创建账号", Tenant: tenant.Name, Error: "所有字段均为必填。", CSRF: s.publicCSRF(w), Disabled: s.mailer == nil})
+		return
+	}
+	if s.mailer == nil {
+		s.renderAccountPage(w, http.StatusServiceUnavailable, "register", accountPageData{Title: "创建账号", Tenant: tenant.Name, Error: "邮件服务尚未配置，无法发送验证邮件。", CSRF: s.publicCSRF(w), Disabled: true})
+		return
+	}
+	policy := s.passwordPolicy()
+	if err := policy.Validate(r.Context(), auth.PasswordChange{
+		New: password, Attributes: []string{username, email, display}, Now: s.now().UTC(), Breach: s.breach,
+	}); err != nil {
+		s.renderAccountPage(w, http.StatusBadRequest, "register", accountPageData{Title: "创建账号", Tenant: tenant.Name, Error: "口令不满足策略：" + err.Error(), CSRF: s.publicCSRF(w), Disabled: false})
+		return
+	}
+	hash, err := auth.HashPassword(password)
+	if err != nil {
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	now := s.now().UTC()
+	user := &store.User{
+		ID: id.New(), TenantID: tenant.ID, Username: username, Email: email, DisplayName: display,
+		Status: "pending", PasswordHash: hash, PasswordUpdatedAt: now, CreatedAt: now, UpdatedAt: now,
+	}
+	role, err := s.st.RoleByKey(r.Context(), tenant.ID, "member")
+	if err != nil {
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	err = s.st.InTx(r.Context(), func(tx *store.Store) error {
+		if err := tx.CreateUser(r.Context(), user); err != nil {
+			return err
+		}
+		if err := tx.CreateBinding(r.Context(), &store.Binding{
+			ID: id.New(), TenantID: tenant.ID, RoleID: role.ID, RoleKey: role.Key,
+			SubjectKind: "user", SubjectID: user.ID, ScopeKind: "tenant", CreatedAt: now,
+		}); err != nil {
+			return err
+		}
+		return s.appendAudit(r.Context(), tx, r, auditInput{
+			TenantID: &tenant.ID, ActorType: "anonymous", ActorID: username,
+			Action: "identity.registration.requested", TargetType: "user", TargetID: user.ID.String(),
+			Outcome: "success",
+		})
+	})
+	if err != nil {
+		if store.IsUniqueViolation(err) {
+			s.renderAccountPage(w, http.StatusConflict, "register", accountPageData{Title: "创建账号", Tenant: tenant.Name, Error: "账号或邮箱已存在。", CSRF: s.publicCSRF(w), Disabled: false})
+			return
+		}
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	token, err := s.accountToken(r.Context(), tenant, user, "email_verification", 24*time.Hour)
+	if err != nil {
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	link := strings.TrimSuffix(s.cfg.Issuer.String(), "/") + "/verify-email?token=" + url.QueryEscape(token)
+	if err := s.mailer.SendTo(r.Context(), []string{email}, "验证你的 Atrium 账号", "打开以下链接完成邮箱验证：\n\n"+link+"\n\n链接 24 小时内有效。"); err != nil {
+		s.log.ErrorContext(r.Context(), "send verification mail", "error", err)
+		s.renderAccountPage(w, http.StatusServiceUnavailable, "auth_message", accountPageData{Title: "创建账号", Message: "账号已创建，但验证邮件发送失败，请联系管理员。"})
+		return
+	}
+	s.renderAccountPage(w, http.StatusOK, "auth_message", accountPageData{Title: "检查邮箱", Message: "验证邮件已发送，请打开邮件中的链接完成注册。"})
+}
+
+func (s *Server) verifyEmail(w http.ResponseWriter, r *http.Request) {
+	token := strings.TrimSpace(r.URL.Query().Get("token"))
+	if token == "" {
+		s.renderAccountPage(w, http.StatusBadRequest, "auth_message", accountPageData{Title: "邮箱验证", Error: "缺少验证令牌。"})
+		return
+	}
+	consumed, err := s.st.ConsumeAccountToken(r.Context(), "email_verification", hashToken(token), s.now().UTC())
+	if err != nil {
+		s.renderAccountPage(w, http.StatusBadRequest, "auth_message", accountPageData{Title: "邮箱验证", Error: "验证链接无效或已过期。"})
+		return
+	}
+	user, err := s.st.UserByID(r.Context(), consumed.UserID)
+	if err != nil {
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	now := s.now().UTC()
+	err = s.st.InTx(r.Context(), func(tx *store.Store) error {
+		if err := tx.SetUserStatus(r.Context(), user.ID, "active", now, nil); err != nil {
+			return err
+		}
+		if err := s.publish(tx, events.KindUserCreated, events.AggregateUser, user.ID, &user.TenantID, events.UserCreated{
+			UserID: user.ID, TenantID: user.TenantID, Username: user.Username, Email: user.Email, DisplayName: user.DisplayName,
+		}); err != nil {
+			return err
+		}
+		return s.appendAudit(r.Context(), tx, r, auditInput{
+			TenantID: &user.TenantID, ActorType: "anonymous", ActorID: user.Username,
+			Action: "identity.email.verified", TargetType: "user", TargetID: user.ID.String(), Outcome: "success",
+		})
+	})
+	if err != nil {
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	s.renderAccountPage(w, http.StatusOK, "auth_message", accountPageData{Title: "邮箱已验证", Message: "账号已激活，可以返回登录。"})
+}
+
+func (s *Server) accountToken(ctx context.Context, tenant *store.Tenant, user *store.User, kind string, ttl time.Duration) (string, error) {
+	token, err := randomToken()
+	if err != nil {
+		return "", err
+	}
+	now := s.now().UTC()
+	if err := s.st.CreateAccountToken(ctx, &store.AccountToken{
+		ID: id.New(), TenantID: tenant.ID, UserID: user.ID, Kind: kind,
+		TokenHash: hashToken(token), CreatedAt: now, ExpiresAt: now.Add(ttl),
+	}); err != nil {
+		return "", err
+	}
+	return token, nil
+}
+
+func (s *Server) forgotPage(w http.ResponseWriter, r *http.Request) {
+	s.renderAccountPage(w, http.StatusOK, "forgot", accountPageData{
+		Title: "找回密码", CSRF: s.publicCSRF(w), Disabled: s.mailer == nil,
+	})
+}
+
+func (s *Server) forgotSubmit(w http.ResponseWriter, r *http.Request) {
+	if !s.verifyPublicCSRF(r, r.PostFormValue("csrf")) {
+		s.renderAccountPage(w, http.StatusForbidden, "forgot", accountPageData{Title: "找回密码", Error: "页面已过期，请重新打开。", CSRF: s.publicCSRF(w)})
+		return
+	}
+	email := strings.TrimSpace(r.PostFormValue("email"))
+	tenant, ok := s.registrationTenant(r.Context())
+	if ok && s.mailer != nil && email != "" {
+		if user, err := s.st.UserByEmail(r.Context(), tenant.ID, email); err == nil && user.Status == "active" {
+			_ = s.st.InvalidateAccountTokens(r.Context(), user.ID, "password_reset", s.now().UTC())
+			if token, tokenErr := s.accountToken(r.Context(), tenant, user, "password_reset", time.Hour); tokenErr == nil {
+				link := strings.TrimSuffix(s.cfg.Issuer.String(), "/") + "/reset-password?token=" + url.QueryEscape(token)
+				if mailErr := s.mailer.SendTo(r.Context(), []string{user.Email}, "重置你的 Atrium 密码", "打开以下链接设置新密码：\n\n"+link+"\n\n链接 1 小时内有效。"); mailErr != nil {
+					s.log.ErrorContext(r.Context(), "send reset mail", "error", mailErr)
+				}
+			}
+		}
+	}
+	s.renderAccountPage(w, http.StatusOK, "auth_message", accountPageData{Title: "检查邮箱", Message: "如果该邮箱对应有效账号，重置邮件已经发送。"})
+}
+
+func (s *Server) resetPage(w http.ResponseWriter, r *http.Request) {
+	token := strings.TrimSpace(r.URL.Query().Get("token"))
+	if token == "" {
+		s.renderAccountPage(w, http.StatusBadRequest, "auth_message", accountPageData{Title: "重置密码", Error: "缺少重置令牌。"})
+		return
+	}
+	s.renderAccountPage(w, http.StatusOK, "reset", accountPageData{Title: "设置新密码", Token: token, CSRF: s.publicCSRF(w)})
+}
+
+func (s *Server) resetSubmit(w http.ResponseWriter, r *http.Request) {
+	if !s.verifyPublicCSRF(r, r.PostFormValue("csrf")) {
+		s.renderAccountPage(w, http.StatusForbidden, "reset", accountPageData{Title: "设置新密码", Token: r.PostFormValue("token"), Error: "页面已过期，请重新打开。", CSRF: s.publicCSRF(w)})
+		return
+	}
+	token := strings.TrimSpace(r.PostFormValue("token"))
+	now := s.now().UTC()
+	pending, err := s.st.AccountTokenByHash(r.Context(), "password_reset", hashToken(token), now)
+	if err != nil {
+		s.renderAccountPage(w, http.StatusBadRequest, "auth_message", accountPageData{Title: "重置密码", Error: "重置链接无效或已过期。"})
+		return
+	}
+	user, err := s.st.UserByID(r.Context(), pending.UserID)
+	if err != nil {
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	password := r.PostFormValue("password")
+	history, err := s.st.PasswordHistory(r.Context(), user.ID, s.cfg.Password.ReuseDepth+1)
+	if err != nil {
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	policy := s.passwordPolicy()
+	if err := policy.Validate(r.Context(), auth.PasswordChange{
+		New: password, Attributes: passwordAttributes(user), History: history,
+		ChangedAt: user.PasswordUpdatedAt, Now: s.now().UTC(), Breach: s.breach,
+	}); err != nil {
+		s.renderAccountPage(w, http.StatusBadRequest, "reset", accountPageData{Title: "设置新密码", Token: token, Error: "口令不满足策略：" + err.Error(), CSRF: s.publicCSRF(w)})
+		return
+	}
+	hash, err := auth.HashPassword(password)
+	if err != nil {
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	if _, err := s.st.ConsumeAccountToken(r.Context(), "password_reset", hashToken(token), now); err != nil {
+		s.renderAccountPage(w, http.StatusBadRequest, "auth_message", accountPageData{Title: "重置密码", Error: "重置链接已被使用。"})
+		return
+	}
+	err = s.st.InTx(r.Context(), func(tx *store.Store) error {
+		if err := tx.RecordPasswordChange(r.Context(), user.ID, hash, now, s.cfg.Password.ReuseDepth); err != nil {
+			return err
+		}
+		if _, err := tx.RevokeUserSessions(r.Context(), user.TenantID, user.ID, "password_reset", now); err != nil {
+			return err
+		}
+		if err := tx.RevokeRefreshByUser(r.Context(), user.TenantID, user.ID, "password_reset", now); err != nil {
+			return err
+		}
+		return s.appendAudit(r.Context(), tx, r, auditInput{
+			TenantID: &user.TenantID, ActorType: "anonymous", ActorID: user.Username,
+			Action: "identity.password.reset", TargetType: "user", TargetID: user.ID.String(), Outcome: "success",
+		})
+	})
+	if err != nil {
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	s.renderAccountPage(w, http.StatusOK, "auth_message", accountPageData{Title: "密码已更新", Message: "密码已更新，所有旧会话均已下线。可以返回登录。"})
+}

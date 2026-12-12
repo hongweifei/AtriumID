@@ -50,6 +50,7 @@ type Server struct {
 	now       func() time.Time
 	restart   chan struct{}
 	console   *consoleui.Renderer
+	mailer    *alert.Mailer
 }
 
 // New assembles the server, failing on any invalid configuration.
@@ -118,6 +119,7 @@ func New(cfg *config.Config, log *slog.Logger, st *store.Store) (*Server, error)
 		now:       time.Now,
 		restart:   make(chan struct{}, 1),
 		console:   consoleRenderer,
+		mailer:    mailer,
 	}, nil
 }
 
@@ -153,6 +155,13 @@ func (s *Server) Handler() http.Handler {
 	r.Get("/userinfo", s.userinfo)
 	r.Get("/logout", s.logout)
 	r.Post("/logout", s.logout)
+	r.Get("/register", s.registerPage)
+	r.Post("/register", s.registerSubmit)
+	r.Get("/verify-email", s.verifyEmail)
+	r.Get("/forgot-password", s.forgotPage)
+	r.Post("/forgot-password", s.forgotSubmit)
+	r.Get("/reset-password", s.resetPage)
+	r.Post("/reset-password", s.resetSubmit)
 	r.Get("/consent", s.consentPage)
 	r.Post("/consent", s.consentSubmit)
 

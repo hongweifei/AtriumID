@@ -72,7 +72,7 @@ Windows 服务器：在仓库根目录执行 `.\build-windows.ps1`，把 `dist/a
 
 一条命令完成密钥生成、数据库启动、迁移、租户与管理员创建、账号服务器启动。启用 Matrix 使用 `./up.sh matrix`，启用归档使用 `./up.sh archive`，具体字段见 `deploy/README.md`。
 
-部署完成后，浏览器打开 `https://<域名>/console/`；站点域名为 `localhost` 时使用 `https://localhost:8443/console/`。使用 `bootstrap.json` 中的租户标识与管理员账号登录管理控制台。用户、组织单元、组、角色、加密与多因素策略、OIDC 客户端、空间与审计日志都可以在控制台完成。
+配置 `ATRIUM_REGISTRATION_TENANT` 后，登录页提供自助注册与找回密码入口。部署完成后，浏览器打开 `https://<域名>/console/`；站点域名为 `localhost` 时使用 `https://localhost:8443/console/`。使用 `bootstrap.json` 中的租户标识与管理员账号登录管理控制台。用户、组织单元、组、角色、加密与多因素策略、OIDC 客户端、空间与审计日志都可以在控制台完成。
 
 本地从源码运行时，将 `ATRIUM_INSECURE_HTTP=true`、`ATRIUM_ISSUER=http://localhost:8443`，其余变量按 `.env.example` 填写；生产环境强制 TLS。
 

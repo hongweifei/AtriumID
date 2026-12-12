@@ -170,3 +170,8 @@ erDiagram
 ## 浏览器客户端
 
 Token、UserInfo、Revocation 与 Introspection 端点支持跨域请求，但只对 `ATRIUM_CORS_ORIGINS` 中精确列出的来源开放。浏览器公共客户端必须使用 PKCE，且不能保存客户端密钥。生产环境应把单页应用的回调与 API 网关地址加入该白名单，不允通配符来源。
+
+
+## 账号生命周期
+
+公开注册由 `ATRIUM_REGISTRATION_TENANT` 指定的租户承载。新账号以 `pending` 状态创建，只有在一次性邮箱验证令牌被消费后才转为 `active` 并进入 Matrix 同步流。密码重置令牌只保存哈希，单次使用，重置成功后撤销该用户的全部会话与刷新令牌。验证与重置邮件通过配置的 SMTP 通道发送。

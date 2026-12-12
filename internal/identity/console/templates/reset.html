@@ -1,0 +1,14 @@
+{{define "reset"}}<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>设置新密码 · Atrium</title><link rel="stylesheet" href="{{asset "console.css"}}"></head>
+<body><div class="login-wrap"><div class="login-card">
+<div class="login-brand"><span class="brand-mark">A</span><span class="brand-text"><strong>Atrium</strong><small>账号中心</small></span></div>
+<h1>设置新密码</h1><p class="muted">设置后所有旧会话会下线。</p>
+{{if .Error}}<div class="alert">{{.Error}}</div>{{end}}
+<form method="post" action="/reset-password">
+<input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="token" value="{{.Token}}">
+<label class="field"><span>新密码</span><input name="password" type="password" required autocomplete="new-password" autofocus></label>
+<button class="btn primary" type="submit">更新密码</button>
+</form>
+<p class="login-foot"><a href="/login">返回登录</a></p>
+</div></div></body></html>{{end}}

@@ -1,0 +1,14 @@
+{{define "forgot"}}<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>找回密码 · Atrium</title><link rel="stylesheet" href="{{asset "console.css"}}"></head>
+<body><div class="login-wrap"><div class="login-card">
+<div class="login-brand"><span class="brand-mark">A</span><span class="brand-text"><strong>Atrium</strong><small>账号中心</small></span></div>
+<h1>找回密码</h1><p class="muted">输入账号邮箱，我们会发送重置链接。</p>
+{{if .Error}}<div class="alert">{{.Error}}</div>{{end}}
+<form method="post" action="/forgot-password">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<label class="field"><span>邮箱</span><input name="email" type="email" required autocomplete="email" autofocus></label>
+<button class="btn primary" type="submit">发送重置邮件</button>
+</form>
+<p class="login-foot"><a href="/login">返回登录</a>{{if .Disabled}}<br>邮件服务未配置{{end}}</p>
+</div></div></body></html>{{end}}

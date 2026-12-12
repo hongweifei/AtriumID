@@ -33,6 +33,7 @@ type Config struct {
 	TrustedProxies        []netip.Prefix
 	CORSOrigins           []string
 	ArchivePurgeAfter     time.Duration
+	RegistrationTenant    string
 	AuditRetention        time.Duration
 	LoginFailureThreshold int
 	LoginLockDuration     time.Duration

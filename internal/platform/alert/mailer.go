@@ -42,9 +42,6 @@ func NewMailer(cfg config.SMTPConfig) (*Mailer, error) {
 	if _, err := mail.ParseAddress(cfg.From); err != nil {
 		return nil, fmt.Errorf("alert: SMTP 发件人无效：%w", err)
 	}
-	if len(cfg.Recipients) == 0 {
-		return nil, errors.New("alert: ATRIUM_SMTP_TO 不能为空")
-	}
 	for _, recipient := range cfg.Recipients {
 		if _, err := mail.ParseAddress(recipient); err != nil {
 			return nil, fmt.Errorf("alert: SMTP 收件人无效：%w", err)
@@ -69,8 +66,19 @@ func NewMailer(cfg config.SMTPConfig) (*Mailer, error) {
 	}, nil
 }
 
-// Send delivers one plain-text message to every configured recipient.
+// Send delivers one plain-text message to every configured alert recipient.
 func (m *Mailer) Send(ctx context.Context, subject, body string) error {
+	if len(m.recipients) == 0 {
+		return errors.New("alert: 没有配置收件人")
+	}
+	return m.SendTo(ctx, m.recipients, subject, body)
+}
+
+// SendTo delivers one plain-text message to explicit recipients.
+func (m *Mailer) SendTo(ctx context.Context, recipients []string, subject, body string) error {
+	if len(recipients) == 0 {
+		return errors.New("alert: 收件人不能为空")
+	}
 	address := net.JoinHostPort(m.host, fmt.Sprintf("%d", m.port))
 	dialer := &net.Dialer{Timeout: m.timeout}
 	var connection net.Conn
@@ -107,7 +115,7 @@ func (m *Mailer) Send(ctx context.Context, subject, body string) error {
 	if err := client.Mail(m.from); err != nil {
 		return fmt.Errorf("alert: SMTP MAIL FROM 失败：%w", err)
 	}
-	for _, recipient := range m.recipients {
+	for _, recipient := range recipients {
 		if err := client.Rcpt(recipient); err != nil {
 			return fmt.Errorf("alert: SMTP RCPT TO 失败：%w", err)
 		}
@@ -116,7 +124,7 @@ func (m *Mailer) Send(ctx context.Context, subject, body string) error {
 	if err != nil {
 		return fmt.Errorf("alert: SMTP DATA 失败：%w", err)
 	}
-	message := buildMessage(m.from, m.recipients, sanitizeHeader(subject), body)
+	message := buildMessage(m.from, recipients, sanitizeHeader(subject), body)
 	if _, err := writer.Write([]byte(message)); err != nil {
 		writer.Close()
 		return fmt.Errorf("alert: SMTP 写入失败：%w", err)

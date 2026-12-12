@@ -47,6 +47,7 @@ var pages = template.Must(template.New("pages").Funcs(template.FuncMap{}).Parse(
   {{end}}
   <button type="submit">继续</button>
 </form>
+<p class="muted"><a href="/forgot-password">忘记密码</a> · <a href="/register">创建账号</a> · <a href="/self-service/">自助服务</a></p>
 {{if .PasskeyAvailable}}
 <button type="button" class="secondary" id="passkey">使用通行密钥登录</button>
 <script nonce="{{.Nonce}}">
