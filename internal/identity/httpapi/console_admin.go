@@ -1,0 +1,580 @@
+package httpapi
+
+import (
+	"net/http"
+	"strings"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+
+	"github.com/atrium-platform/atrium/internal/domain/events"
+	"github.com/atrium-platform/atrium/internal/identity/policy"
+	"github.com/atrium-platform/atrium/internal/identity/store"
+	"github.com/atrium-platform/atrium/internal/platform"
+	"github.com/atrium-platform/atrium/internal/platform/audit"
+	"github.com/atrium-platform/atrium/internal/platform/id"
+)
+
+func (s *Server) consoleRequireView(w http.ResponseWriter, r *http.Request, state *consoleContext, permission string) bool {
+	if state.Permissions.Has(permission) {
+		return true
+	}
+	s.consoleForbidden(w, r, "缺少权限 "+permission)
+	return false
+}
+
+type consoleDirectoryData struct {
+	consoleView
+	Units  []store.OrgUnit
+	Groups []store.Group
+}
+
+func (s *Server) consoleDirectory(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	state := consoleFrom(ctx)
+	units, err := s.st.ListOrgUnits(ctx, state.Tenant.ID)
+	if err != nil {
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	groups, err := s.st.ListGroups(ctx, state.Tenant.ID)
+	if err != nil {
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	view := s.newConsoleView(ctx, "目录", "directory")
+	view.Notice = r.URL.Query().Get("notice")
+	s.renderConsole(w, http.StatusOK, "console_directory", consoleDirectoryData{
+		consoleView: view, Units: units, Groups: groups,
+	})
+}
+
+func (s *Server) consoleCreateOrgUnit(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	state := consoleFrom(ctx)
+	if !s.consoleMutation(w, r, state, "directory.org_unit.manage") {
+		return
+	}
+	key := strings.TrimSpace(r.PostFormValue("key"))
+	name := strings.TrimSpace(r.PostFormValue("name"))
+	if key == "" || name == "" {
+		s.consoleForbidden(w, r, "组织单元标识与名称均为必填")
+		return
+	}
+	path := "/" + key
+	var parentID *uuid.UUID
+	if parentKey := r.PostFormValue("parent"); parentKey != "" {
+		parent, err := s.st.OrgUnitByKey(ctx, state.Tenant.ID, parentKey)
+		if err != nil {
+			s.consoleForbidden(w, r, "上级组织单元不存在")
+			return
+		}
+		parentID = &parent.ID
+		path = parent.Path + "/" + key
+	}
+	now := s.now().UTC()
+	unit := &store.OrgUnit{
+		ID: id.New(), TenantID: state.Tenant.ID, ParentID: parentID,
+		Key: key, Name: name, Path: path, CreatedAt: now,
+	}
+	err := s.st.InTx(ctx, func(tx *store.Store) error {
+		if err := tx.CreateOrgUnit(ctx, unit); err != nil {
+			return err
+		}
+		return s.appendAudit(ctx, tx, r, auditInput{
+			TenantID: &state.Tenant.ID, ActorType: "user", ActorID: state.User.ID.String(),
+			Action: "directory.org_unit.created", TargetType: "org_unit", TargetID: unit.ID.String(),
+			Outcome: "success", Detail: map[string]any{"path": unit.Path},
+		})
+	})
+	if err != nil {
+		if store.IsUniqueViolation(err) {
+			s.consoleForbidden(w, r, "组织单元标识已存在")
+			return
+		}
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	consoleRedirect(w, r, "/console/directory", "组织单元已创建")
+}
+
+func (s *Server) consoleCreateGroup(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	state := consoleFrom(ctx)
+	if !s.consoleMutation(w, r, state, "directory.group.manage") {
+		return
+	}
+	key := strings.TrimSpace(r.PostFormValue("key"))
+	name := strings.TrimSpace(r.PostFormValue("name"))
+	if key == "" || name == "" {
+		s.consoleForbidden(w, r, "用户组标识与名称均为必填")
+		return
+	}
+	now := s.now().UTC()
+	group := &store.Group{ID: id.New(), TenantID: state.Tenant.ID, Key: key, Name: name, CreatedAt: now}
+	err := s.st.InTx(ctx, func(tx *store.Store) error {
+		if err := tx.CreateGroup(ctx, group); err != nil {
+			return err
+		}
+		return s.appendAudit(ctx, tx, r, auditInput{
+			TenantID: &state.Tenant.ID, ActorType: "user", ActorID: state.User.ID.String(),
+			Action: "directory.group.created", TargetType: "group", TargetID: group.ID.String(),
+			Outcome: "success", Detail: map[string]any{"key": group.Key},
+		})
+	})
+	if err != nil {
+		if store.IsUniqueViolation(err) {
+			s.consoleForbidden(w, r, "用户组标识已存在")
+			return
+		}
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	consoleRedirect(w, r, "/console/directory", "用户组已创建")
+}
+
+func (s *Server) consoleGroupMember(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	state := consoleFrom(ctx)
+	if !s.consoleMutation(w, r, state, "directory.group.manage") {
+		return
+	}
+	groupKey := strings.TrimSpace(r.PostFormValue("group_key"))
+	username := strings.TrimSpace(r.PostFormValue("username"))
+	action := r.PostFormValue("action")
+	group, err := s.st.GroupByKey(ctx, state.Tenant.ID, groupKey)
+	if err != nil {
+		s.consoleForbidden(w, r, "用户组不存在")
+		return
+	}
+	user, err := s.st.UserByUsername(ctx, state.Tenant.ID, username)
+	if err != nil {
+		s.consoleForbidden(w, r, "账号不存在")
+		return
+	}
+	now := s.now().UTC()
+	present := action == "add"
+	changed := false
+	err = s.st.InTx(ctx, func(tx *store.Store) error {
+		var err error
+		if present {
+			changed, err = tx.AddGroupMember(ctx, group.ID, user.ID, now)
+		} else {
+			changed, err = tx.RemoveGroupMember(ctx, group.ID, user.ID)
+		}
+		if err != nil {
+			return err
+		}
+		if err := s.appendAudit(ctx, tx, r, auditInput{
+			TenantID: &state.Tenant.ID, ActorType: "user", ActorID: state.User.ID.String(),
+			Action: "directory.group.member_changed", TargetType: "group", TargetID: group.ID.String(),
+			Outcome: "success", Detail: map[string]any{"user": username, "present": present},
+		}); err != nil {
+			return err
+		}
+		if !changed {
+			return nil
+		}
+		return s.publish(tx, events.KindGroupMemberChanged, events.AggregateGroup, group.ID, &state.Tenant.ID, events.GroupMemberChanged{
+			GroupID: group.ID, UserID: user.ID, TenantID: state.Tenant.ID, Present: present,
+		})
+	})
+	if err != nil {
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	consoleRedirect(w, r, "/console/directory", "组成员已更新")
+}
+
+type consolePoliciesData struct {
+	consoleView
+	E2EE           policy.Level
+	E2EEOptions    []string
+	MFA            policy.Requirement
+	MFAOptions     []string
+	TriggerOptions []string
+	Triggers       []string
+}
+
+func (s *Server) consolePolicies(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	state := consoleFrom(ctx)
+	if !state.Permissions.Has("policy.e2ee.read") && !state.Permissions.Has("policy.mfa.write") {
+		s.consoleForbidden(w, r, "缺少策略读取权限")
+		return
+	}
+	level, err := s.st.E2EEPolicy(ctx, state.Tenant.ID, nil)
+	if err != nil {
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	requirement, _, triggers, err := s.st.MFARequirements(ctx, state.Tenant.ID)
+	if err != nil {
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	triggerStrings := make([]string, 0, len(triggers))
+	for _, trigger := range triggers {
+		triggerStrings = append(triggerStrings, string(trigger))
+	}
+	view := s.newConsoleView(ctx, "策略", "policies")
+	view.Notice = r.URL.Query().Get("notice")
+	s.renderConsole(w, http.StatusOK, "console_policies", consolePoliciesData{
+		consoleView: view, E2EE: level,
+		E2EEOptions:    []string{string(policy.LevelRequired), string(policy.LevelAllowed), string(policy.LevelForbidden)},
+		MFA:            requirement,
+		MFAOptions:     []string{string(policy.RequirementRequired), string(policy.RequirementOptional), string(policy.RequirementDisabled)},
+		TriggerOptions: []string{string(policy.TriggerNewDevice), string(policy.TriggerGeoAnomaly), string(policy.TriggerSensitiveOp)},
+		Triggers:       triggerStrings,
+	})
+}
+
+func (s *Server) consolePutE2EE(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	state := consoleFrom(ctx)
+	if !s.consoleMutation(w, r, state, "policy.e2ee.write") {
+		return
+	}
+	level, err := policy.ParseLevel(r.PostFormValue("policy"))
+	if err != nil {
+		s.consoleForbidden(w, r, "加密策略取值无效")
+		return
+	}
+	now := s.now().UTC()
+	var previous policy.Level
+	err = s.st.InTx(ctx, func(tx *store.Store) error {
+		var err error
+		previous, err = tx.SetE2EEPolicy(ctx, state.Tenant.ID, policy.ScopeTenant, nil, level, &state.User.ID, now)
+		if err != nil {
+			return err
+		}
+		if err := s.appendAudit(ctx, tx, r, auditInput{
+			TenantID: &state.Tenant.ID, ActorType: "user", ActorID: state.User.ID.String(),
+			Action: "policy.e2ee.changed", TargetType: "tenant", TargetID: state.Tenant.ID.String(),
+			Outcome: "success", Detail: map[string]any{"previous": previous, "current": level, "scope": "tenant"},
+		}); err != nil {
+			return err
+		}
+		return s.publish(tx, events.KindE2EEPolicyChanged, events.AggregatePolicy, state.Tenant.ID, &state.Tenant.ID, events.E2EEPolicyChanged{
+			TenantID: state.Tenant.ID, ScopeKind: policy.ScopeTenant, Previous: string(previous),
+			Current: string(level), ActorID: state.User.ID, EffectiveAt: now,
+		})
+	})
+	if err != nil {
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	consoleRedirect(w, r, "/console/policies", "加密策略已保存")
+}
+
+func (s *Server) consolePutMFA(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	state := consoleFrom(ctx)
+	if !s.consoleMutation(w, r, state, "policy.mfa.write") {
+		return
+	}
+	requirement, err := policy.ParseRequirement(r.PostFormValue("requirement"))
+	if err != nil {
+		s.consoleForbidden(w, r, "多因素策略取值无效")
+		return
+	}
+	valid := map[string]struct{}{"new_device": {}, "geo_anomaly": {}, "sensitive_operation": {}}
+	var triggers []string
+	for _, trigger := range r.PostForm["triggers"] {
+		if _, ok := valid[trigger]; !ok {
+			s.consoleForbidden(w, r, "触发条件无效")
+			return
+		}
+		triggers = append(triggers, trigger)
+	}
+	err = s.st.InTx(ctx, func(tx *store.Store) error {
+		if err := tx.SetMFAPolicy(ctx, state.Tenant.ID, policy.ScopeTenant, nil, requirement, triggers, &state.User.ID, s.now().UTC()); err != nil {
+			return err
+		}
+		if err := s.appendAudit(ctx, tx, r, auditInput{
+			TenantID: &state.Tenant.ID, ActorType: "user", ActorID: state.User.ID.String(),
+			Action: "policy.mfa.changed", TargetType: "tenant", TargetID: state.Tenant.ID.String(),
+			Outcome: "success", Detail: map[string]any{"requirement": requirement, "triggers": triggers},
+		}); err != nil {
+			return err
+		}
+		return s.publish(tx, events.KindMFAPolicyChanged, events.AggregatePolicy, state.Tenant.ID, &state.Tenant.ID, events.MFAPolicyChanged{
+			TenantID: state.Tenant.ID, ScopeKind: policy.ScopeTenant,
+			Requirement: string(requirement), Triggers: triggers, ActorID: state.User.ID,
+		})
+	})
+	if err != nil {
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	consoleRedirect(w, r, "/console/policies", "多因素策略已保存")
+}
+
+type consoleClientsData struct {
+	consoleView
+	Clients     []store.Client
+	NewClientID string
+	NewSecret   string
+}
+
+func (s *Server) consoleClients(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	state := consoleFrom(ctx)
+	if !s.consoleRequireView(w, r, state, "oidc.client.manage") {
+		return
+	}
+	clients, err := s.st.ListClients(ctx, state.Tenant.ID)
+	if err != nil {
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	view := s.newConsoleView(ctx, "客户端", "clients")
+	view.Notice = r.URL.Query().Get("notice")
+	s.renderConsole(w, http.StatusOK, "console_clients", consoleClientsData{consoleView: view, Clients: clients})
+}
+
+func splitLines(raw string) []string {
+	var out []string
+	for _, line := range strings.Split(raw, "\n") {
+		if trimmed := strings.TrimSpace(line); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
+}
+
+func (s *Server) consoleCreateClient(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	state := consoleFrom(ctx)
+	if !s.consoleMutation(w, r, state, "oidc.client.manage") {
+		return
+	}
+	clientID := strings.TrimSpace(r.PostFormValue("client_id"))
+	redirects := splitLines(r.PostFormValue("redirect_uris"))
+	if clientID == "" || len(redirects) == 0 {
+		s.consoleForbidden(w, r, "客户端标识与至少一个回调地址为必填")
+		return
+	}
+	name := strings.TrimSpace(r.PostFormValue("name"))
+	if name == "" {
+		name = clientID
+	}
+	grantTypes := strings.Fields(r.PostFormValue("grant_types"))
+	if len(grantTypes) == 0 {
+		grantTypes = []string{"authorization_code", "refresh_token"}
+	}
+	scopes := strings.Fields(r.PostFormValue("scopes"))
+	if len(scopes) == 0 {
+		scopes = []string{"openid", "profile", "email", "offline_access"}
+	}
+	isPublic := r.PostFormValue("public") == "true"
+	client := &store.Client{
+		ID: id.New(), TenantID: state.Tenant.ID, ClientID: clientID, Name: name,
+		IsPublic: isPublic, RedirectURIs: redirects, PostLogoutRedirectURIs: []string{},
+		GrantTypes: grantTypes, Scopes: scopes, RequirePKCE: true,
+		BackchannelLogoutURI: strings.TrimSpace(r.PostFormValue("backchannel_logout_uri")),
+		CreatedAt:            s.now().UTC(),
+	}
+	secret := ""
+	if !isPublic {
+		generated, err := randomToken()
+		if err != nil {
+			platform.InternalError(w, r, s.log, err)
+			return
+		}
+		secret = generated
+		client.SecretHash = hashToken(generated)
+	}
+	err := s.st.InTx(ctx, func(tx *store.Store) error {
+		if err := tx.CreateClient(ctx, client); err != nil {
+			return err
+		}
+		return s.appendAudit(ctx, tx, r, auditInput{
+			TenantID: &state.Tenant.ID, ActorType: "user", ActorID: state.User.ID.String(),
+			Action: "oidc.client.created", TargetType: "client", TargetID: client.ClientID,
+			Outcome: "success", Detail: map[string]any{"redirect_uris": redirects, "public": isPublic},
+		})
+	})
+	if err != nil {
+		if store.IsUniqueViolation(err) {
+			s.consoleForbidden(w, r, "客户端标识已存在")
+			return
+		}
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	clients, _ := s.st.ListClients(ctx, state.Tenant.ID)
+	view := s.newConsoleView(ctx, "客户端", "clients")
+	s.renderConsole(w, http.StatusCreated, "console_clients", consoleClientsData{
+		consoleView: view, Clients: clients, NewClientID: clientID, NewSecret: secret,
+	})
+}
+
+func (s *Server) consoleDeleteClient(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	state := consoleFrom(ctx)
+	if !s.consoleMutation(w, r, state, "oidc.client.manage") {
+		return
+	}
+	clientID := chi.URLParam(r, "clientID")
+	err := s.st.InTx(ctx, func(tx *store.Store) error {
+		if err := tx.DeleteClient(ctx, state.Tenant.ID, clientID); err != nil {
+			return err
+		}
+		return s.appendAudit(ctx, tx, r, auditInput{
+			TenantID: &state.Tenant.ID, ActorType: "user", ActorID: state.User.ID.String(),
+			Action: "oidc.client.deleted", TargetType: "client", TargetID: clientID, Outcome: "success",
+		})
+	})
+	if err != nil {
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	consoleRedirect(w, r, "/console/clients", "客户端已删除")
+}
+
+type consoleSpacesData struct {
+	consoleView
+	Spaces []store.Space
+	Units  []store.OrgUnit
+}
+
+func (s *Server) consoleSpaces(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	state := consoleFrom(ctx)
+	if !s.consoleRequireView(w, r, state, "collab.space.manage") {
+		return
+	}
+	spaces, err := s.st.ListSpaces(ctx, state.Tenant.ID)
+	if err != nil {
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	units, err := s.st.ListOrgUnits(ctx, state.Tenant.ID)
+	if err != nil {
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	view := s.newConsoleView(ctx, "协作空间", "spaces")
+	view.Notice = r.URL.Query().Get("notice")
+	s.renderConsole(w, http.StatusOK, "console_spaces", consoleSpacesData{consoleView: view, Spaces: spaces, Units: units})
+}
+
+func (s *Server) consoleCreateSpace(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	state := consoleFrom(ctx)
+	if !s.consoleMutation(w, r, state, "collab.space.manage") {
+		return
+	}
+	key := strings.TrimSpace(r.PostFormValue("key"))
+	name := strings.TrimSpace(r.PostFormValue("name"))
+	if key == "" || name == "" {
+		s.consoleForbidden(w, r, "空间标识与名称均为必填")
+		return
+	}
+	level, err := s.st.E2EEPolicy(ctx, state.Tenant.ID, nil)
+	if err != nil {
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	encryption, err := policy.EncryptionContent(level, r.PostFormValue("encrypt") == "true")
+	if err != nil {
+		s.consoleForbidden(w, r, "当前租户策略禁止创建加密空间")
+		return
+	}
+	now := s.now().UTC()
+	space := &store.Space{
+		ID: id.New(), TenantID: state.Tenant.ID, Key: key, Name: name,
+		Status: "pending", Encrypted: encryption != nil, CreatedAt: now, UpdatedAt: now,
+	}
+	var bindings []store.SpaceBinding
+	for _, raw := range r.PostForm["units"] {
+		id, err := uuid.Parse(raw)
+		if err != nil {
+			s.consoleForbidden(w, r, "组织单元标识无效")
+			return
+		}
+		if _, err := s.st.OrgUnitByID(ctx, state.Tenant.ID, id); err != nil {
+			s.consoleForbidden(w, r, "组织单元不存在")
+			return
+		}
+		bindings = append(bindings, store.SpaceBinding{SpaceID: space.ID, SubjectKind: "org_unit", SubjectID: id, PowerLevel: 50})
+	}
+	err = s.st.InTx(ctx, func(tx *store.Store) error {
+		if err := tx.CreateSpace(ctx, space); err != nil {
+			return err
+		}
+		if err := tx.ReplaceSpaceBindings(ctx, space.ID, bindings); err != nil {
+			return err
+		}
+		if err := s.appendAudit(ctx, tx, r, auditInput{
+			TenantID: &state.Tenant.ID, ActorType: "user", ActorID: state.User.ID.String(),
+			Action: "collab.space.created", TargetType: "space", TargetID: space.ID.String(),
+			Outcome: "success", Detail: map[string]any{"key": key, "encrypted": encryption != nil},
+		}); err != nil {
+			return err
+		}
+		return s.publish(tx, events.KindSpaceCreated, events.AggregateSpace, space.ID, &state.Tenant.ID, events.SpaceCreated{
+			SpaceID: space.ID, TenantID: state.Tenant.ID, Key: key, Name: name,
+			EncryptRoom: encryption != nil, ActorID: state.User.ID,
+		})
+	})
+	if err != nil {
+		if store.IsUniqueViolation(err) {
+			s.consoleForbidden(w, r, "空间标识已存在")
+			return
+		}
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	consoleRedirect(w, r, "/console/spaces", "空间已创建，等待同步服务开通房间")
+}
+
+type consoleAuditData struct {
+	consoleView
+	Entries       []store.AuditEntry
+	Action        string
+	Verified      bool
+	VerifiedCount int
+	VerifyError   string
+}
+
+func (s *Server) consoleAudit(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	state := consoleFrom(ctx)
+	if !s.consoleRequireView(w, r, state, "audit.read") {
+		return
+	}
+	action := strings.TrimSpace(r.URL.Query().Get("action"))
+	entries, err := s.st.QueryAudit(ctx, store.AuditFilter{
+		TenantID: &state.Tenant.ID, ActionPrefix: action, Limit: 200,
+	})
+	if err != nil {
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	data := consoleAuditData{Entries: entries, Action: action, consoleView: s.newConsoleView(ctx, "审计", "audit")}
+	if r.URL.Query().Get("verify") == "1" {
+		window, err := s.st.AuditWindow(ctx, 1, 5000)
+		if err != nil {
+			platform.InternalError(w, r, s.log, err)
+			return
+		}
+		predecessor, err := s.st.AuditHashBefore(ctx, 1)
+		if err != nil {
+			platform.InternalError(w, r, s.log, err)
+			return
+		}
+		previous := audit.GenesisHash[:]
+		if predecessor != nil {
+			previous = predecessor
+		}
+		if err := audit.VerifyFrom(window, previous); err != nil {
+			data.VerifyError = err.Error()
+		} else {
+			data.Verified = true
+			data.VerifiedCount = len(window)
+		}
+	}
+	s.renderConsole(w, http.StatusOK, "console_audit", data)
+}

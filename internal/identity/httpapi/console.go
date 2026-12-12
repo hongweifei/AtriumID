@@ -1,0 +1,427 @@
+package httpapi
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"fmt"
+	"net/http"
+	"strings"
+
+	"github.com/google/uuid"
+
+	"github.com/atrium-platform/atrium/internal/identity/auth"
+	"github.com/atrium-platform/atrium/internal/identity/detect"
+	"github.com/atrium-platform/atrium/internal/identity/policy"
+	"github.com/atrium-platform/atrium/internal/identity/store"
+	"github.com/atrium-platform/atrium/internal/platform"
+)
+
+const consoleLoginCookie = "atrium_console_login"
+
+type consoleContext struct {
+	Session     *store.Session
+	User        *store.User
+	Tenant      *store.Tenant
+	Permissions policy.PermissionSet
+}
+
+type consoleLoginData struct {
+	consoleView
+	Tenants    []store.Tenant
+	TenantSlug string
+}
+
+type consoleContextKey struct{}
+
+func consoleFrom(ctx context.Context) *consoleContext {
+	value, _ := ctx.Value(consoleContextKey{}).(*consoleContext)
+	return value
+}
+
+type navEntry struct {
+	Key   string
+	Href  string
+	Label string
+}
+
+// consoleView is the shared frame of every console page.
+type consoleView struct {
+	Title     string
+	Active    string
+	CSRF      string
+	Notice    string
+	Error     string
+	Nav       []navEntry
+	User      *store.User
+	Tenant    *store.Tenant
+	Perms     policy.PermissionSet
+	LoginCSRF string
+}
+
+func (v consoleView) Allow(permission string) bool { return v.Perms.Has(permission) }
+
+func (s *Server) consoleNav() []navEntry {
+	return []navEntry{
+		{Key: "dashboard", Href: "/console/", Label: "总览"},
+		{Key: "users", Href: "/console/users", Label: "用户"},
+		{Key: "directory", Href: "/console/directory", Label: "目录"},
+		{Key: "policies", Href: "/console/policies", Label: "策略"},
+		{Key: "clients", Href: "/console/clients", Label: "客户端"},
+		{Key: "installation", Href: "/console/settings", Label: "安装配置"},
+		{Key: "spaces", Href: "/console/spaces", Label: "空间"},
+		{Key: "audit", Href: "/console/audit", Label: "审计"},
+	}
+}
+
+func (s *Server) newConsoleView(ctx context.Context, title, active string) consoleView {
+	state := consoleFrom(ctx)
+	view := consoleView{Title: title, Active: active}
+	if state != nil {
+		view.User = state.User
+		view.Tenant = state.Tenant
+		view.Perms = state.Permissions
+		view.CSRF = s.consoleCSRF(state.Session.ID)
+	}
+	required := map[string]string{
+		"users":        "identity.user.read",
+		"directory":    "identity.user.read",
+		"policies":     "policy.e2ee.read",
+		"clients":      "oidc.client.manage",
+		"installation": "deployment.settings.read",
+		"spaces":       "collab.space.manage",
+		"audit":        "audit.read",
+	}
+	for _, entry := range s.consoleNav() {
+		permission, restricted := required[entry.Key]
+		if !restricted || view.Perms.Has(permission) {
+			view.Nav = append(view.Nav, entry)
+		}
+	}
+	return view
+}
+
+func (s *Server) renderConsole(w http.ResponseWriter, status int, name string, data any) {
+	s.console.Render(w, status, name, data)
+}
+
+func (s *Server) consoleCSRF(sessionID uuid.UUID) string {
+	mac := hmac.New(sha256.New, s.cookieKey)
+	mac.Write([]byte("console:" + sessionID.String()))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+func (s *Server) verifyConsoleCSRF(sessionID uuid.UUID, submitted string) bool {
+	if submitted == "" {
+		return false
+	}
+	return hmac.Equal([]byte(s.consoleCSRF(sessionID)), []byte(submitted))
+}
+
+// consoleSession resolves the signed-in operator and the permissions held in the tenant.
+func (s *Server) consoleSession(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		session, err := s.currentSession(r)
+		if err != nil {
+			platform.InternalError(w, r, s.log, err)
+			return
+		}
+		if session == nil {
+			http.Redirect(w, r, "/console/login", http.StatusFound)
+			return
+		}
+		user, err := s.st.UserByID(r.Context(), session.UserID)
+		if err != nil {
+			http.Redirect(w, r, "/console/login", http.StatusFound)
+			return
+		}
+		if user.Status != "active" {
+			platform.WriteProblem(w, r, http.StatusForbidden, "forbidden", "账号当前不可用")
+			return
+		}
+		tenant, err := s.st.TenantByID(r.Context(), session.TenantID)
+		if err != nil {
+			platform.InternalError(w, r, s.log, err)
+			return
+		}
+		permissions, err := s.st.EffectivePermissions(r.Context(), tenant.ID, user.ID)
+		if err != nil {
+			platform.InternalError(w, r, s.log, err)
+			return
+		}
+		if !permissions.Has("identity.user.read") && !permissions.Has("platform.tenant.manage") {
+			s.renderConsole(w, http.StatusForbidden, "console_message", consoleView{
+				Title: "没有控制台权限",
+				Error: "当前账号没有任何目录或审计权限，请联系租户管理员分配角色。",
+			})
+			return
+		}
+		if err := s.st.TouchSession(r.Context(), session.ID, s.now().UTC(), s.now().UTC().Add(s.cfg.Session.IdleTTL)); err != nil {
+			s.log.WarnContext(r.Context(), "console session touch failed", "error", err)
+		}
+		state := &consoleContext{Session: session, User: user, Tenant: tenant, Permissions: permissions}
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), consoleContextKey{}, state)))
+	})
+}
+
+// consoleMutationsAllowed blocks privileged writes until the session satisfies the tenant MFA policy.
+func (s *Server) consoleMutationsAllowed(ctx context.Context, state *consoleContext) bool {
+	decision, err := s.mfaDecision(ctx, state.Tenant.ID, state.User.ID, policy.LoginContext{})
+	if err != nil || !decision.Required {
+		return err == nil
+	}
+	for _, method := range state.Session.AMR {
+		switch method {
+		case "otp", "hwk", "mfa", "recovery":
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) consoleLoginPage(w http.ResponseWriter, r *http.Request) {
+	if session, err := s.currentSession(r); err == nil && session != nil {
+		http.Redirect(w, r, "/console/", http.StatusFound)
+		return
+	}
+	nonce := randomNonce()
+	http.SetCookie(w, &http.Cookie{
+		Name: consoleLoginCookie, Value: s.signedValue(nonce), Path: "/console",
+		HttpOnly: true, Secure: !s.cfg.InsecureHTTP, SameSite: http.SameSiteStrictMode, MaxAge: 600,
+	})
+	s.renderConsoleLogin(w, r, http.StatusOK, consoleView{
+		Title: "管理控制台登录", LoginCSRF: s.signedValue(nonce), Tenant: nil,
+	}, "")
+}
+
+func randomNonce() string {
+	raw := make([]byte, 18)
+	if _, err := rand.Read(raw); err != nil {
+		panic(fmt.Sprintf("server: nonce entropy: %v", err))
+	}
+	return base64.RawURLEncoding.EncodeToString(raw)
+}
+
+func (s *Server) verifyLoginNonce(r *http.Request, submitted string) bool {
+	cookie, err := r.Cookie(consoleLoginCookie)
+	if err != nil {
+		return false
+	}
+	if _, ok := s.verifySignedValue(cookie.Value); !ok {
+		return false
+	}
+	return subtleEqual(cookie.Value, submitted)
+}
+
+func (s *Server) renderConsoleLogin(w http.ResponseWriter, r *http.Request, status int, view consoleView, tenantSlug string) {
+	tenants, err := s.st.LoginTenants(r.Context())
+	if err != nil {
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	s.renderConsole(w, status, "console_login", consoleLoginData{
+		consoleView: view, Tenants: tenants, TenantSlug: tenantSlug,
+	})
+}
+
+func (s *Server) consoleLoginSubmit(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		platform.WriteProblem(w, r, http.StatusBadRequest, "invalid_request", "表单无法解析")
+		return
+	}
+	tenantSlug := strings.TrimSpace(r.PostFormValue("tenant_slug"))
+	if !s.verifyLoginNonce(r, r.PostFormValue("csrf")) {
+		s.renderConsoleLogin(w, r, http.StatusForbidden, consoleView{
+			Title: "管理控制台登录", Error: "页面已过期，请重新打开登录页。", LoginCSRF: s.signedValue(randomNonce()),
+		}, tenantSlug)
+		return
+	}
+	ctx := r.Context()
+	username := strings.TrimSpace(r.PostFormValue("username"))
+	password := r.PostFormValue("password")
+	otp := strings.TrimSpace(r.PostFormValue("otp"))
+	view := consoleView{Title: "管理控制台登录", LoginCSRF: s.signedValue(randomNonce())}
+	tenant, err := s.st.TenantBySlug(ctx, tenantSlug)
+	if err != nil {
+		view.Error = "租户标识或账号不正确"
+		s.renderConsoleLogin(w, r, http.StatusUnauthorized, view, tenantSlug)
+		return
+	}
+	user, err := s.st.UserByUsername(ctx, tenant.ID, username)
+	if err != nil {
+		s.dummyVerify(password)
+		s.consoleRecordFailure(ctx, r, tenant.ID, username, uuid.Nil)
+		view.Error = "租户标识或账号不正确"
+		s.renderConsoleLogin(w, r, http.StatusUnauthorized, view, tenantSlug)
+		return
+	}
+	now := s.now().UTC()
+	if user.Status != "active" {
+		s.consoleAuditLogin(ctx, r, &tenant.ID, user.ID, username, "denied")
+		view.Error = "账号当前不可用"
+		s.renderConsoleLogin(w, r, http.StatusForbidden, view, tenantSlug)
+		return
+	}
+	if user.LockedUntil != nil && now.Before(*user.LockedUntil) {
+		view.Error = "连续失败次数过多，账号已被临时锁定"
+		s.renderConsoleLogin(w, r, http.StatusLocked, view, tenantSlug)
+		return
+	}
+	matches, err := auth.VerifyPassword(user.PasswordHash, password)
+	if err != nil {
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	if !matches {
+		s.consoleRecordFailure(ctx, r, tenant.ID, username, user.ID)
+		if _, locked, lockErr := s.st.RecordLoginFailure(ctx, user.ID, now, s.cfg.LoginFailureThreshold, s.cfg.LoginLockDuration); lockErr == nil && locked != nil {
+			view.Error = "连续失败次数过多，账号已被临时锁定"
+			s.renderConsoleLogin(w, r, http.StatusLocked, view, tenantSlug)
+			return
+		}
+		view.Error = "租户标识或账号不正确"
+		s.renderConsoleLogin(w, r, http.StatusUnauthorized, view, tenantSlug)
+		return
+	}
+	if err := s.st.ClearLoginFailures(ctx, user.ID); err != nil {
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	deviceID := s.deviceID(w, r)
+	device, err := s.detect.RecordSuccess(ctx, detect.Observation{
+		TenantID: tenant.ID, UserID: user.ID, Username: user.Username,
+		IP: s.clientIP(r), Country: s.country(r), DeviceID: deviceID, UserAgent: r.UserAgent(),
+	})
+	if err != nil {
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	decision, err := s.mfaDecision(ctx, tenant.ID, user.ID, policy.LoginContext{
+		NewDevice: device.NewDevice, UnusualLocation: device.UnusualLocation,
+	})
+	if err != nil {
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	factor, factorErr := s.st.TOTPFactor(ctx, user.ID)
+	hasTOTP := factorErr == nil && factor.ConfirmedAt != nil
+	if factorErr != nil && factorErr != store.ErrNotFound {
+		platform.InternalError(w, r, s.log, factorErr)
+		return
+	}
+	amr := []string{"pwd"}
+	if hasTOTP && (otp != "" || decision.Required) {
+		if otp == "" {
+			view.Error = "该登录需要动态验证码"
+			s.renderConsoleLogin(w, r, http.StatusUnauthorized, view, tenantSlug)
+			return
+		}
+		method, err := s.verifySecondFactor(ctx, user.ID, factor, otp)
+		if err != nil {
+			s.consoleRecordFailure(ctx, r, tenant.ID, username, user.ID)
+			view.Error = "动态验证码无效"
+			s.renderConsoleLogin(w, r, http.StatusUnauthorized, view, tenantSlug)
+			return
+		}
+		amr = append(amr, method, "mfa")
+	}
+	acr := acrPassword
+	if len(amr) > 1 {
+		acr = acrMFA
+	}
+	var session *store.Session
+	err = s.st.InTx(ctx, func(tx *store.Store) error {
+		created, err := s.newSession(ctx, tx, user, "console", amr, acr, r)
+		if err != nil {
+			return err
+		}
+		session = created
+		return s.appendAudit(ctx, tx, r, auditInput{
+			TenantID: &tenant.ID, ActorType: "user", ActorID: user.ID.String(),
+			Action: "console.login.success", TargetType: "session", TargetID: created.ID.String(),
+			Outcome: "success", Detail: map[string]any{"amr": amr},
+		})
+	})
+	if err != nil {
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	s.setSessionCookie(w, session, s.cfg.Session.IdleTTL)
+	http.Redirect(w, r, "/console/", http.StatusFound)
+}
+
+func (s *Server) consoleRecordFailure(ctx context.Context, r *http.Request, tenantID uuid.UUID, username string, userID uuid.UUID) {
+	observation := detect.Observation{TenantID: tenantID, UserID: userID, Username: username, IP: s.clientIP(r), Country: s.country(r)}
+	if err := s.detect.RecordFailure(ctx, observation, "password"); err != nil {
+		s.log.ErrorContext(ctx, "detection record failed", "error", err)
+	}
+	s.consoleAuditLogin(ctx, r, &tenantID, userID, username, "failure")
+}
+
+func (s *Server) consoleAuditLogin(ctx context.Context, r *http.Request, tenantID *uuid.UUID, userID uuid.UUID, username, outcome string) {
+	action := "console.login." + outcome
+	err := s.st.InTx(ctx, func(tx *store.Store) error {
+		return s.appendAudit(ctx, tx, r, auditInput{
+			TenantID: tenantID, ActorType: "user", ActorID: userID.String(),
+			Action: action, TargetType: "user", TargetID: username, Outcome: outcome,
+		})
+	})
+	if err != nil {
+		s.log.ErrorContext(ctx, "console login audit failed", "error", err)
+	}
+}
+
+func (s *Server) consoleLogout(w http.ResponseWriter, r *http.Request) {
+	state := consoleFrom(r.Context())
+	if state != nil {
+		if err := s.revokeSession(r.Context(), r, state.Session, "console_logout"); err != nil {
+			platform.InternalError(w, r, s.log, err)
+			return
+		}
+	}
+	s.clearSessionCookie(w)
+	http.Redirect(w, r, "/console/login", http.StatusFound)
+}
+
+type dashboardData struct {
+	consoleView
+	Stats      store.TenantStats
+	E2EE       policy.Level
+	MFA        policy.Requirement
+	Recent     []store.AuditEntry
+	MFAWarning bool
+}
+
+func (s *Server) consoleDashboard(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	state := consoleFrom(ctx)
+	stats, err := s.st.TenantStats(ctx, state.Tenant.ID)
+	if err != nil {
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	level, err := s.st.E2EEPolicy(ctx, state.Tenant.ID, nil)
+	if err != nil {
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	requirement, _, _, err := s.st.MFARequirements(ctx, state.Tenant.ID)
+	if err != nil {
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	recent, err := s.st.QueryAudit(ctx, store.AuditFilter{TenantID: &state.Tenant.ID, Limit: 10})
+	if err != nil {
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	data := dashboardData{
+		consoleView: s.newConsoleView(ctx, "总览", "dashboard"),
+		Stats:       stats, E2EE: level, MFA: requirement, Recent: recent,
+		MFAWarning: !s.consoleMutationsAllowed(ctx, state),
+	}
+	s.renderConsole(w, http.StatusOK, "console_dashboard", data)
+}

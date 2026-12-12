@@ -1,0 +1,540 @@
+package httpapi
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"fmt"
+	"net/http"
+	"strings"
+
+	"github.com/google/uuid"
+
+	"github.com/atrium-platform/atrium/internal/identity/auth"
+	"github.com/atrium-platform/atrium/internal/identity/detect"
+	"github.com/atrium-platform/atrium/internal/identity/policy"
+	"github.com/atrium-platform/atrium/internal/identity/store"
+	"github.com/atrium-platform/atrium/internal/platform"
+)
+
+const (
+	acrPassword = "urn:atrium:acr:pwd"
+	acrHardware = "urn:atrium:acr:hwk"
+	acrMFA      = "urn:atrium:acr:mfa"
+)
+
+type pageData struct {
+	Title            string
+	TenantName       string
+	ClientName       string
+	Error            string
+	Username         string
+	RID              string
+	CSRF             string
+	MFAChallenge     bool
+	PasskeyAvailable bool
+	Secret           string
+	OTPAuthURI       string
+	Message          string
+	Link             string
+	LinkText         string
+	Nonce            string
+}
+
+func nonce() string {
+	raw := make([]byte, 18)
+	if _, err := rand.Read(raw); err != nil {
+		panic(fmt.Sprintf("server: nonce entropy: %v", err))
+	}
+	return base64.RawURLEncoding.EncodeToString(raw)
+}
+
+func (s *Server) render(w http.ResponseWriter, status int, name string, data pageData) {
+	if data.Nonce == "" {
+		data.Nonce = nonce()
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Content-Security-Policy",
+		"default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-"+data.Nonce+"'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.WriteHeader(status)
+	if err := pages.ExecuteTemplate(w, name, data); err != nil {
+		s.log.Error("template render failed", "template", name, "error", err)
+	}
+}
+
+func (s *Server) renderMessage(w http.ResponseWriter, status int, title, message string) {
+	s.render(w, status, "message", pageData{Title: title, Message: message})
+}
+
+// setLoginCSRF binds the authorisation request to this browser.
+func (s *Server) setLoginCSRF(w http.ResponseWriter, rid string) string {
+	signed := s.signedValue(rid)
+	http.SetCookie(w, &http.Cookie{
+		Name:     loginCookieName,
+		Value:    signed,
+		Path:     "/login",
+		HttpOnly: true,
+		Secure:   !s.cfg.InsecureHTTP,
+		SameSite: http.SameSiteStrictMode,
+		MaxAge:   int(s.cfg.Token.AuthRequestTTL.Seconds()),
+	})
+	return signed
+}
+
+func (s *Server) verifyLoginCSRF(r *http.Request, rid, submitted string) bool {
+	cookie, err := r.Cookie(loginCookieName)
+	if err != nil {
+		return false
+	}
+	value, ok := s.verifySignedValue(cookie.Value)
+	if !ok || value != rid {
+		return false
+	}
+	return subtleEqual(cookie.Value, submitted)
+}
+
+func subtleEqual(a, b string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	var diff byte
+	for i := 0; i < len(a); i++ {
+		diff |= a[i] ^ b[i]
+	}
+	return diff == 0
+}
+
+func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
+	rid, err := uuid.Parse(r.URL.Query().Get("rid"))
+	if err != nil {
+		s.renderMessage(w, http.StatusBadRequest, "登录请求无效", "链接缺少有效的登录请求标识，请重新从应用发起登录。")
+		return
+	}
+	request, err := s.st.AuthRequestByID(r.Context(), rid)
+	if err != nil || request.ConsumedAt != nil || s.now().UTC().After(request.ExpiresAt) {
+		s.renderMessage(w, http.StatusGone, "登录请求已失效", "请重新从应用发起登录。")
+		return
+	}
+	client, err := s.st.ClientByClientID(r.Context(), request.ClientID)
+	if err != nil {
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	tenant, err := s.st.TenantByID(r.Context(), request.TenantID)
+	if err != nil {
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	s.render(w, http.StatusOK, "login", pageData{
+		Title:            "登录",
+		TenantName:       tenant.Name,
+		ClientName:       client.Name,
+		RID:              request.ID.String(),
+		CSRF:             s.setLoginCSRF(w, request.ID.String()),
+		PasskeyAvailable: true,
+	})
+}
+
+func (s *Server) loginSubmit(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		platform.WriteProblem(w, r, http.StatusBadRequest, "invalid_request", "表单无法解析")
+		return
+	}
+	ridRaw := r.PostFormValue("rid")
+	rid, err := uuid.Parse(ridRaw)
+	if err != nil || !s.verifyLoginCSRF(r, ridRaw, r.PostFormValue("csrf")) {
+		s.renderMessage(w, http.StatusForbidden, "请求已过期", "页面校验失败，请重新从应用发起登录。")
+		return
+	}
+	ctx := r.Context()
+	request, err := s.st.AuthRequestByID(ctx, rid)
+	if err != nil || request.ConsumedAt != nil || s.now().UTC().After(request.ExpiresAt) {
+		s.renderMessage(w, http.StatusGone, "登录请求已失效", "请重新从应用发起登录。")
+		return
+	}
+	client, err := s.st.ClientByClientID(ctx, request.ClientID)
+	if err != nil {
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	tenant, err := s.st.TenantByID(ctx, request.TenantID)
+	if err != nil {
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	username := strings.TrimSpace(r.PostFormValue("username"))
+	password := r.PostFormValue("password")
+	otp := strings.TrimSpace(r.PostFormValue("otp"))
+	view := pageData{
+		Title:            "登录",
+		TenantName:       tenant.Name,
+		ClientName:       client.Name,
+		Username:         username,
+		RID:              request.ID.String(),
+		CSRF:             s.setLoginCSRF(w, request.ID.String()),
+		PasskeyAvailable: true,
+	}
+	user, err := s.st.UserByUsername(ctx, request.TenantID, username)
+	if err != nil {
+		if err != store.ErrNotFound {
+			platform.InternalError(w, r, s.log, err)
+			return
+		}
+		s.dummyVerify(password)
+		s.recordLoginFailure(ctx, r, request, username, uuid.Nil, "")
+		view.Error = "账号或密码不正确"
+		view.PasskeyAvailable = false
+		s.render(w, http.StatusUnauthorized, "login", view)
+		return
+	}
+	if user.Status != "active" {
+		s.recordDeniedLogin(ctx, r, user, request, "账号状态为 "+user.Status)
+		view.Error = "账号当前不可用，请联系管理员"
+		s.render(w, http.StatusForbidden, "login", view)
+		return
+	}
+	now := s.now().UTC()
+	if user.LockedUntil != nil && now.Before(*user.LockedUntil) {
+		s.recordDeniedLogin(ctx, r, user, request, "账号处于锁定状态")
+		view.Error = "连续失败次数过多，账号已被临时锁定"
+		s.render(w, http.StatusLocked, "login", view)
+		return
+	}
+	matches, err := auth.VerifyPassword(user.PasswordHash, password)
+	if err != nil {
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	if !matches {
+		s.recordLoginFailure(ctx, r, request, username, user.ID, user.Username)
+		_, lockedUntil, lockErr := s.st.RecordLoginFailure(ctx, user.ID, now, s.cfg.LoginFailureThreshold, s.cfg.LoginLockDuration)
+		if lockErr != nil {
+			platform.InternalError(w, r, s.log, lockErr)
+			return
+		}
+		if lockedUntil != nil && now.Before(*lockedUntil) {
+			s.recordDeniedLogin(ctx, r, user, request, "账号在连续失败后锁定")
+			view.Error = "连续失败次数过多，账号已被临时锁定"
+			s.render(w, http.StatusLocked, "login", view)
+			return
+		}
+		view.Error = "账号或密码不正确"
+		s.render(w, http.StatusUnauthorized, "login", view)
+		return
+	}
+	if err := s.st.ClearLoginFailures(ctx, user.ID); err != nil {
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	deviceID := s.deviceID(w, r)
+	observation := detect.Observation{
+		TenantID:  user.TenantID,
+		UserID:    user.ID,
+		Username:  user.Username,
+		IP:        s.clientIP(r),
+		Country:   s.country(r),
+		DeviceID:  deviceID,
+		UserAgent: r.UserAgent(),
+	}
+	device, err := s.detect.RecordSuccess(ctx, observation)
+	if err != nil {
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	decision, err := s.mfaDecision(ctx, user.TenantID, user.ID, policy.LoginContext{
+		NewDevice:       device.NewDevice,
+		UnusualLocation: device.UnusualLocation,
+	})
+	if err != nil {
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	factor, factorErr := s.st.TOTPFactor(ctx, user.ID)
+	hasTOTP := factorErr == nil && factor.ConfirmedAt != nil
+	if factorErr != nil && factorErr != store.ErrNotFound {
+		platform.InternalError(w, r, s.log, factorErr)
+		return
+	}
+	credentials, err := s.st.WebAuthnCredentials(ctx, user.ID)
+	if err != nil {
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	amr := []string{"pwd"}
+	switch {
+	case decision.Required && hasTOTP:
+		if otp == "" {
+			view.MFAChallenge = true
+			view.Error = "请输入动态验证码"
+			view.PasskeyAvailable = len(credentials) > 0
+			s.render(w, http.StatusUnauthorized, "login", view)
+			return
+		}
+		method, err := s.verifySecondFactor(ctx, user.ID, factor, otp)
+		if err != nil {
+			s.recordLoginFailure(ctx, r, request, username, user.ID, user.Username)
+			view.MFAChallenge = true
+			view.Error = "动态验证码无效"
+			s.render(w, http.StatusUnauthorized, "login", view)
+			return
+		}
+		amr = append(amr, method, "mfa")
+	case decision.Required && len(credentials) > 0:
+		view.Error = "该账号要求通行密钥验证，请使用通行密钥登录"
+		s.render(w, http.StatusUnauthorized, "login", view)
+		return
+	case decision.Required:
+		if err := s.beginTOTPEnrollment(ctx, w, request, user, client, tenant, &view); err != nil {
+			platform.InternalError(w, r, s.log, err)
+			return
+		}
+		s.render(w, http.StatusOK, "enroll", view)
+		return
+	case hasTOTP && otp != "":
+		method, err := s.verifySecondFactor(ctx, user.ID, factor, otp)
+		if err != nil {
+			view.MFAChallenge = true
+			view.Error = "动态验证码无效"
+			s.render(w, http.StatusUnauthorized, "login", view)
+			return
+		}
+		amr = append(amr, method, "mfa")
+	}
+	acr := acrPassword
+	if len(amr) > 1 {
+		acr = acrMFA
+	}
+	session, err := s.completeLogin(ctx, r, user, client, request, amr, acr)
+	if err != nil {
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	s.setSessionCookie(w, session, s.cfg.Session.IdleTTL)
+	if err := s.issueAuthorization(w, r, request); err != nil {
+		platform.InternalError(w, r, s.log, err)
+	}
+}
+
+// completeLogin persists the session and attaches the subject to the authorisation request.
+func (s *Server) completeLogin(ctx context.Context, r *http.Request, user *store.User, client *store.Client, request *store.AuthRequest, amr []string, acr string) (*store.Session, error) {
+	var session *store.Session
+	err := s.st.InTx(ctx, func(tx *store.Store) error {
+		created, err := s.newSession(ctx, tx, user, client.ClientID, amr, acr, r)
+		if err != nil {
+			return err
+		}
+		session = created
+		if err := tx.SetAuthRequestUser(ctx, request.ID, user.ID, created.ID, created.AuthTime, amr, acr); err != nil {
+			return err
+		}
+		request.UserID = &user.ID
+		request.SessionID = &created.ID
+		request.AuthTime = &created.AuthTime
+		request.AMR = amr
+		request.ACR = acr
+		if err := s.appendAudit(ctx, tx, r, auditInput{
+			TenantID:   &user.TenantID,
+			ActorType:  "user",
+			ActorID:    user.ID.String(),
+			Action:     "auth.login.success",
+			TargetType: "session",
+			TargetID:   created.ID.String(),
+			Outcome:    "success",
+			Detail:     map[string]any{"amr": amr, "acr": acr, "client_id": client.ClientID},
+		}); err != nil {
+			return err
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return session, nil
+}
+
+func (s *Server) recordLoginFailure(ctx context.Context, r *http.Request, request *store.AuthRequest, username string, userID uuid.UUID, canonical string) {
+	tenantID := request.TenantID
+	observation := detect.Observation{
+		TenantID: tenantID,
+		UserID:   userID,
+		Username: username,
+		IP:       s.clientIP(r),
+		Country:  s.country(r),
+	}
+	if err := s.detect.RecordFailure(ctx, observation, "password"); err != nil {
+		s.log.ErrorContext(ctx, "detection record failed", "error", err)
+	}
+	if userID == uuid.Nil {
+		var existing uuid.UUID
+		if user, err := s.st.UserByUsername(ctx, tenantID, username); err == nil {
+			existing = user.ID
+		}
+		userID = existing
+	}
+	err := s.st.InTx(ctx, func(tx *store.Store) error {
+		return s.appendAudit(ctx, tx, r, auditInput{
+			TenantID:   &tenantID,
+			ActorType:  "user",
+			ActorID:    userID.String(),
+			Action:     "auth.login.failure",
+			TargetType: "user",
+			TargetID:   username,
+			Outcome:    "failure",
+			Detail:     map[string]any{"reason": "invalid_credentials"},
+		})
+	})
+	if err != nil {
+		s.log.ErrorContext(ctx, "audit login failure", "error", err)
+	}
+}
+
+func (s *Server) recordDeniedLogin(ctx context.Context, r *http.Request, user *store.User, request *store.AuthRequest, reason string) {
+	err := s.st.InTx(ctx, func(tx *store.Store) error {
+		return s.appendAudit(ctx, tx, r, auditInput{
+			TenantID:   &user.TenantID,
+			ActorType:  "user",
+			ActorID:    user.ID.String(),
+			Action:     "auth.login.denied",
+			TargetType: "user",
+			TargetID:   user.Username,
+			Outcome:    "denied",
+			Detail:     map[string]any{"reason": reason},
+		})
+	})
+	if err != nil {
+		s.log.ErrorContext(ctx, "audit denied login", "error", err)
+	}
+}
+
+// verifySecondFactor accepts a TOTP code or a recovery code.
+func (s *Server) verifySecondFactor(ctx context.Context, userID uuid.UUID, factor *store.TOTPFactor, candidate string) (string, error) {
+	if factor != nil {
+		secret, err := s.fields.Open(factor.SecretCiphertext, []byte(userID.String()))
+		if err != nil {
+			return "", err
+		}
+		step, err := s.totp.Validate(string(secret), candidate, s.now().UTC(), factor.LastUsedStep)
+		if err == nil {
+			if err := s.st.BumpTOTPStep(ctx, userID, step); err != nil {
+				return "", err
+			}
+			return "otp", nil
+		}
+	}
+	used, err := s.st.ConsumeRecoveryCode(ctx, userID, auth.HashRecoveryCode(candidate), s.now().UTC())
+	if err != nil {
+		return "", err
+	}
+	if !used {
+		return "", auth.ErrInvalidFactor
+	}
+	return "recovery", nil
+}
+
+// beginTOTPEnrollment provisions a secret and renders the binding form.
+func (s *Server) beginTOTPEnrollment(ctx context.Context, w http.ResponseWriter, request *store.AuthRequest, user *store.User, client *store.Client, tenant *store.Tenant, view *pageData) error {
+	secret, uri, err := s.totp.NewSecret(user.Email)
+	if err != nil {
+		return err
+	}
+	sealed, err := s.fields.Seal([]byte(secret), []byte(user.ID.String()))
+	if err != nil {
+		return err
+	}
+	if err := s.st.SetAuthRequestPendingTOTP(ctx, request.ID, sealed); err != nil {
+		return err
+	}
+	view.Secret = secret
+	view.OTPAuthURI = uri
+	view.RID = request.ID.String()
+	view.CSRF = s.setLoginCSRF(w, request.ID.String())
+	return nil
+}
+
+func (s *Server) loginEnroll(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		platform.WriteProblem(w, r, http.StatusBadRequest, "invalid_request", "表单无法解析")
+		return
+	}
+	ridRaw := r.PostFormValue("rid")
+	rid, err := uuid.Parse(ridRaw)
+	if err != nil || !s.verifyLoginCSRF(r, ridRaw, r.PostFormValue("csrf")) {
+		s.renderMessage(w, http.StatusForbidden, "请求已过期", "页面校验失败，请重新从应用发起登录。")
+		return
+	}
+	ctx := r.Context()
+	request, err := s.st.AuthRequestByID(ctx, rid)
+	if err != nil || request.UserID == nil || len(request.PendingTOTPSecret) == 0 || s.now().UTC().After(request.ExpiresAt) {
+		s.renderMessage(w, http.StatusGone, "绑定请求已失效", "请重新登录以完成绑定。")
+		return
+	}
+	user, err := s.st.UserByID(ctx, *request.UserID)
+	if err != nil {
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	client, err := s.st.ClientByClientID(ctx, request.ClientID)
+	if err != nil {
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	secret, err := s.fields.Open(request.PendingTOTPSecret, []byte(user.ID.String()))
+	if err != nil {
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	step, err := s.totp.Validate(string(secret), strings.TrimSpace(r.PostFormValue("code")), s.now().UTC(), 0)
+	if err != nil {
+		tenant, err := s.st.TenantByID(ctx, request.TenantID)
+		if err != nil {
+			platform.InternalError(w, r, s.log, err)
+			return
+		}
+		view := pageData{
+			Title:      "绑定动态验证码",
+			TenantName: tenant.Name,
+			ClientName: client.Name,
+			RID:        request.ID.String(),
+			CSRF:       s.setLoginCSRF(w, request.ID.String()),
+			Error:      "验证码不正确，请核对验证器时间后重试",
+			Secret:     string(secret),
+		}
+		s.render(w, http.StatusUnauthorized, "enroll", view)
+		return
+	}
+	err = s.st.InTx(ctx, func(tx *store.Store) error {
+		if err := tx.UpsertTOTP(ctx, user.ID, request.PendingTOTPSecret, s.now().UTC()); err != nil {
+			return err
+		}
+		if err := tx.ConfirmTOTP(ctx, user.ID, s.now().UTC()); err != nil {
+			return err
+		}
+		if err := tx.BumpTOTPStep(ctx, user.ID, step); err != nil {
+			return err
+		}
+		return s.appendAudit(ctx, tx, r, auditInput{
+			TenantID:   &user.TenantID,
+			ActorType:  "user",
+			ActorID:    user.ID.String(),
+			Action:     "mfa.totp.enrolled",
+			TargetType: "user",
+			TargetID:   user.Username,
+			Outcome:    "success",
+		})
+	})
+	if err != nil {
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	session, err := s.completeLogin(ctx, r, user, client, request, []string{"pwd", "otp", "mfa"}, acrMFA)
+	if err != nil {
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	s.setSessionCookie(w, session, s.cfg.Session.IdleTTL)
+	if err := s.issueAuthorization(w, r, request); err != nil {
+		platform.InternalError(w, r, s.log, err)
+	}
+}

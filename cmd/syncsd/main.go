@@ -10,12 +10,12 @@ import (
 	"os"
 	"time"
 
-	"github.com/atrium-platform/atrium/internal/config"
-	"github.com/atrium-platform/atrium/internal/envfile"
-	"github.com/atrium-platform/atrium/internal/matrix"
+	"github.com/atrium-platform/atrium/internal/federation/matrix"
+	syncsvc "github.com/atrium-platform/atrium/internal/federation/sync"
+	"github.com/atrium-platform/atrium/internal/identity/store"
 	"github.com/atrium-platform/atrium/internal/platform"
-	"github.com/atrium-platform/atrium/internal/store"
-	syncsvc "github.com/atrium-platform/atrium/internal/sync"
+	"github.com/atrium-platform/atrium/internal/platform/config"
+	"github.com/atrium-platform/atrium/internal/platform/envfile"
 )
 
 func main() {

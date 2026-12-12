@@ -39,7 +39,7 @@ graph LR
   ID -->|Webhook 告警| Alert[告警通道]
 ```
 
-管理控制台由 identityd 直接渲染，与服务端共用会话与权限判定，不引入独立前端构建链。页面模板、样式与脚本位于 `internal/console`，通过 `embed` 打包进服务二进制；控制台代码只负责展示，权限与业务判断留在服务端。Windows 与 Linux 都支持原生服务部署：Linux 使用 systemd 单元，Windows 使用服务管理器。服务首次启动时缺少配置，由 identityd 自身在回环 8090 提供安装向导，完成后同一进程转入账号服务器；PostgreSQL 与 Matrix homeserver 独立部署：
+管理控制台由 identityd 直接渲染，与服务端共用会话与权限判定，不引入独立前端构建链。页面模板、样式与脚本位于 `internal/identity/console`，通过 `embed` 打包进服务二进制；控制台代码只负责展示，权限与业务判断留在服务端。Windows 与 Linux 都支持原生服务部署：Linux 使用 systemd 单元，Windows 使用服务管理器。服务首次启动时缺少配置，由 identityd 自身在回环 8090 提供安装向导，完成后同一进程转入账号服务器；PostgreSQL 与 Matrix homeserver 独立部署：
 
 ```mermaid
 graph LR
@@ -127,7 +127,7 @@ sequenceDiagram
 
 ## 标识
 
-新建记录的 UUID 由 `internal/id` 使用 UUIDv7 生成：前 48 位是毫秒时间戳，其余位保持随机性。新主键近似按时间追加，降低 B 树索引随机写入与页分裂。UUIDv7 中的时间戳只用于排序，业务时间仍以数据库中的 `created_at` 等字段为准。
+新建记录的 UUID 由 `internal/platform/id` 使用 UUIDv7 生成：前 48 位是毫秒时间戳，其余位保持随机性。新主键近似按时间追加，降低 B 树索引随机写入与页分裂。UUIDv7 中的时间戳只用于排序，业务时间仍以数据库中的 `created_at` 等字段为准。
 
 ## 数据模型
 

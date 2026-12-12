@@ -1,0 +1,398 @@
+// Package httpapi exposes the account server HTTP surface: OIDC endpoints, the interactive
+// login flow, self-service operations and the administrative API.
+package httpapi
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"net/netip"
+	"strings"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+
+	"github.com/atrium-platform/atrium/internal/domain/events"
+	"github.com/atrium-platform/atrium/internal/identity/auth"
+	consoleui "github.com/atrium-platform/atrium/internal/identity/console"
+	"github.com/atrium-platform/atrium/internal/identity/detect"
+	"github.com/atrium-platform/atrium/internal/identity/oidc"
+	"github.com/atrium-platform/atrium/internal/identity/store"
+	"github.com/atrium-platform/atrium/internal/platform"
+	"github.com/atrium-platform/atrium/internal/platform/alert"
+	"github.com/atrium-platform/atrium/internal/platform/config"
+	"github.com/atrium-platform/atrium/internal/platform/crypto"
+	"github.com/atrium-platform/atrium/internal/platform/id"
+)
+
+// Server carries every dependency of the HTTP surface.
+type Server struct {
+	cfg       *config.Config
+	log       *slog.Logger
+	st        *store.Store
+	issuer    *oidc.Issuer
+	fields    *crypto.FieldCipher
+	totp      auth.TOTPEngine
+	webauthn  *auth.WebAuthnService
+	detect    *detect.Service
+	cookieKey []byte
+	dummyHash string
+	breach    auth.BreachChecker
+	now       func() time.Time
+	restart   chan struct{}
+	console   *consoleui.Renderer
+}
+
+// New assembles the server, failing on any invalid configuration.
+func New(cfg *config.Config, log *slog.Logger, st *store.Store) (*Server, error) {
+	keys, err := oidc.LoadKeyring(cfg.SigningKeyDir)
+	if err != nil {
+		return nil, err
+	}
+	if cfg.ActiveSigningKid != "" {
+		if err := keys.SetActive(cfg.ActiveSigningKid); err != nil {
+			return nil, err
+		}
+	}
+	fields, err := crypto.NewFieldCipher(cfg.FieldKey)
+	if err != nil {
+		return nil, err
+	}
+	webauthnService, err := auth.NewWebAuthnService(auth.WebAuthnConfig{
+		RPID:          cfg.WebAuthn.RPID,
+		RPDisplayName: cfg.WebAuthn.RPDisplayName,
+		RPOrigins:     cfg.WebAuthn.RPOrigins,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if cfg.Matrix.HomeserverURL == "" {
+		log.Warn("matrix homeserver URL is unset; the Matrix synchronisation link is disabled")
+	}
+	mailer, err := alert.NewMailer(cfg.SMTP)
+	if err != nil {
+		return nil, err
+	}
+	detector, err := detect.New(detect.Config{
+		State:        st,
+		AlertURL:     cfg.Alert.WebhookURL,
+		AlertSecret:  cfg.Alert.WebhookSecret,
+		AlertTimeout: cfg.Alert.Timeout,
+		Mailer:       mailer,
+		Logger:       log,
+	})
+	if err != nil {
+		return nil, err
+	}
+	issuer := oidc.NewIssuer(keys, strings.TrimSuffix(cfg.Issuer.String(), "/"), "atrium", cfg.Token.ClockSkew)
+	cookieDigest := sha256.Sum256([]byte("atrium.cookie.v1|" + cfg.FieldKey))
+	dummyHash, err := auth.HashPassword(uuid.NewString())
+	if err != nil {
+		return nil, err
+	}
+	consoleRenderer, err := consoleui.New()
+	if err != nil {
+		return nil, err
+	}
+	return &Server{
+		cfg:       cfg,
+		log:       log,
+		st:        st,
+		issuer:    issuer,
+		fields:    fields,
+		totp:      auth.TOTPEngine{Issuer: cfg.Issuer.Host, Skew: 1},
+		webauthn:  webauthnService,
+		detect:    detector,
+		cookieKey: cookieDigest[:],
+		dummyHash: dummyHash,
+		breach:    auth.NewHIBPClient(8 * time.Second),
+		now:       time.Now,
+		restart:   make(chan struct{}, 1),
+		console:   consoleRenderer,
+	}, nil
+}
+
+// RestartRequested closes when a configuration change requires a process restart.
+func (s *Server) RestartRequested() <-chan struct{} { return s.restart }
+
+func (s *Server) scheduleRestart() {
+	go func() {
+		time.Sleep(2 * time.Second)
+		select {
+		case s.restart <- struct{}{}:
+		default:
+		}
+	}()
+}
+
+// Handler builds the router.
+func (s *Server) Handler() http.Handler {
+	r := chi.NewRouter()
+	r.Use(platform.RequestID, platform.Recover(s.log), platform.AccessLog(s.log))
+	r.Get("/healthz", s.health)
+	r.Get("/.well-known/openid-configuration", s.discovery)
+	r.Get("/jwks.json", s.jwks)
+	r.Get("/authorize", s.authorize)
+	r.Get("/login", s.loginPage)
+	r.Post("/login", s.loginSubmit)
+	r.Post("/login/enroll", s.loginEnroll)
+	r.Post("/login/webauthn/begin", s.webauthnLoginBegin)
+	r.Post("/login/webauthn/finish", s.webauthnLoginFinish)
+	r.Post("/token", s.token)
+	r.Post("/introspect", s.introspect)
+	r.Post("/revoke", s.revoke)
+	r.Get("/userinfo", s.userinfo)
+	r.Get("/logout", s.logout)
+	r.Post("/logout", s.logout)
+
+	r.Handle("/console/assets/*", s.console.Assets())
+
+	r.Route("/console", func(cr chi.Router) {
+		cr.Get("/login", s.consoleLoginPage)
+		cr.Post("/login", s.consoleLoginSubmit)
+		cr.Group(func(pr chi.Router) {
+			pr.Use(s.consoleSession)
+			pr.Post("/logout", s.consoleLogout)
+			pr.Get("/", s.consoleDashboard)
+			pr.Get("/users", s.consoleUsers)
+			pr.Post("/users", s.consoleCreateUser)
+			pr.Get("/users/{userID}", s.consoleUser)
+			pr.Post("/users/{userID}/status", s.consoleUserStatus)
+			pr.Post("/users/{userID}/roles", s.consoleUserRole)
+			pr.Post("/users/{userID}/memberships", s.consoleUserMemberships)
+			pr.Post("/sessions/{sessionID}/revoke", s.consoleRevokeSession)
+			pr.Get("/directory", s.consoleDirectory)
+			pr.Post("/org-units", s.consoleCreateOrgUnit)
+			pr.Post("/groups", s.consoleCreateGroup)
+			pr.Post("/groups/members", s.consoleGroupMember)
+			pr.Get("/policies", s.consolePolicies)
+			pr.Post("/policies/e2ee", s.consolePutE2EE)
+			pr.Post("/policies/mfa", s.consolePutMFA)
+			pr.Get("/clients", s.consoleClients)
+			pr.Post("/clients", s.consoleCreateClient)
+			pr.Post("/clients/{clientID}/delete", s.consoleDeleteClient)
+			pr.Get("/spaces", s.consoleSpaces)
+			pr.Post("/spaces", s.consoleCreateSpace)
+			pr.Get("/audit", s.consoleAudit)
+			pr.Get("/settings", s.installationPage)
+			pr.Post("/settings", s.installationSave)
+			pr.Post("/settings/rollback", s.installationRollback)
+		})
+	})
+
+	r.Route("/admin/v1", func(r chi.Router) {
+		r.Use(s.adminOnly)
+		r.Post("/tenants", s.adminCreateTenant)
+		r.Get("/tenants", s.adminListTenants)
+		r.Post("/org-units", s.adminCreateOrgUnit)
+		r.Post("/groups", s.adminCreateGroup)
+		r.Post("/groups/members", s.adminChangeGroupMember)
+		r.Post("/users", s.adminCreateUser)
+		r.Get("/users", s.adminListUsers)
+		r.Get("/users/{userID}", s.adminGetUser)
+		r.Post("/users/{userID}/disable", s.adminDisableUser)
+		r.Post("/users/{userID}/activate", s.adminActivateUser)
+		r.Post("/users/{userID}/archive", s.adminArchiveUser)
+		r.Post("/users/{userID}/move", s.adminMoveUser)
+		r.Post("/users/{userID}/roles", s.adminAssignRole)
+		r.Delete("/users/{userID}/roles/{bindingID}", s.adminRemoveRole)
+		r.Get("/users/{userID}/authorization-view", s.adminAuthorizationView)
+		r.Get("/users/{userID}/permissions", s.adminUserPermissions)
+		r.Get("/users/{userID}/sessions", s.adminListSessions)
+		r.Delete("/sessions/{sessionID}", s.adminRevokeSession)
+		r.Post("/clients", s.adminCreateClient)
+		r.Get("/clients", s.adminListClients)
+		r.Delete("/clients/{clientID}", s.adminDeleteClient)
+		r.Get("/spaces", s.adminListSpaces)
+		r.Post("/spaces", s.adminCreateSpace)
+		r.Get("/e2ee/policy", s.adminGetE2EEPolicy)
+		r.Put("/e2ee/policy", s.adminPutE2EEPolicy)
+		r.Put("/mfa/policy", s.adminPutMFAPolicy)
+		r.Get("/events", s.adminEvents)
+		r.Get("/audit", s.adminAudit)
+		r.Get("/audit/verify", s.adminAuditVerify)
+		r.Post("/audit/ingest", s.adminAuditIngest)
+	})
+
+	r.Route("/self-service", func(r chi.Router) {
+		r.Use(s.sessionOnly)
+		r.Get("/", s.selfServicePage)
+		r.Get("/login-history", s.selfServiceLoginHistory)
+		r.Post("/password", s.selfServicePassword)
+		r.Get("/mfa", s.selfServiceMFAStatus)
+		r.Post("/mfa/totp/begin", s.selfServiceTOTPBegin)
+		r.Post("/mfa/totp/confirm", s.selfServiceTOTPConfirm)
+		r.Post("/mfa/totp/delete", s.selfServiceTOTPDelete)
+		r.Post("/mfa/recovery-codes", s.selfServiceRecoveryCodes)
+		r.Post("/mfa/webauthn/begin", s.selfServiceWebAuthnBegin)
+		r.Post("/mfa/webauthn/finish", s.selfServiceWebAuthnFinish)
+		r.Post("/mfa/webauthn/{credentialID}/delete", s.selfServiceWebAuthnDelete)
+		r.Post("/recovery-request", s.selfServiceRecoveryRequest)
+	})
+	return r
+}
+
+func (s *Server) health(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+	defer cancel()
+	if err := s.st.Ping(ctx); err != nil {
+		platform.WriteProblem(w, r, http.StatusServiceUnavailable, "store_unavailable", "中心存储不可达")
+		return
+	}
+	platform.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (s *Server) clientIP(r *http.Request) string {
+	addr := platform.ClientIP(r, s.cfg.TrustedProxies)
+	if !addr.IsValid() {
+		return ""
+	}
+	return addr.String()
+}
+
+func (s *Server) ipAddr(r *http.Request) *netip.Addr {
+	addr := platform.ClientIP(r, s.cfg.TrustedProxies)
+	if !addr.IsValid() {
+		return nil
+	}
+	return &addr
+}
+
+// auditInput is the mutable part of an audit entry before the chain is computed.
+type auditInput struct {
+	TenantID   *uuid.UUID
+	ActorType  string
+	ActorID    string
+	Action     string
+	TargetType string
+	TargetID   string
+	Outcome    string
+	Detail     any
+}
+
+func (s *Server) appendAudit(ctx context.Context, tx *store.Store, r *http.Request, in auditInput) error {
+	detail, err := json.Marshal(in.Detail)
+	if err != nil {
+		return fmt.Errorf("server: marshal audit detail: %w", err)
+	}
+	sourceIP := ""
+	if r != nil {
+		sourceIP = s.clientIP(r)
+	}
+	return tx.AppendAudit(ctx, &store.AuditEntry{
+		ID:         id.New(),
+		OccurredAt: s.now().UTC(),
+		TenantID:   in.TenantID,
+		ActorType:  in.ActorType,
+		ActorID:    in.ActorID,
+		Action:     in.Action,
+		TargetType: in.TargetType,
+		TargetID:   in.TargetID,
+		Outcome:    in.Outcome,
+		SourceIP:   sourceIP,
+		RequestID:  platform.RequestIDFrom(ctx),
+		Detail:     detail,
+	})
+}
+
+func (s *Server) publish(tx *store.Store, kind, aggregateType string, aggregateID uuid.UUID, tenantID *uuid.UUID, payload any) error {
+	body, err := events.Encode(payload)
+	if err != nil {
+		return fmt.Errorf("server: encode event: %w", err)
+	}
+	return tx.AppendEvent(context.Background(), &store.DomainEvent{
+		ID:            id.New(),
+		Kind:          kind,
+		TenantID:      tenantID,
+		AggregateType: aggregateType,
+		AggregateID:   aggregateID,
+		Payload:       body,
+		OccurredAt:    s.now().UTC(),
+	})
+}
+
+// signedValue returns value and its HMAC, joined by a dot.
+func (s *Server) signedValue(value string) string {
+	mac := hmac.New(sha256.New, s.cookieKey)
+	mac.Write([]byte(value))
+	return value + "." + hex.EncodeToString(mac.Sum(nil))
+}
+
+// verifySignedValue checks the HMAC of a signed value.
+func (s *Server) verifySignedValue(signed string) (string, bool) {
+	index := strings.LastIndexByte(signed, '.')
+	if index <= 0 || index == len(signed)-1 {
+		return "", false
+	}
+	value := signed[:index]
+	expected := s.signedValue(value)
+	return value, hmac.Equal([]byte(expected), []byte(signed))
+}
+
+func randomToken() (string, error) {
+	raw := make([]byte, 32)
+	if _, err := rand.Read(raw); err != nil {
+		return "", fmt.Errorf("server: entropy: %w", err)
+	}
+	return base64.RawURLEncoding.EncodeToString(raw), nil
+}
+
+func hashToken(token string) []byte {
+	sum := sha256.Sum256([]byte(token))
+	return sum[:]
+}
+
+func hasScope(scopes []string, wanted string) bool {
+	for _, scope := range scopes {
+		if scope == wanted {
+			return true
+		}
+	}
+	return false
+}
+
+func scopeString(scopes []string) string { return strings.Join(scopes, " ") }
+
+var errUnsupportedGrant = errors.New("server: unsupported grant type")
+
+// dummyVerify burns the same work as a real password check for unknown accounts.
+func (s *Server) dummyVerify(password string) {
+	_, _ = auth.VerifyPassword(s.dummyHash, password)
+}
+
+// country reads the geography asserted by a trusted edge proxy.
+func (s *Server) country(r *http.Request) string {
+	remote := r.RemoteAddr
+	if index := strings.LastIndexByte(remote, ':'); index > 0 {
+		remote = remote[:index]
+	}
+	addr, err := netip.ParseAddr(strings.Trim(remote, "[]"))
+	if err != nil {
+		return ""
+	}
+	trusted := false
+	for _, prefix := range s.cfg.TrustedProxies {
+		if prefix.Contains(addr) {
+			trusted = true
+			break
+		}
+	}
+	if !trusted {
+		return ""
+	}
+	for _, header := range []string{"X-Geo-Country", "CF-IPCountry", "X-Country-Code"} {
+		if value := strings.TrimSpace(r.Header.Get(header)); value != "" && value != "XX" && value != "T1" {
+			return strings.ToUpper(value)
+		}
+	}
+	return ""
+}

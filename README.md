@@ -9,7 +9,7 @@
 | `identityd` | `cmd/identityd` | OIDC 提供者、登录与多因素认证、自助服务、管理接口、审计链、变更流 |
 | `syncsd` | `cmd/syncsd` | 消费变更流，在 Matrix 侧创建身份、停用账号、写入房间权限与加密状态，邀请归档参与者，暴露应用服务回调与指标 |
 | `archiver` | `archiver/` | 组织可审计路径的无头客户端：加入加密房间、解密、归档、受审计的检索接口 |
-| `internal/policy` | `internal/policy` | 纯决策函数：权限并集与分级授权、多因素触发、加密策略 |
+| `internal/identity/policy` | `internal/identity/policy` | 纯决策函数：权限并集与分级授权、多因素触发、加密策略 |
 | `migrations` | `migrations` | 前向迁移：目录、凭证、令牌、策略、审计、变更流 |
 
 ## 技术选型
@@ -23,23 +23,26 @@ atrium/
   build-windows.ps1    Windows 分发包构建
   cmd/identityd        账号服务器入口
   cmd/syncsd           Matrix 同步服务入口
-  internal/auth        口令、TOTP、恢复码、WebAuthn
-  internal/audit       审计哈希链
-  internal/config      环境配置加载与校验
-  internal/console     管理后台模板、样式、脚本与渲染器
-  internal/crypto      字段级封装加密
-  internal/detect      安全事件检测与告警投递
-  internal/alert       SMTP 告警投递
-  internal/envfile     环境文件读取与合并
-  internal/events      变更流事件类型
-  internal/id          UUIDv7 标识生成
-  internal/matrix      Matrix 应用服务客户端、权限映射
-  internal/oidc        签名密钥环、令牌签发与校验
-  internal/platform    日志、HTTP 中间件、问题响应
-  internal/policy      授权、多因素与加密策略决策
-  internal/server      HTTP 端点：OIDC、登录、自助服务、管理接口
-  internal/store       PostgreSQL 数据访问
-  internal/sync        变更流消费与幂等执行
+  internal/domain/events        领域事件类型
+  internal/federation/matrix    Matrix 应用服务客户端、权限映射
+  internal/federation/sync      变更流消费与幂等执行
+  internal/identity/auth        口令、TOTP、恢复码、WebAuthn
+  internal/identity/bootstrap   首次租户与管理员初始化
+  internal/identity/console     管理后台模板、样式与渲染器
+  internal/identity/detect      安全事件检测与告警投递
+  internal/identity/httpapi     OIDC、登录、自助服务与管理接口
+  internal/identity/oidc        签名密钥环、令牌签发与校验
+  internal/identity/policy      授权、多因素与加密策略决策
+  internal/identity/store       PostgreSQL 数据访问
+  internal/platform             日志、HTTP 中间件、问题响应
+  internal/platform/alert       SMTP 告警投递
+  internal/platform/audit       审计哈希链
+  internal/platform/config      环境配置加载与校验
+  internal/platform/crypto      字段级封装加密
+  internal/platform/envfile     环境文件读取与合并
+  internal/platform/id          UUIDv7 标识生成
+  internal/setup                安装配置、数据库创建与原生服务驱动
+  internal/setup/ui             安装界面 HTML、CSS 与 JavaScript
   archiver             Rust 归档参与者
   deploy               部署清单、应用服务注册、告警规则
   docs                 架构与运维文档

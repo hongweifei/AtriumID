@@ -1,0 +1,285 @@
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Atrium 部署控制台</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <span class="mark">A</span>
+    <div>
+      <h1>Atrium 部署控制台</h1>
+      <p id="meta" class="muted">正在读取环境信息…</p>
+    </div>
+  </div>
+  <div class="status"><span id="dot" class="dot idle"></span><span id="statusText">空闲</span></div>
+</header>
+
+<main>
+  <nav class="steps" aria-label="部署步骤">
+    <div class="step active" data-step="1"><b>1</b><span>环境检查</span></div>
+    <div class="step" data-step="2"><b>2</b><span>安装选项</span></div>
+    <div class="step" data-step="3"><b>3</b><span>执行部署</span></div>
+    <div class="step" data-step="4"><b>4</b><span>完成</span></div>
+  </nav>
+
+  <section id="panel-check" class="panel">
+    <div class="panel-head">
+      <div>
+        <h2>环境检查</h2>
+        <p class="muted">确认主机具备部署条件。检查只读取本机状态，不修改任何内容。</p>
+      </div>
+      <button id="recheck" class="btn ghost">重新检查</button>
+    </div>
+    <div id="checks" class="checks"><div class="skeleton">正在检查 Docker、Compose、OpenSSL、目录与端口…</div></div>
+    <div class="actions">
+      <button id="toForm" class="btn primary" disabled>下一步：安装选项</button>
+    </div>
+  </section>
+
+  <section id="panel-form" class="panel hidden">
+    <div class="panel-head">
+      <div>
+        <h2>安装选项</h2>
+        <p class="muted">部署脚本会生成密钥、准备数据库、创建租户与管理员。所有选择都可以在部署后通过管理控制台调整。</p>
+      </div>
+      <button id="backToCheck" class="btn ghost">返回检查</button>
+    </div>
+
+    <div id="formErrors" class="errors hidden"></div>
+    <div id="existingNotice" class="notice hidden"></div>
+
+    <fieldset class="field">
+      <legend>部署方式</legend>
+      <div class="modes">
+        <label class="mode">
+          <input type="radio" name="mode" value="core" checked>
+          <span class="mode-body"><strong>标准部署</strong><small>账号服务器与 PostgreSQL，含管理控制台与自助服务。</small></span>
+        </label>
+        <label class="mode">
+          <input type="radio" name="mode" value="matrix">
+          <span class="mode-body"><strong>接入 Matrix</strong><small>增加同步服务，把组织账号映射到 Matrix 用户、房间与权限。</small></span>
+        </label>
+        <label class="mode" id="archiveMode">
+          <input type="radio" name="mode" value="archive">
+          <span class="mode-body"><strong>Matrix 与归档</strong><small>在接入 Matrix 的基础上增加组织归档参与者，提供合规检索。Windows 原生部署不包含此项。</small></span>
+        </label>
+      </div>
+    </fieldset>
+
+    <div id="windowsFields" class="hidden">
+      <div class="grid">
+        <label class="field" id="dataDirField">
+          <span>数据目录</span>
+          <input id="data_dir" name="data_dir" autocomplete="off" spellcheck="false" placeholder="/var/lib/atrium">
+          <small class="hint">配置、证书、签名密钥与日志都保存在这里；安装界面会创建 atrium 系统用户并限制访问权限。</small>
+        </label>
+      </div>
+
+      <fieldset class="field" id="databaseSimple">
+        <legend>PostgreSQL</legend>
+        <div class="grid">
+          <label class="field">
+            <span>地址</span>
+            <input id="db_host" name="db_host" value="127.0.0.1" autocomplete="off" spellcheck="false">
+          </label>
+          <label class="field">
+            <span>端口</span>
+            <input id="db_port" name="db_port" type="number" min="1" max="65535" value="5432" autocomplete="off">
+          </label>
+          <label class="field">
+            <span>管理员账号</span>
+            <input id="db_user" name="db_user" value="postgres" autocomplete="username" spellcheck="false">
+          </label>
+          <label class="field">
+            <span>管理员口令</span>
+            <input id="db_password" name="db_password" type="password" autocomplete="current-password">
+          </label>
+        </div>
+        <small class="hint">需要 PostgreSQL 12 及以上。安装程序会自动创建名为 atrium 的数据库；账号需要具备创建数据库的权限。</small>
+      </fieldset>
+
+      <label class="field hidden" id="databaseAdvanced">
+        <span>PostgreSQL 连接串</span>
+        <input id="database_url" name="database_url" autocomplete="off" spellcheck="false" placeholder="postgres://atrium:口令@127.0.0.1:5432/atrium?sslmode=disable">
+        <small class="hint">高级模式：自行指定数据库名、SSL 与其他连接参数；不会自动创建数据库。</small>
+      </label>
+
+      <div class="actions">
+        <button id="testDatabase" class="btn ghost" type="button">测试连接</button>
+        <span id="dbResult" class="muted"></span>
+      </div>
+
+      <label class="inline"><input id="database_advanced" type="checkbox"> 高级数据库配置</label>
+    </div>
+
+    <div class="grid">
+      <label class="field">
+        <span>站点域名</span>
+        <input id="domain" name="domain" autocomplete="off" spellcheck="false" placeholder="id.example.com" required>
+        <small class="hint">用于签发者与访问地址，不要填写协议或路径。</small>
+      </label>
+      <label class="field" id="matrixServerField">
+        <span>Matrix 服务器名称</span>
+        <input id="matrix_server_name" name="matrix_server_name" autocomplete="off" spellcheck="false" placeholder="matrix.id.example.com">
+        <small class="hint">留空时使用 matrix.站点域名。</small>
+      </label>
+    </div>
+
+    <fieldset class="field">
+      <legend>HTTPS 证书</legend>
+      <label class="inline"><input type="radio" name="tls_mode" value="self_signed" checked> 生成自签名证书（试用与内网）</label>
+      <label class="inline"><input type="radio" name="tls_mode" value="upload"> 使用已有证书（证书与私钥 PEM）</label>
+      <label class="inline" id="pfxOption"><input type="radio" name="tls_mode" value="pfx"> 使用 Windows 证书（PFX）</label>
+      <div id="pfxFiles" class="grid hidden">
+        <label class="field">
+          <span>PFX 文件</span>
+          <input id="tls_pfx_file" type="file" accept=".pfx,.p12">
+          <small class="hint">包含证书链与私钥的 PKCS#12 文件。</small>
+        </label>
+        <label class="field">
+          <span>PFX 口令</span>
+          <input id="tls_pfx_password" type="password" autocomplete="off">
+          <small class="hint">没有口令时留空。</small>
+        </label>
+      </div>
+      <div id="tlsFiles" class="grid hidden">
+        <label class="field">
+          <span>证书文件</span>
+          <input id="tls_cert_file" type="file" accept=".pem,.crt,.cer">
+          <small class="hint">包含完整证书链的 PEM 文本。</small>
+        </label>
+        <label class="field">
+          <span>私钥文件</span>
+          <input id="tls_key_file" type="file" accept=".pem,.key">
+          <small class="hint">未加密的 PEM 私钥。</small>
+        </label>
+      </div>
+    </fieldset>
+
+    <fieldset class="field">
+      <legend>管理员</legend>
+      <div class="grid">
+        <label class="field">
+          <span>租户标识</span>
+          <input id="tenant_slug" name="tenant_slug" value="default" autocomplete="off" spellcheck="false" required>
+        </label>
+        <label class="field">
+          <span>租户名称</span>
+          <input id="tenant_name" name="tenant_name" value="默认租户" autocomplete="off">
+        </label>
+        <label class="field">
+          <span>管理员账号</span>
+          <input id="admin_username" name="admin_username" value="admin" autocomplete="off" spellcheck="false" required>
+        </label>
+        <label class="field">
+          <span>管理员邮箱</span>
+          <input id="admin_email" name="admin_email" type="email" autocomplete="off" required>
+        </label>
+        <label class="field">
+          <span>管理员初始口令</span>
+          <input id="admin_password" name="admin_password" type="password" autocomplete="new-password" minlength="12" placeholder="留空则自动生成">
+          <small class="hint">至少 12 位，且包含大写字母、小写字母、数字、符号中的 3 类；留空时系统生成 16 位以上口令。</small>
+        </label>
+      </div>
+    </fieldset>
+
+    <fieldset id="matrixFields" class="field hidden">
+      <legend>Matrix 集成</legend>
+      <div class="grid">
+        <label class="field">
+          <span>应用服务令牌</span>
+          <input id="matrix_as_token" name="matrix_as_token" autocomplete="off" spellcheck="false">
+        </label>
+        <label class="field">
+          <span>消息服务令牌</span>
+          <input id="matrix_hs_token" name="matrix_hs_token" autocomplete="off" spellcheck="false">
+        </label>
+        <label class="field">
+          <span>OIDC 回调地址</span>
+          <input id="matrix_redirect_uri" name="matrix_redirect_uri" autocomplete="off" spellcheck="false" placeholder="https://matrix.example.com/oidc/callback">
+        </label>
+        <label class="field">
+          <span>后通道登出地址（可选）</span>
+          <input id="matrix_backchannel_uri" name="matrix_backchannel_uri" autocomplete="off" spellcheck="false">
+        </label>
+        <label class="field">
+          <span>消息服务管理员令牌（可选）</span>
+          <input id="matrix_admin_token" name="matrix_admin_token" autocomplete="off" spellcheck="false">
+        </label>
+        <label class="field" id="matrixHomeserverField">
+          <span>消息服务地址</span>
+          <input id="matrix_homeserver_url" name="matrix_homeserver_url" autocomplete="off" spellcheck="false" placeholder="http://127.0.0.1:8008">
+        </label>
+        <label class="field" id="matrixAdminURLField">
+          <span>消息服务管理地址</span>
+          <input id="matrix_admin_url" name="matrix_admin_url" autocomplete="off" spellcheck="false" placeholder="http://127.0.0.1:8008">
+        </label>
+      </div>
+      <p class="hint">两个服务令牌必须不同；部署完成后会生成可直接注册的应用服务文件。</p>
+    </fieldset>
+
+    <fieldset id="archiveFields" class="field hidden">
+      <legend>组织归档</legend>
+      <div class="grid">
+        <label class="field">
+          <span>归档账号标识</span>
+          <input id="archive_mxid" name="archive_mxid" autocomplete="off" spellcheck="false" placeholder="@archiver:matrix.example.com">
+        </label>
+        <label class="field">
+          <span>归档用户标识</span>
+          <input id="archive_user_id" name="archive_user_id" autocomplete="off" spellcheck="false" placeholder="@archiver:matrix.example.com">
+        </label>
+        <label class="field">
+          <span>归档访问令牌</span>
+          <input id="archive_access_token" name="archive_access_token" autocomplete="off" spellcheck="false">
+        </label>
+      </div>
+      <p class="hint">归档参与者以普通成员身份加入加密房间，密钥由组织运维流程保管。</p>
+    </fieldset>
+
+    <div class="actions">
+      <button id="startDeploy" class="btn primary">开始部署</button>
+      <span class="muted">执行部署并启动服务，通常需要数分钟。</span>
+    </div>
+  </section>
+
+  <section id="panel-run" class="panel hidden">
+    <div class="panel-head">
+      <div>
+        <h2 id="runTitle">正在部署</h2>
+        <p id="runStep" class="muted">准备配置…</p>
+      </div>
+      <button id="cancelDeploy" class="btn danger">取消部署</button>
+    </div>
+    <div class="bar"><div id="barFill" class="bar-fill"></div></div>
+    <pre id="log" class="log" aria-live="polite"></pre>
+    <div class="actions">
+      <button id="retryDeploy" class="btn ghost hidden">返回修改</button>
+    </div>
+  </section>
+
+  <section id="panel-done" class="panel hidden">
+    <div class="panel-head">
+      <div>
+        <h2>部署完成</h2>
+        <p class="muted">凭据只显示一次，请立即保存到密码管理器。</p>
+      </div>
+      <span class="badge ok">已完成</span>
+    </div>
+    <div id="result" class="result"></div>
+    <div class="actions">
+      <a id="openConsole" class="btn primary" href="#" target="_blank" rel="noopener">打开管理控制台</a>
+      <a id="downloadBootstrap" class="btn ghost" href="/api/bootstrap">下载 bootstrap.json</a>
+      <button id="again" class="btn ghost">再次部署</button>
+    </div>
+    <div id="nextSteps" class="next"></div>
+  </section>
+</main>
+
+<footer class="foot">本界面只监听回环地址，所有操作在本机执行。关闭页面不会中断部署。</footer>
+<script src="/app.js"></script>
+</body>
+</html>

@@ -18,14 +18,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/atrium-platform/atrium/internal/bootstrap"
-	"github.com/atrium-platform/atrium/internal/config"
-	"github.com/atrium-platform/atrium/internal/envfile"
-	"github.com/atrium-platform/atrium/internal/id"
-	"github.com/atrium-platform/atrium/internal/installer"
+	"github.com/atrium-platform/atrium/internal/identity/bootstrap"
+	"github.com/atrium-platform/atrium/internal/identity/httpapi"
+	"github.com/atrium-platform/atrium/internal/identity/store"
 	"github.com/atrium-platform/atrium/internal/platform"
-	"github.com/atrium-platform/atrium/internal/server"
-	"github.com/atrium-platform/atrium/internal/store"
+	"github.com/atrium-platform/atrium/internal/platform/config"
+	"github.com/atrium-platform/atrium/internal/platform/envfile"
+	"github.com/atrium-platform/atrium/internal/platform/id"
+	"github.com/atrium-platform/atrium/internal/setup"
 	"github.com/atrium-platform/atrium/migrations"
 )
 
@@ -113,7 +113,7 @@ func run(ctx context.Context) error {
 			return err
 		}
 	}
-	app, err := server.New(cfg, log, st)
+	app, err := httpapi.New(cfg, log, st)
 	if err != nil {
 		return err
 	}
@@ -198,8 +198,8 @@ func firstRun(ctx context.Context, envPath string) error {
 		accessToken = hex.EncodeToString(buffer)
 		slog.Warn("远程安装界面已启用，访问令牌如下", "token", accessToken)
 	}
-	wizard, err := installer.New(installer.Options{
-		Setup:       &installer.SetupOptions{EnvFile: envPath, DataDir: dataDir, BundleDir: bundleDir},
+	wizard, err := setup.New(setup.Options{
+		Setup:       &setup.SetupOptions{EnvFile: envPath, DataDir: dataDir, BundleDir: bundleDir},
 		Addr:        addr,
 		Expose:      expose,
 		AccessToken: accessToken,
@@ -211,7 +211,7 @@ func firstRun(ctx context.Context, envPath string) error {
 	}
 	runErr := make(chan error, 1)
 	go func() { runErr <- wizard.Run(ctx) }()
-	resultCh := make(chan *installer.JobResult, 1)
+	resultCh := make(chan *setup.JobResult, 1)
 	errCh := make(chan error, 1)
 	go func() {
 		result, err := wizard.WaitResult(ctx)

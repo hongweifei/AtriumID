@@ -11,7 +11,7 @@ import (
 	"path/filepath"
 	"syscall"
 
-	"github.com/atrium-platform/atrium/internal/installer"
+	"github.com/atrium-platform/atrium/internal/setup"
 )
 
 var version = "dev"
@@ -36,7 +36,7 @@ func main() {
 			bundle = filepath.Dir(executable)
 		}
 	}
-	app, err := installer.New(installer.Options{
+	app, err := setup.New(setup.Options{
 		DeployDir: absolute,
 		BundleDir: bundle,
 		Target:    *target,
