@@ -150,7 +150,7 @@ func (s *Server) registerSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	link := strings.TrimSuffix(s.cfg.Issuer.String(), "/") + "/verify-email?token=" + url.QueryEscape(token)
-	if err := s.mailer.SendTo(r.Context(), []string{email}, "验证你的 Atrium 账号", "打开以下链接完成邮箱验证：\n\n"+link+"\n\n链接 24 小时内有效。"); err != nil {
+	if err := s.mailer.SendVerification(r.Context(), email, link); err != nil {
 		s.log.ErrorContext(r.Context(), "send verification mail", "error", err)
 		s.renderAccountPage(w, http.StatusServiceUnavailable, "auth_message", accountPageData{Title: "创建账号", Message: "账号已创建，但验证邮件发送失败，请联系管理员。"})
 		return
@@ -229,7 +229,7 @@ func (s *Server) forgotSubmit(w http.ResponseWriter, r *http.Request) {
 			_ = s.st.InvalidateAccountTokens(r.Context(), user.ID, "password_reset", s.now().UTC())
 			if token, tokenErr := s.accountToken(r.Context(), tenant, user, "password_reset", time.Hour); tokenErr == nil {
 				link := strings.TrimSuffix(s.cfg.Issuer.String(), "/") + "/reset-password?token=" + url.QueryEscape(token)
-				if mailErr := s.mailer.SendTo(r.Context(), []string{user.Email}, "重置你的 Atrium 密码", "打开以下链接设置新密码：\n\n"+link+"\n\n链接 1 小时内有效。"); mailErr != nil {
+				if mailErr := s.mailer.SendPasswordReset(r.Context(), user.Email, link); mailErr != nil {
 					s.log.ErrorContext(r.Context(), "send reset mail", "error", mailErr)
 				}
 			}

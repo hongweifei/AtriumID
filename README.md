@@ -35,7 +35,7 @@ atrium/
   internal/identity/policy      授权、多因素与加密策略决策
   internal/identity/store       PostgreSQL 数据访问
   internal/platform             日志、HTTP 中间件、问题响应
-  internal/platform/alert       SMTP 告警投递
+  internal/platform/mail        交易邮件与告警邮件投递
   internal/platform/audit       审计哈希链
   internal/platform/config      环境配置加载与校验
   internal/platform/crypto      字段级封装加密

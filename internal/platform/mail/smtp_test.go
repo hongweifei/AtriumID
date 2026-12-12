@@ -1,4 +1,4 @@
-package alert
+package mail
 
 import (
 	"bufio"
@@ -12,7 +12,7 @@ import (
 	"github.com/atrium-platform/atrium/internal/platform/config"
 )
 
-func TestMailerSendsPlainMessage(t *testing.T) {
+func TestClientSendsPlainMessage(t *testing.T) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -70,14 +70,14 @@ func TestMailerSendsPlainMessage(t *testing.T) {
 			}
 		}
 	}()
-	mailer, err := NewMailer(config.SMTPConfig{
+	client, err := New(config.SMTPConfig{
 		Host: host, Port: port, Mode: "plain", From: "atrium@example.test",
 		Recipients: []string{"ops@example.test"}, Timeout: 5 * time.Second,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := mailer.Send(context.Background(), "安全告警：brute_force", "账号 alice 触发阈值"); err != nil {
+	if err := client.SendAlert(context.Background(), "安全告警：brute_force", "账号 alice 触发阈值"); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -92,8 +92,8 @@ func TestMailerSendsPlainMessage(t *testing.T) {
 	}
 }
 
-func TestMailerRejectsPlainCredentials(t *testing.T) {
-	_, err := NewMailer(config.SMTPConfig{
+func TestClientRejectsPlainCredentials(t *testing.T) {
+	_, err := New(config.SMTPConfig{
 		Host: "smtp.example.test", Port: 25, Mode: "plain", Username: "user",
 		From: "atrium@example.test", Recipients: []string{"ops@example.test"},
 	})

@@ -211,7 +211,7 @@ type mailSink struct {
 	count   int
 }
 
-func (m *mailSink) Send(_ context.Context, subject, body string) error {
+func (m *mailSink) SendAlert(_ context.Context, subject, body string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.subject = subject

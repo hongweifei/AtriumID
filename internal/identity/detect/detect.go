@@ -30,9 +30,9 @@ type State interface {
 	SetCountry(ctx context.Context, userID uuid.UUID, country string, now time.Time) error
 }
 
-// Mailer delivers alert email.
+// Mailer delivers alert email through the shared mail client.
 type Mailer interface {
-	Send(ctx context.Context, subject, body string) error
+	SendAlert(ctx context.Context, subject, body string) error
 }
 
 // Config wires detection to its state and alert channels.
@@ -239,7 +239,7 @@ func (s *Service) Alert(ctx context.Context, signal Signal) error {
 		"kind", signal.Kind, "severity", signal.Severity, "tenant", signal.TenantID,
 		"user", signal.Username, "ip", signal.IP, "count", signal.Count)
 	if s.mailer != nil {
-		if err := s.mailer.Send(ctx, "[Atrium] 安全告警："+signal.Kind, alertBody(signal)); err != nil {
+		if err := s.mailer.SendAlert(ctx, "[Atrium] 安全告警："+signal.Kind, alertBody(signal)); err != nil {
 			s.log.ErrorContext(ctx, "email alert delivery", "kind", signal.Kind, "error", err)
 		}
 	}

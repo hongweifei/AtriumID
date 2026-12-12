@@ -28,10 +28,10 @@ import (
 	"github.com/atrium-platform/atrium/internal/identity/oidc"
 	"github.com/atrium-platform/atrium/internal/identity/store"
 	"github.com/atrium-platform/atrium/internal/platform"
-	"github.com/atrium-platform/atrium/internal/platform/alert"
 	"github.com/atrium-platform/atrium/internal/platform/config"
 	"github.com/atrium-platform/atrium/internal/platform/crypto"
 	"github.com/atrium-platform/atrium/internal/platform/id"
+	"github.com/atrium-platform/atrium/internal/platform/mail"
 )
 
 // Server carries every dependency of the HTTP surface.
@@ -50,7 +50,7 @@ type Server struct {
 	now       func() time.Time
 	restart   chan struct{}
 	console   *consoleui.Renderer
-	mailer    *alert.Mailer
+	mailer    *mail.Client
 	upstream  *upstreamProvider
 }
 
@@ -80,7 +80,7 @@ func New(cfg *config.Config, log *slog.Logger, st *store.Store) (*Server, error)
 	if cfg.Matrix.HomeserverURL == "" {
 		log.Warn("matrix homeserver URL is unset; the Matrix synchronisation link is disabled")
 	}
-	mailer, err := alert.NewMailer(cfg.SMTP)
+	mailer, err := mail.New(cfg.SMTP)
 	if err != nil {
 		return nil, err
 	}
