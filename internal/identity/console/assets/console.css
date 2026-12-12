@@ -119,6 +119,8 @@ button { cursor: pointer; }
 .btn.primary, button.primary { background: var(--fg); border-color: var(--fg); color: var(--surface); }
 .btn.primary:hover, button.primary:hover { opacity: .88; }
 .btn.secondary, button.secondary { background: transparent; }
+.provider-buttons { display: grid; gap: 8px; margin-top: 12px; }
+.provider-buttons .btn { display: block; text-align: center; }
 .btn.danger, button.danger { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 35%, var(--line)); background: transparent; }
 .btn.danger:hover, button.danger:hover { background: var(--danger-2); }
 .btn.ghost { background: transparent; border-color: transparent; color: var(--muted); }

@@ -30,8 +30,7 @@ type pageData struct {
 	CSRF             string
 	MFAChallenge     bool
 	PasskeyAvailable bool
-	UpstreamEnabled  bool
-	UpstreamName     string
+	Providers        []LoginProvider
 	Secret           string
 	OTPAuthURI       string
 	Message          string
@@ -117,8 +116,7 @@ func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
 		RID:              request.ID.String(),
 		CSRF:             s.setLoginCSRF(w, request.ID.String()),
 		PasskeyAvailable: true,
-		UpstreamEnabled:  s.upstream != nil,
-		UpstreamName:     upstreamName(s),
+		Providers:        s.loginProviders(),
 		BrandName:        firstNonEmpty(tenant.BrandName, tenant.Name),
 		BrandColor:       tenant.BrandColor,
 		LogoData:         tenant.LogoData,
@@ -126,11 +124,23 @@ func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func upstreamName(s *Server) string {
-	if s.upstream == nil {
-		return ""
+// LoginProvider is one external login button on the sign-in page.
+type LoginProvider struct {
+	ID    string
+	Label string
+}
+
+func (s *Server) loginProviders() []LoginProvider {
+	order := []string{"oidc", "github", "qq", "wechat"}
+	providers := make([]LoginProvider, 0, len(s.upstreams))
+	for _, providerID := range order {
+		provider, ok := s.upstreams[providerID]
+		if !ok {
+			continue
+		}
+		providers = append(providers, LoginProvider{ID: provider.ID(), Label: provider.Label()})
 	}
-	return s.upstream.name
+	return providers
 }
 
 func (s *Server) loginSubmit(w http.ResponseWriter, r *http.Request) {

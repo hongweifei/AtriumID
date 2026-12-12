@@ -27,6 +27,7 @@ import (
 	"github.com/atrium-platform/atrium/internal/identity/detect"
 	"github.com/atrium-platform/atrium/internal/identity/oidc"
 	"github.com/atrium-platform/atrium/internal/identity/store"
+	"github.com/atrium-platform/atrium/internal/identity/upstream"
 	"github.com/atrium-platform/atrium/internal/platform"
 	"github.com/atrium-platform/atrium/internal/platform/config"
 	"github.com/atrium-platform/atrium/internal/platform/crypto"
@@ -51,7 +52,7 @@ type Server struct {
 	restart   chan struct{}
 	console   *consoleui.Renderer
 	mailer    *mail.Client
-	upstream  *upstreamProvider
+	upstreams map[string]upstream.Provider
 }
 
 // New assembles the server, failing on any invalid configuration.
@@ -105,12 +106,9 @@ func New(cfg *config.Config, log *slog.Logger, st *store.Store) (*Server, error)
 	if err != nil {
 		return nil, err
 	}
-	var upstream *upstreamProvider
-	if cfg.Upstream.Issuer != "" {
-		upstream, err = newUpstreamProvider(context.Background(), cfg.Upstream.Issuer, cfg.Upstream.ClientID, cfg.Upstream.ClientSecret, cfg.Upstream.RedirectURI, cfg.Upstream.Name)
-		if err != nil {
-			return nil, fmt.Errorf("server: upstream OIDC: %w", err)
-		}
+	upstreams, err := upstream.Build(context.Background(), *cfg)
+	if err != nil {
+		return nil, fmt.Errorf("server: 外部登录：%w", err)
 	}
 	return &Server{
 		cfg:       cfg,
@@ -128,7 +126,7 @@ func New(cfg *config.Config, log *slog.Logger, st *store.Store) (*Server, error)
 		restart:   make(chan struct{}, 1),
 		console:   consoleRenderer,
 		mailer:    mailer,
-		upstream:  upstream,
+		upstreams: upstreams,
 	}, nil
 }
 
@@ -164,8 +162,8 @@ func (s *Server) Handler() http.Handler {
 	r.Get("/userinfo", s.userinfo)
 	r.Get("/logout", s.logout)
 	r.Post("/logout", s.logout)
-	r.Get("/upstream/login", s.upstreamLogin)
-	r.Get("/upstream/callback", s.upstreamCallback)
+	r.Get("/upstream/{provider}/login", s.upstreamLogin)
+	r.Get("/upstream/{provider}/callback", s.upstreamCallback)
 	r.Get("/register", s.registerPage)
 	r.Post("/register", s.registerSubmit)
 	r.Get("/verify-email", s.verifyEmail)

@@ -47,6 +47,17 @@ type Config struct {
 	Alert    AlertConfig
 	SMTP     SMTPConfig
 	Upstream UpstreamConfig
+	GitHub   OAuthConfig
+	QQ       OAuthConfig
+	WeChat   OAuthConfig
+}
+
+// OAuthConfig configures a social OAuth2 provider.
+type OAuthConfig struct {
+	ClientID     string
+	ClientSecret string
+	RedirectURI  string
+	Label        string
 }
 
 // UpstreamConfig configures one external OIDC identity provider.
@@ -279,6 +290,35 @@ func Load() (*Config, error) {
 	}
 	if cfg.CORSOrigins, err = parseOrigins(env("ATRIUM_CORS_ORIGINS")); err != nil {
 		return nil, err
+	}
+
+	cfg.Upstream = UpstreamConfig{
+		Issuer: env("ATRIUM_UPSTREAM_ISSUER"), ClientID: env("ATRIUM_UPSTREAM_CLIENT_ID"),
+		ClientSecret: env("ATRIUM_UPSTREAM_CLIENT_SECRET"), RedirectURI: env("ATRIUM_UPSTREAM_REDIRECT_URI"),
+		Name: envOr("ATRIUM_UPSTREAM_NAME", "统一身份"),
+	}
+	cfg.GitHub = OAuthConfig{
+		ClientID: env("ATRIUM_GITHUB_CLIENT_ID"), ClientSecret: env("ATRIUM_GITHUB_CLIENT_SECRET"),
+		RedirectURI: env("ATRIUM_GITHUB_REDIRECT_URI"), Label: envOr("ATRIUM_GITHUB_LABEL", "GitHub"),
+	}
+	cfg.QQ = OAuthConfig{
+		ClientID: env("ATRIUM_QQ_APP_ID"), ClientSecret: env("ATRIUM_QQ_APP_KEY"),
+		RedirectURI: env("ATRIUM_QQ_REDIRECT_URI"), Label: envOr("ATRIUM_QQ_LABEL", "QQ"),
+	}
+	cfg.WeChat = OAuthConfig{
+		ClientID: env("ATRIUM_WECHAT_APP_ID"), ClientSecret: env("ATRIUM_WECHAT_APP_SECRET"),
+		RedirectURI: env("ATRIUM_WECHAT_REDIRECT_URI"), Label: envOr("ATRIUM_WECHAT_LABEL", "微信"),
+	}
+	if cfg.Upstream.Issuer != "" && (cfg.Upstream.ClientID == "" || cfg.Upstream.ClientSecret == "" || cfg.Upstream.RedirectURI == "") {
+		return nil, errors.New("config: ATRIUM_UPSTREAM_ISSUER 需要同时设置客户端 ID、密钥与回调地址")
+	}
+	for name, provider := range map[string]OAuthConfig{"GitHub": cfg.GitHub, "QQ": cfg.QQ, "微信": cfg.WeChat} {
+		if (provider.ClientID == "") != (provider.ClientSecret == "") {
+			return nil, fmt.Errorf("config: %s 登录需要同时设置客户端 ID 与密钥", name)
+		}
+		if provider.ClientID != "" && provider.RedirectURI == "" {
+			return nil, fmt.Errorf("config: %s 登录需要设置回调地址", name)
+		}
 	}
 
 	cfg.Session.IdleTTL, err = envDuration("ATRIUM_SESSION_IDLE_TTL", 30*time.Minute)

@@ -3,47 +3,27 @@ package httpapi
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"net/http"
 	"strings"
 
-	"github.com/coreos/go-oidc/v3/oidc"
+	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"golang.org/x/oauth2"
 
 	"github.com/atrium-platform/atrium/internal/domain/events"
 	"github.com/atrium-platform/atrium/internal/identity/auth"
+	"github.com/atrium-platform/atrium/internal/identity/policy"
 	"github.com/atrium-platform/atrium/internal/identity/store"
+	"github.com/atrium-platform/atrium/internal/identity/upstream"
 	"github.com/atrium-platform/atrium/internal/platform"
 	"github.com/atrium-platform/atrium/internal/platform/id"
 )
 
 const upstreamStateCookie = "atrium_upstream_state"
-
-type upstreamProvider struct {
-	provider *oidc.Provider
-	verifier *oidc.IDTokenVerifier
-	oauth    oauth2.Config
-	name     string
-}
-
-func newUpstreamProvider(ctx context.Context, issuer, clientID, clientSecret, redirectURI, name string) (*upstreamProvider, error) {
-	provider, err := oidc.NewProvider(ctx, issuer)
-	if err != nil {
-		return nil, err
-	}
-	return &upstreamProvider{
-		provider: provider,
-		verifier: provider.Verifier(&oidc.Config{ClientID: clientID}),
-		oauth: oauth2.Config{
-			ClientID: clientID, ClientSecret: clientSecret,
-			Endpoint: provider.Endpoint(), RedirectURL: redirectURI,
-			Scopes: []string{oidc.ScopeOpenID, "profile", "email"},
-		},
-		name: name,
-	}, nil
-}
 
 func randomState() (string, error) {
 	buffer := make([]byte, 24)
@@ -53,8 +33,13 @@ func randomState() (string, error) {
 	return base64.RawURLEncoding.EncodeToString(buffer), nil
 }
 
-// upstreamLogin starts an authorization-code flow with the configured external provider.
+// upstreamLogin starts an authorization-code flow with one external provider.
 func (s *Server) upstreamLogin(w http.ResponseWriter, r *http.Request) {
+	provider, ok := s.upstreams[chi.URLParam(r, "provider")]
+	if !ok {
+		s.renderMessage(w, http.StatusNotFound, "外部登录未配置", "当前部署没有配置该外部身份提供者。")
+		return
+	}
 	rid, err := uuid.Parse(r.URL.Query().Get("rid"))
 	if err != nil {
 		s.renderMessage(w, http.StatusBadRequest, "登录请求无效", "缺少有效的登录请求标识。")
@@ -76,29 +61,19 @@ func (s *Server) upstreamLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	verifier := oauth2.GenerateVerifier()
-	cookieValue := rid.String() + "|" + state + "|" + nonce + "|" + verifier
+	cookieValue := provider.ID() + "|" + rid.String() + "|" + state + "|" + nonce + "|" + verifier
 	http.SetCookie(w, &http.Cookie{
 		Name: upstreamStateCookie, Value: s.signedValue(cookieValue), Path: "/upstream",
 		HttpOnly: true, Secure: !s.cfg.InsecureHTTP, SameSite: http.SameSiteLaxMode, MaxAge: 600,
 	})
-	target := s.upstream.oauth.AuthCodeURL(state,
-		oauth2.SetAuthURLParam("nonce", nonce),
-		oauth2.S256ChallengeOption(verifier),
-	)
-	http.Redirect(w, r, target, http.StatusFound)
-}
-
-type upstreamClaims struct {
-	Subject       string `json:"sub"`
-	Email         string `json:"email"`
-	EmailVerified *bool  `json:"email_verified"`
-	Name          string `json:"name"`
-	Username      string `json:"preferred_username"`
+	http.Redirect(w, r, provider.AuthURL(state, nonce, verifier), http.StatusFound)
 }
 
 func (s *Server) upstreamCallback(w http.ResponseWriter, r *http.Request) {
-	if s.upstream == nil {
-		s.renderMessage(w, http.StatusNotFound, "外部登录未配置", "当前部署没有配置外部身份提供者。")
+	providerID := chi.URLParam(r, "provider")
+	provider, ok := s.upstreams[providerID]
+	if !ok {
+		s.renderMessage(w, http.StatusNotFound, "外部登录未配置", "当前部署没有配置该外部身份提供者。")
 		return
 	}
 	if r.URL.Query().Get("error") != "" {
@@ -116,11 +91,11 @@ func (s *Server) upstreamCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	parts := strings.Split(string(raw), "|")
-	if len(parts) != 4 || parts[1] != r.URL.Query().Get("state") {
+	if len(parts) != 5 || parts[0] != provider.ID() || parts[2] != r.URL.Query().Get("state") {
 		s.renderMessage(w, http.StatusBadRequest, "外部登录已过期", "登录状态不匹配。")
 		return
 	}
-	rid, err := uuid.Parse(parts[0])
+	rid, err := uuid.Parse(parts[1])
 	if err != nil {
 		s.renderMessage(w, http.StatusBadRequest, "外部登录已过期", "登录请求标识无效。")
 		return
@@ -136,39 +111,28 @@ func (s *Server) upstreamCallback(w http.ResponseWriter, r *http.Request) {
 		s.renderMessage(w, http.StatusBadRequest, "外部登录失败", "授权码缺失。")
 		return
 	}
-	token, err := s.upstream.oauth.Exchange(r.Context(), code, oauth2.VerifierOption(parts[3]))
+	identity, err := provider.Exchange(r.Context(), code, parts[4], parts[3])
 	if err != nil {
-		s.log.WarnContext(r.Context(), "upstream token exchange", "error", err)
+		s.log.WarnContext(r.Context(), "upstream identity exchange", "provider", providerID, "error", err)
 		s.renderMessage(w, http.StatusBadGateway, "外部登录失败", "无法完成外部账号认证。")
 		return
 	}
-	rawIDToken, _ := token.Extra("id_token").(string)
-	if rawIDToken == "" {
-		s.renderMessage(w, http.StatusBadGateway, "外部登录失败", "外部身份提供者没有返回 ID Token。")
-		return
-	}
-	idToken, err := s.upstream.verifier.Verify(r.Context(), rawIDToken)
+	user, err := s.upstreamUser(r.Context(), request, providerID, identity)
 	if err != nil {
-		s.log.WarnContext(r.Context(), "upstream id token", "error", err)
-		s.renderMessage(w, http.StatusBadGateway, "外部登录失败", "ID Token 校验失败。")
-		return
-	}
-	if idToken.Nonce != parts[2] {
-		s.renderMessage(w, http.StatusBadRequest, "外部登录失败", "nonce 校验失败。")
-		return
-	}
-	var claims upstreamClaims
-	if err := idToken.Claims(&claims); err != nil {
-		platform.InternalError(w, r, s.log, err)
-		return
-	}
-	user, err := s.upstreamUser(r.Context(), request, claims)
-	if err != nil {
-		if errors.Is(err, store.ErrNotFound) || err == errUpstreamEmailRequired {
-			s.renderMessage(w, http.StatusUnauthorized, "外部登录失败", "外部账号没有可用邮箱，无法关联本地账号。")
+		if errors.Is(err, store.ErrNotFound) {
+			s.renderMessage(w, http.StatusUnauthorized, "外部登录失败", "外部账号已停用或无法关联本地账号。")
 			return
 		}
 		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	decision, err := s.mfaDecision(r.Context(), user.TenantID, user.ID, policy.LoginContext{})
+	if err != nil {
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	if decision.Required {
+		s.renderMessage(w, http.StatusForbidden, "需要多因素认证", "该账号按策略要求多因素认证，请使用账号密码与动态验证码登录。")
 		return
 	}
 	client, err := s.st.ClientByClientID(r.Context(), request.ClientID)
@@ -187,30 +151,33 @@ func (s *Server) upstreamCallback(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-var errUpstreamEmailRequired = errors.New("server: upstream email required")
-
-func (s *Server) upstreamUser(ctx context.Context, request *store.AuthRequest, claims upstreamClaims) (*store.User, error) {
-	providerName := s.upstream.name
-	identity, err := s.st.UpstreamIdentity(ctx, providerName, claims.Subject)
+func (s *Server) upstreamUser(ctx context.Context, request *store.AuthRequest, providerID string, identity upstream.Identity) (*store.User, error) {
+	if strings.TrimSpace(identity.Subject) == "" {
+		return nil, errors.New("外部身份缺少用户标识")
+	}
+	identity.Provider = providerID
+	known, err := s.st.UpstreamIdentity(ctx, providerID, identity.Subject)
 	if err == nil {
-		user, userErr := s.st.UserByID(ctx, identity.UserID)
+		user, userErr := s.st.UserByID(ctx, known.UserID)
 		if userErr != nil {
 			return nil, userErr
 		}
 		if user.Status != "active" {
 			return nil, store.ErrNotFound
 		}
-		identity.LastLoginAt = s.now().UTC()
-		_ = s.st.LinkUpstreamIdentity(ctx, identity)
+		known.LastLoginAt = s.now().UTC()
+		_ = s.st.LinkUpstreamIdentity(ctx, known)
 		return user, nil
 	}
 	if err != store.ErrNotFound {
 		return nil, err
 	}
-	email := strings.TrimSpace(claims.Email)
-	verified := claims.EmailVerified != nil && *claims.EmailVerified
+	email := strings.TrimSpace(identity.Email)
+	verified := identity.EmailVerified
 	if email == "" {
-		return nil, errUpstreamEmailRequired
+		sum := sha256.Sum256([]byte(providerID + "\x00" + identity.Subject))
+		email = providerID + "-" + hex.EncodeToString(sum[:8]) + "@external.invalid"
+		verified = false
 	}
 	var user *store.User
 	if verified {
@@ -221,7 +188,7 @@ func (s *Server) upstreamUser(ctx context.Context, request *store.AuthRequest, c
 	}
 	if user == nil {
 		now := s.now().UTC()
-		username := upstreamUsername(claims.Username, email)
+		username := upstreamUsername(identity.Username, email)
 		password, err := randomToken()
 		if err != nil {
 			return nil, err
@@ -232,7 +199,7 @@ func (s *Server) upstreamUser(ctx context.Context, request *store.AuthRequest, c
 		}
 		user = &store.User{
 			ID: id.New(), TenantID: request.TenantID,
-			Username: username, Email: email, DisplayName: firstNonEmpty(claims.Name, username),
+			Username: username, Email: email, DisplayName: firstNonEmpty(identity.Name, username),
 			Status: "active", PasswordHash: hash, PasswordUpdatedAt: now, CreatedAt: now, UpdatedAt: now,
 		}
 		role, err := s.st.RoleByKey(ctx, request.TenantID, "member")
@@ -259,7 +226,7 @@ func (s *Server) upstreamUser(ctx context.Context, request *store.AuthRequest, c
 	}
 	now := s.now().UTC()
 	if err := s.st.LinkUpstreamIdentity(ctx, &store.UpstreamIdentity{
-		Provider: providerName, Subject: claims.Subject, UserID: user.ID, Email: email,
+		Provider: providerID, Subject: identity.Subject, UserID: user.ID, Email: email,
 		CreatedAt: now, LastLoginAt: now,
 	}); err != nil {
 		return nil, err

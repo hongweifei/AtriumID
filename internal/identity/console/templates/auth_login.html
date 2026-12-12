@@ -17,6 +17,6 @@
 </form>
 {{if .PasskeyAvailable}}<button class="btn secondary" type="button" id="passkey" data-rid="{{.RID}}">使用通行密钥登录</button>{{end}}
 <p class="login-foot"><a href="/forgot-password">忘记密码</a> · <a href="/register">创建账号</a> · <a href="/self-service/">自助服务</a></p>
-{{if .UpstreamEnabled}}<p><a class="btn secondary" href="/upstream/login?rid={{.RID}}">使用{{.UpstreamName}}登录</a></p>{{end}}
+{{if .Providers}}<div class="provider-buttons">{{range .Providers}}<a class="btn secondary" href="/upstream/{{.ID}}/login?rid={{$.RID}}">使用{{.Label}}登录</a>{{end}}</div>{{end}}
 {{if .SupportEmail}}<p class="muted">需要帮助：{{.SupportEmail}}</p>{{end}}
 </div></div></body></html>{{end}}

@@ -60,6 +60,22 @@
   {{end}}
 
   <section class="panel">
+    <div class="panel-head"><h2>第三方登录</h2></div>
+    <div class="panel-body">
+      <p class="muted-block">在对应平台登记回调地址后填写。留空表示关闭该入口。</p>
+      <div class="grid">
+        <label class="field"><span>GitHub Client ID</span><input name="github_client_id" value="{{.GitHubClientID}}" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
+        <label class="field"><span>GitHub Client Secret</span><input name="github_client_secret" type="password" value="{{.GitHubSecret}}" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
+        <label class="field"><span>QQ App ID</span><input name="qq_app_id" value="{{.QQAppID}}" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
+        <label class="field"><span>QQ App Key</span><input name="qq_app_key" type="password" value="{{.QQAppKey}}" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
+        <label class="field"><span>微信 App ID</span><input name="wechat_app_id" value="{{.WeChatAppID}}" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
+        <label class="field"><span>微信 App Secret</span><input name="wechat_app_secret" type="password" value="{{.WeChatSecret}}" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
+      </div>
+      <p class="muted-block">回调地址由站点域名自动生成：<code>/upstream/github/callback</code>、<code>/upstream/qq/callback</code>、<code>/upstream/wechat/callback</code>。</p>
+    </div>
+  </section>
+
+  <section class="panel">
     <div class="panel-head"><h2>审计保留与邮件告警</h2></div>
     <div class="panel-body">
       <div class="grid">

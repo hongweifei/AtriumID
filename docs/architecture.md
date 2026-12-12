@@ -179,7 +179,7 @@ Token、UserInfo、Revocation 与 Introspection 端点支持跨域请求，但�
 
 ## 外部身份提供者
 
-配置 `ATRIUM_UPSTREAM_ISSUER`、客户端凭据与 `/upstream/callback` 回调地址后，登录页会出现外部账号入口。回调使用授权码与 PKCE，校验 `nonce` 与 ID Token 签名；只有 `email_verified` 为真的邮箱才会自动关联已有本地账号，未验证邮箱只会创建独立账号。外部身份与本地用户的关联存储在 `upstream_identity`。
+外部登录按提供者独立配置：`ATRIUM_UPSTREAM_*` 为通用 OIDC，`ATRIUM_GITHUB_*`、`ATRIUM_QQ_*`、`ATRIUM_WECHAT_*` 分别为 GitHub、QQ 与微信。登录页按已配置项显示入口，回调地址分别为 `/upstream/oidc/callback`、`/upstream/github/callback`、`/upstream/qq/callback`、`/upstream/wechat/callback`。OIDC 回调校验 `nonce` 与 ID Token 签名；所有提供者都校验 `state`。只有 `email_verified` 为真的邮箱才会自动关联已有本地账号。QQ 与微信不返回邮箱，首次登录会创建使用外部标识占位邮箱的独立账号。外部身份与本地用户的关联存储在 `upstream_identity`。
 
 
 ## 租户品牌

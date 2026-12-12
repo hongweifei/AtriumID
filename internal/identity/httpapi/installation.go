@@ -53,6 +53,12 @@ type installationData struct {
 	SMTPFrom          string
 	SMTPTo            string
 	SMTPTimeout       string
+	GitHubClientID    string
+	GitHubSecret      string
+	QQAppID           string
+	QQAppKey          string
+	WeChatAppID       string
+	WeChatSecret      string
 	HasBackup         bool
 	DataDir           string
 	EnvFile           string
@@ -134,6 +140,12 @@ func (s *Server) installationPage(w http.ResponseWriter, r *http.Request) {
 	if data.SMTPTimeout == "" {
 		data.SMTPTimeout = "10s"
 	}
+	data.GitHubClientID = env["ATRIUM_GITHUB_CLIENT_ID"]
+	data.GitHubSecret = env["ATRIUM_GITHUB_CLIENT_SECRET"]
+	data.QQAppID = env["ATRIUM_QQ_APP_ID"]
+	data.QQAppKey = env["ATRIUM_QQ_APP_KEY"]
+	data.WeChatAppID = env["ATRIUM_WECHAT_APP_ID"]
+	data.WeChatSecret = env["ATRIUM_WECHAT_APP_SECRET"]
 	s.renderConsole(w, http.StatusOK, "console_installation", data)
 }
 
@@ -324,6 +336,10 @@ func (s *Server) installationSave(w http.ResponseWriter, r *http.Request) {
 		s.renderInstallationError(w, r, err.Error())
 		return
 	}
+	if err := applySocialLoginFields(r, origin, updates); err != nil {
+		s.renderInstallationError(w, r, err.Error())
+		return
+	}
 
 	if existing, err := os.ReadFile(s.cfg.EnvFile); err == nil {
 		_ = os.WriteFile(s.cfg.EnvFile+".bak", existing, 0o600)
@@ -380,6 +396,37 @@ func (s *Server) installationDataDir() string {
 		return filepath.Dir(s.cfg.EnvFile)
 	}
 	return ""
+}
+
+func applySocialLoginFields(r *http.Request, origin string, updates map[string]string) error {
+	providers := []struct {
+		name, idKey, secretKey, redirectKey, path string
+		id, secret                                string
+	}{
+		{"GitHub", "ATRIUM_GITHUB_CLIENT_ID", "ATRIUM_GITHUB_CLIENT_SECRET", "ATRIUM_GITHUB_REDIRECT_URI", "/upstream/github/callback", r.PostFormValue("github_client_id"), r.PostFormValue("github_client_secret")},
+		{"QQ", "ATRIUM_QQ_APP_ID", "ATRIUM_QQ_APP_KEY", "ATRIUM_QQ_REDIRECT_URI", "/upstream/qq/callback", r.PostFormValue("qq_app_id"), r.PostFormValue("qq_app_key")},
+		{"微信", "ATRIUM_WECHAT_APP_ID", "ATRIUM_WECHAT_APP_SECRET", "ATRIUM_WECHAT_REDIRECT_URI", "/upstream/wechat/callback", r.PostFormValue("wechat_app_id"), r.PostFormValue("wechat_app_secret")},
+	}
+	for _, provider := range providers {
+		id := strings.TrimSpace(provider.id)
+		secret := strings.TrimSpace(provider.secret)
+		if id == "" && secret == "" {
+			updates[provider.idKey] = ""
+			updates[provider.secretKey] = ""
+			updates[provider.redirectKey] = ""
+			continue
+		}
+		if id == "" || secret == "" {
+			return errors.New(provider.name + " 登录需要同时填写客户端 ID 与密钥")
+		}
+		if installationUnsafe.MatchString(id) || strings.ContainsAny(secret, "\x00\r\n") {
+			return errors.New(provider.name + " 登录配置包含不安全字符")
+		}
+		updates[provider.idKey] = id
+		updates[provider.secretKey] = secret
+		updates[provider.redirectKey] = origin + provider.path
+	}
+	return nil
 }
 
 func applySMTPFields(r *http.Request, updates map[string]string) error {
