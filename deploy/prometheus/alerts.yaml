@@ -1,0 +1,36 @@
+groups:
+  - name: atrium-sync
+    rules:
+      - alert: AtriumSyncBacklogHigh
+        expr: atrium_sync_backlog > 500
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: 账号服务器变更事件积压
+          description: 同步服务积压 {{ $value }} 条变更事件，超过 500 条并持续五分钟。
+      - alert: AtriumSyncStalled
+        expr: time() - atrium_sync_last_success_timestamp_seconds > 300
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: 同步服务超过五分钟没有成功处理事件
+          description: 最近成功处理距今 {{ $value }} 秒，检查 Matrix 房间服务与应用服务凭据。
+      - alert: AtriumSyncFailures
+        expr: increase(atrium_sync_failures_total[5m]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: 同步服务出现处理失败
+          description: 五分钟内新增 {{ $value }} 次失败，检查同步服务日志。
+  - name: atrium-clock
+    rules:
+      - alert: AtriumClockSkew
+        expr: abs(node_timex_offset_seconds) > 0.5
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: 节点时钟偏差超过半秒
+          description: 当前偏差 {{ $value }} 秒。令牌校验依赖节点间一秒以内的同步。

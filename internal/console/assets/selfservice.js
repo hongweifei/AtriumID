@@ -1,0 +1,245 @@
+(function () {
+  "use strict";
+
+  const status = document.getElementById("status");
+  function setStatus(message, tone) {
+    if (!status) return;
+    status.textContent = message;
+    status.classList.remove("hidden", "alert");
+    status.classList.add(tone === "error" ? "alert" : "notice");
+  }
+  function clearStatus() {
+    if (!status) return;
+    status.classList.add("hidden");
+    status.textContent = "";
+  }
+  async function request(url, options) {
+    const response = await fetch(url, Object.assign({ credentials: "same-origin" }, options || {}));
+    const body = await response.json().catch(function () { return {}; });
+    if (!response.ok) {
+      throw new Error(body.detail || body.error || "请求失败");
+    }
+    return body;
+  }
+  function formData(fields) {
+    const data = new FormData();
+    Object.keys(fields).forEach(function (key) { data.set(key, fields[key] || ""); });
+    return data;
+  }
+  function base64urlToBuffer(value) {
+    const padded = value.replace(/-/g, "+").replace(/_/g, "/");
+    const binary = atob(padded + "=".repeat((4 - padded.length % 4) % 4));
+    const bytes = new Uint8Array(binary.length);
+    for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
+    return bytes.buffer;
+  }
+  function bufferToBase64url(buffer) {
+    const bytes = new Uint8Array(buffer);
+    let binary = "";
+    for (const byte of bytes) binary += String.fromCharCode(byte);
+    return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  }
+
+  const passwordForm = document.getElementById("password-form");
+  if (passwordForm) {
+    passwordForm.addEventListener("submit", async function (event) {
+      event.preventDefault();
+      clearStatus();
+      const data = new FormData(passwordForm);
+      try {
+        await request("/self-service/password", { method: "POST", body: data });
+        passwordForm.reset();
+        setStatus("密码已修改，其他设备上的会话已下线。");
+      } catch (error) {
+        setStatus(error.message, "error");
+      }
+    });
+  }
+
+  const totpPassword = document.getElementById("totp-password");
+  const totpPanel = document.getElementById("totp-panel");
+  const totpSecret = document.getElementById("totp-secret");
+  const totpURI = document.getElementById("totp-uri");
+  const totpBegin = document.getElementById("totp-begin");
+  if (totpBegin) {
+    totpBegin.addEventListener("click", async function () {
+      clearStatus();
+      try {
+        const body = await request("/self-service/mfa/totp/begin", {
+          method: "POST",
+          body: formData({ password: totpPassword ? totpPassword.value : "" })
+        });
+        if (totpPanel) totpPanel.classList.remove("hidden");
+        if (totpSecret) totpSecret.textContent = body.secret;
+        if (totpURI) totpURI.textContent = body.otpauth_uri;
+        setStatus("密钥已生成，请在验证器中添加后输入当前验证码。");
+      } catch (error) {
+        setStatus(error.message, "error");
+      }
+    });
+  }
+
+  const totpConfirm = document.getElementById("totp-confirm");
+  if (totpConfirm) {
+    totpConfirm.addEventListener("click", async function () {
+      clearStatus();
+      try {
+        await request("/self-service/mfa/totp/confirm", {
+          method: "POST",
+          body: formData({ code: (document.getElementById("totp-code") || {}).value || "" })
+        });
+        setStatus("动态验证码已绑定。");
+        window.setTimeout(function () { window.location.reload(); }, 700);
+      } catch (error) {
+        setStatus(error.message, "error");
+      }
+    });
+  }
+
+  const totpDelete = document.getElementById("totp-delete");
+  if (totpDelete) {
+    totpDelete.addEventListener("click", async function () {
+      if (!window.confirm("确认解绑动态验证码？")) return;
+      clearStatus();
+      try {
+        await request("/self-service/mfa/totp/delete", {
+          method: "POST",
+          body: formData({
+            password: totpPassword ? totpPassword.value : "",
+            otp: (document.getElementById("totp-current-code") || {}).value || ""
+          })
+        });
+        setStatus("动态验证码已解绑。");
+        window.setTimeout(function () { window.location.reload(); }, 700);
+      } catch (error) {
+        setStatus(error.message, "error");
+      }
+    });
+  }
+
+  const passkeyRegister = document.getElementById("passkey-register");
+  if (passkeyRegister) {
+    passkeyRegister.addEventListener("click", async function () {
+      clearStatus();
+      if (!window.PublicKeyCredential) {
+        setStatus("当前浏览器不支持通行密钥。", "error");
+        return;
+      }
+      try {
+        const started = await request("/self-service/mfa/webauthn/begin", { method: "POST" });
+        const publicKey = started.options.publicKey;
+        publicKey.challenge = base64urlToBuffer(publicKey.challenge);
+        publicKey.user.id = base64urlToBuffer(publicKey.user.id);
+        const credential = await navigator.credentials.create({ publicKey });
+        const payload = {
+          id: credential.id,
+          rawId: bufferToBase64url(credential.rawId),
+          type: credential.type,
+          response: {
+            clientDataJSON: bufferToBase64url(credential.response.clientDataJSON),
+            attestationObject: bufferToBase64url(credential.response.attestationObject),
+            transports: credential.response.getTransports ? credential.response.getTransports() : []
+          },
+          clientExtensionResults: credential.getExtensionResults ? credential.getExtensionResults() : credential.getClientExtensionResults()
+        };
+        await request("/self-service/mfa/webauthn/finish?ceremony=" + encodeURIComponent(started.ceremony) + "&name=" + encodeURIComponent("通行密钥"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        });
+        setStatus("通行密钥已注册。");
+        window.setTimeout(function () { window.location.reload(); }, 700);
+      } catch (error) {
+        setStatus(error.message, "error");
+      }
+    });
+  }
+
+  document.querySelectorAll(".passkey-remove").forEach(function (button) {
+    button.addEventListener("click", async function () {
+      const password = window.prompt("输入当前密码以删除此通行密钥");
+      if (!password) return;
+      clearStatus();
+      try {
+        await request("/self-service/mfa/webauthn/" + encodeURIComponent(button.dataset.id) + "/delete", {
+          method: "POST",
+          body: formData({ password: password })
+        });
+        setStatus("通行密钥已删除。");
+        window.setTimeout(function () { window.location.reload(); }, 500);
+      } catch (error) {
+        setStatus(error.message, "error");
+      }
+    });
+  });
+
+  const recoveryGenerate = document.getElementById("recovery-generate");
+  if (recoveryGenerate) {
+    recoveryGenerate.addEventListener("click", async function () {
+      const password = (document.getElementById("recovery-password") || {}).value || "";
+      clearStatus();
+      try {
+        const body = await request("/self-service/mfa/recovery-codes", {
+          method: "POST",
+          body: formData({ password: password })
+        });
+        const codes = document.getElementById("recovery-codes");
+        if (codes) {
+          codes.textContent = body.codes.join("\n");
+          codes.classList.remove("hidden");
+        }
+        setStatus("新的恢复码已生成，只显示这一次。");
+      } catch (error) {
+        setStatus(error.message, "error");
+      }
+    });
+  }
+
+  async function loadHistory() {
+    const body = document.getElementById("login-history");
+    if (!body) return;
+    try {
+      const data = await request("/self-service/login-history");
+      body.textContent = "";
+      (data.entries || []).forEach(function (entry) {
+        const row = document.createElement("tr");
+        const time = document.createElement("td");
+        time.className = "muted";
+        time.textContent = entry.occurred_at ? new Date(entry.occurred_at).toLocaleString() : "—";
+        const action = document.createElement("td");
+        action.textContent = entry.action;
+        const outcome = document.createElement("td");
+        const badge = document.createElement("span");
+        badge.className = "badge " + (entry.outcome === "success" ? "success" : "danger");
+        badge.textContent = entry.outcome;
+        outcome.appendChild(badge);
+        const source = document.createElement("td");
+        source.className = "mono";
+        source.textContent = entry.source_ip || "—";
+        row.append(time, action, outcome, source);
+        body.appendChild(row);
+      });
+      if (!body.children.length) {
+        const row = document.createElement("tr");
+        const cell = document.createElement("td");
+        cell.colSpan = 4;
+        cell.className = "empty";
+        cell.textContent = "没有登录记录";
+        row.appendChild(cell);
+        body.appendChild(row);
+      }
+    } catch (error) {
+      body.textContent = "";
+      const row = document.createElement("tr");
+      const cell = document.createElement("td");
+      cell.colSpan = 4;
+      cell.className = "empty";
+      cell.textContent = error.message;
+      row.appendChild(cell);
+      body.appendChild(row);
+    }
+  }
+  const historyRefresh = document.getElementById("history-refresh");
+  if (historyRefresh) historyRefresh.addEventListener("click", loadHistory);
+  loadHistory();
+})();

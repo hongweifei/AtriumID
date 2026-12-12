@@ -1,0 +1,474 @@
+//go:build integration
+
+package store_test
+
+import (
+	"context"
+	"errors"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/atrium-platform/atrium/internal/audit"
+	"github.com/atrium-platform/atrium/internal/events"
+	"github.com/atrium-platform/atrium/internal/policy"
+	"github.com/atrium-platform/atrium/internal/store"
+	"github.com/atrium-platform/atrium/migrations"
+)
+
+func openStore(t *testing.T) *store.Store {
+	t.Helper()
+	dsn := os.Getenv("ATRIUM_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("ATRIUM_TEST_DATABASE_URL is not set")
+	}
+	ctx := context.Background()
+	st, err := store.Open(ctx, dsn, testLogger())
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(st.Close)
+	if err := st.Migrate(ctx, migrations.FS); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	return st
+}
+
+func TestIdentityLifecycle(t *testing.T) {
+	st := openStore(t)
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	tenant := &store.Tenant{ID: uuid.New(), Slug: "test-" + uuid.NewString()[:8], Name: "测试租户", Status: "active", CreatedAt: now, UpdatedAt: now}
+	if err := st.CreateTenant(ctx, tenant); err != nil {
+		t.Fatalf("create tenant: %v", err)
+	}
+	user := &store.User{
+		ID: uuid.New(), TenantID: tenant.ID, Username: "alice-" + uuid.NewString()[:8],
+		Email: "alice@example.test", DisplayName: "Alice", Status: "active",
+		PasswordHash: "$argon2id$v=19$m=65536,t=3,p=4$c2FsdA$aGFzaA", PasswordUpdatedAt: now,
+		CreatedAt: now, UpdatedAt: now,
+	}
+	if err := st.CreateUser(ctx, user); err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+	role, err := st.RoleByKey(ctx, tenant.ID, "tenant.admin")
+	if err != nil {
+		t.Fatalf("role: %v", err)
+	}
+	binding := &store.Binding{
+		ID: uuid.New(), TenantID: tenant.ID, RoleID: role.ID, RoleKey: role.Key,
+		SubjectKind: "user", SubjectID: user.ID, ScopeKind: "tenant", CreatedAt: now,
+	}
+	if err := st.CreateBinding(ctx, binding); err != nil {
+		t.Fatalf("binding: %v", err)
+	}
+	permissions, err := st.EffectivePermissions(ctx, tenant.ID, user.ID)
+	if err != nil {
+		t.Fatalf("permissions: %v", err)
+	}
+	if !permissions.Has("policy.e2ee.write") || !permissions.Has("audit.read") {
+		t.Fatalf("unexpected permissions: %v", permissions.Sorted())
+	}
+	if permissions.Has("platform.tenant.manage") {
+		t.Fatal("tenant administrator inherited platform permission")
+	}
+
+	session := &store.Session{
+		ID: uuid.New(), TenantID: tenant.ID, UserID: user.ID, ClientID: "matrix",
+		AuthTime: now, AMR: []string{"pwd", "otp"}, ACR: "urn:atrium:acr:mfa",
+		SourceIP: "203.0.113.9", UserAgent: "test", CreatedAt: now, LastSeenAt: now,
+		IdleExpiresAt: now.Add(30 * time.Minute), AbsoluteExpiresAt: now.Add(12 * time.Hour),
+	}
+	if err := st.CreateSession(ctx, session); err != nil {
+		t.Fatalf("session: %v", err)
+	}
+	firstHash := []byte("hash-" + uuid.NewString())
+	secondHash := []byte("hash-" + uuid.NewString())
+	thirdHash := []byte("hash-" + uuid.NewString())
+	refresh := &store.RefreshToken{
+		TokenHash: firstHash, ID: uuid.New(), FamilyID: uuid.New(), ClientID: "matrix",
+		TenantID: tenant.ID, UserID: user.ID, SessionID: session.ID, Scopes: []string{"openid", "offline_access"},
+		AMR: []string{"pwd", "otp"}, AuthTime: now, CreatedAt: now, ExpiresAt: now.Add(time.Hour),
+	}
+	if err := st.CreateRefreshToken(ctx, refresh); err != nil {
+		t.Fatalf("refresh: %v", err)
+	}
+	if err := st.RotateRefreshToken(ctx, refresh.TokenHash, secondHash, now); err != nil {
+		t.Fatalf("rotate: %v", err)
+	}
+	if err := st.RotateRefreshToken(ctx, refresh.TokenHash, thirdHash, now); !errors.Is(err, store.ErrRefreshReuse) {
+		t.Fatalf("reuse error = %v", err)
+	}
+	revoked, err := st.RevokeUserSessions(ctx, tenant.ID, user.ID, "test", now)
+	if err != nil || len(revoked) != 1 {
+		t.Fatalf("revoke sessions = %v, %v", revoked, err)
+	}
+	loaded, err := st.SessionByID(ctx, session.ID)
+	if err != nil || loaded.RevokedAt == nil {
+		t.Fatalf("session not revoked: %v", err)
+	}
+}
+
+func TestAuditChainPersists(t *testing.T) {
+	st := openStore(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	tenantID := uuid.New()
+	if err := st.InTx(ctx, func(tx *store.Store) error {
+		return tx.AppendAudit(ctx, &store.AuditEntry{
+			ID: uuid.New(), OccurredAt: now, TenantID: &tenantID,
+			ActorType: "user", ActorID: "actor", Action: "test.action",
+			TargetType: "user", TargetID: "target", Outcome: "success",
+			SourceIP: "203.0.113.9", RequestID: "req", Detail: []byte(`{"k":"v"}`),
+		})
+	}); err != nil {
+		t.Fatalf("append audit: %v", err)
+	}
+	entries, err := st.AuditWindow(ctx, 1, 1000)
+	if err != nil {
+		t.Fatalf("window: %v", err)
+	}
+	predecessor, err := st.AuditHashBefore(ctx, entries[0].Seq)
+	if err != nil {
+		t.Fatalf("predecessor: %v", err)
+	}
+	if err := audit.VerifyFrom(entries, predecessor); err != nil {
+		t.Fatalf("verify: %v", err)
+	}
+}
+
+func TestE2EEPolicyAtCreation(t *testing.T) {
+	st := openStore(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	tenant := &store.Tenant{ID: uuid.New(), Slug: "policy-" + uuid.NewString()[:8], Name: "策略租户", Status: "active", CreatedAt: now, UpdatedAt: now}
+	if err := st.CreateTenant(ctx, tenant); err != nil {
+		t.Fatalf("tenant: %v", err)
+	}
+	level, err := st.E2EEPolicy(ctx, tenant.ID, nil)
+	if err != nil || level != policy.LevelRequired {
+		t.Fatalf("default level = %v, %v", level, err)
+	}
+	if _, err := st.SetE2EEPolicy(ctx, tenant.ID, "tenant", nil, policy.LevelForbidden, nil, now); err != nil {
+		t.Fatalf("set policy: %v", err)
+	}
+	level, err = st.E2EEPolicy(ctx, tenant.ID, nil)
+	if err != nil || level != policy.LevelForbidden {
+		t.Fatalf("level = %v, %v", level, err)
+	}
+	if _, err := policy.EncryptionContent(level, true); !errors.Is(err, policy.ErrEncryptionForbidden) {
+		t.Fatalf("error = %v", err)
+	}
+}
+
+func TestChangeStreamCursor(t *testing.T) {
+	st := openStore(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	tenant := &store.Tenant{ID: uuid.New(), Slug: "events-" + uuid.NewString()[:8], Name: "事件租户", Status: "active", CreatedAt: now, UpdatedAt: now}
+	if err := st.CreateTenant(ctx, tenant); err != nil {
+		t.Fatalf("tenant: %v", err)
+	}
+	event := &store.DomainEvent{
+		ID: uuid.New(), Kind: events.KindUserCreated, TenantID: &tenant.ID,
+		AggregateType: events.AggregateUser, AggregateID: uuid.New(),
+		Payload: []byte(`{"user_id":"` + uuid.NewString() + `"}`), OccurredAt: now,
+	}
+	if err := st.AppendEvent(ctx, event); err != nil {
+		t.Fatalf("append event: %v", err)
+	}
+	head, err := st.LatestEventSequence(ctx)
+	if err != nil {
+		t.Fatalf("head: %v", err)
+	}
+	list, err := st.EventsAfter(ctx, event.Seq-1, 10)
+	if err != nil || len(list) == 0 {
+		t.Fatalf("events = %d, %v", len(list), err)
+	}
+	if list[0].ID != event.ID {
+		t.Fatalf("event id mismatch")
+	}
+	if err := st.AdvanceConsumer(ctx, "test-consumer", head, now); err != nil {
+		t.Fatalf("advance: %v", err)
+	}
+	cursor, err := st.ConsumerCursor(ctx, "test-consumer")
+	if err != nil || cursor != head {
+		t.Fatalf("cursor = %d, %v", cursor, err)
+	}
+	applied, err := st.MarkMatrixApplied(ctx, event.ID, "test-handler", now)
+	if err != nil || !applied {
+		t.Fatalf("mark applied = %v, %v", applied, err)
+	}
+	applied, err = st.MarkMatrixApplied(ctx, event.ID, "test-handler", now)
+	if err != nil || applied {
+		t.Fatalf("second mark applied = %v, %v", applied, err)
+	}
+}
+
+func TestSpacePowerSubjectsStayInsideTenant(t *testing.T) {
+	st := openStore(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+
+	createTenant := func(label string) (*store.Tenant, *store.User, *store.OrgUnit) {
+		tenant := &store.Tenant{ID: uuid.New(), Slug: label + "-" + uuid.NewString()[:8], Name: label, Status: "active", CreatedAt: now, UpdatedAt: now}
+		if err := st.CreateTenant(ctx, tenant); err != nil {
+			t.Fatalf("tenant: %v", err)
+		}
+		unit := &store.OrgUnit{ID: uuid.New(), TenantID: tenant.ID, Key: "eng", Name: "Engineering", Path: "/eng", CreatedAt: now}
+		if err := st.CreateOrgUnit(ctx, unit); err != nil {
+			t.Fatalf("org unit: %v", err)
+		}
+		user := &store.User{
+			ID: uuid.New(), TenantID: tenant.ID, Username: label, Email: label + "@example.test",
+			DisplayName: label, Status: "active", PasswordHash: "hash",
+			PasswordUpdatedAt: now, CreatedAt: now, UpdatedAt: now,
+		}
+		if err := st.CreateUser(ctx, user); err != nil {
+			t.Fatalf("user: %v", err)
+		}
+		if err := st.AddMembership(ctx, user.ID, unit.ID, true, now); err != nil {
+			t.Fatalf("membership: %v", err)
+		}
+		return tenant, user, unit
+	}
+
+	ownerTenant, ownerUser, ownerUnit := createTenant("owner")
+	_, otherUser, _ := createTenant("other")
+	space := &store.Space{
+		ID: uuid.New(), TenantID: ownerTenant.ID, Key: "general", Name: "General",
+		Status: "pending", CreatedAt: now, UpdatedAt: now,
+	}
+	if err := st.CreateSpace(ctx, space); err != nil {
+		t.Fatalf("space: %v", err)
+	}
+	role, err := st.RoleByKey(ctx, ownerTenant.ID, "space.admin")
+	if err != nil {
+		t.Fatalf("role: %v", err)
+	}
+	if err := st.CreateBinding(ctx, &store.Binding{
+		ID: uuid.New(), TenantID: ownerTenant.ID, RoleID: role.ID, RoleKey: role.Key,
+		SubjectKind: "user", SubjectID: ownerUser.ID, ScopeKind: "tenant", CreatedAt: now,
+	}); err != nil {
+		t.Fatalf("role binding: %v", err)
+	}
+	bindings := []store.SpaceBinding{
+		{SpaceID: space.ID, SubjectKind: "org_unit", SubjectID: ownerUnit.ID, PowerLevel: 50},
+		{SpaceID: space.ID, SubjectKind: "role", SubjectID: role.ID, PowerLevel: 100},
+	}
+	if err := st.ReplaceSpaceBindings(ctx, space.ID, bindings); err != nil {
+		t.Fatalf("bindings: %v", err)
+	}
+	subjects, err := st.SpacePowerSubjects(ctx, ownerTenant.ID, space.ID)
+	if err != nil {
+		t.Fatalf("subjects: %v", err)
+	}
+	levels := map[uuid.UUID]int{}
+	for _, subject := range subjects {
+		levels[subject.UserID] = subject.Level
+	}
+	if levels[ownerUser.ID] != 100 {
+		t.Fatalf("owner level = %d, want 100", levels[ownerUser.ID])
+	}
+	if _, leaked := levels[otherUser.ID]; leaked {
+		t.Fatal("power level subjects leaked across tenants")
+	}
+}
+
+func TestScopedPermissionsFollowTheOrgTree(t *testing.T) {
+	st := openStore(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	tenant := &store.Tenant{ID: uuid.New(), Slug: "scope-" + uuid.NewString()[:8], Name: "范围租户", Status: "active", CreatedAt: now, UpdatedAt: now}
+	if err := st.CreateTenant(ctx, tenant); err != nil {
+		t.Fatalf("tenant: %v", err)
+	}
+	root := &store.OrgUnit{ID: uuid.New(), TenantID: tenant.ID, Key: "eng", Name: "Engineering", Path: "/eng", CreatedAt: now}
+	if err := st.CreateOrgUnit(ctx, root); err != nil {
+		t.Fatalf("root unit: %v", err)
+	}
+	platform := &store.OrgUnit{ID: uuid.New(), TenantID: tenant.ID, ParentID: &root.ID, Key: "platform", Name: "Platform", Path: "/eng/platform", CreatedAt: now}
+	if err := st.CreateOrgUnit(ctx, platform); err != nil {
+		t.Fatalf("unit: %v", err)
+	}
+	runtime := &store.OrgUnit{ID: uuid.New(), TenantID: tenant.ID, ParentID: &platform.ID, Key: "runtime", Name: "Runtime", Path: "/eng/platform/runtime", CreatedAt: now}
+	if err := st.CreateOrgUnit(ctx, runtime); err != nil {
+		t.Fatalf("child unit: %v", err)
+	}
+	sibling := &store.OrgUnit{ID: uuid.New(), TenantID: tenant.ID, ParentID: &root.ID, Key: "platform2", Name: "Platform 2", Path: "/eng/platform2", CreatedAt: now}
+	if err := st.CreateOrgUnit(ctx, sibling); err != nil {
+		t.Fatalf("sibling unit: %v", err)
+	}
+	user := &store.User{
+		ID: uuid.New(), TenantID: tenant.ID, Username: "scope-user", Email: "scope@example.test",
+		DisplayName: "Scope", Status: "active", PasswordHash: "hash",
+		PasswordUpdatedAt: now, CreatedAt: now, UpdatedAt: now,
+	}
+	if err := st.CreateUser(ctx, user); err != nil {
+		t.Fatalf("user: %v", err)
+	}
+	if err := st.AddMembership(ctx, user.ID, root.ID, true, now); err != nil {
+		t.Fatalf("membership: %v", err)
+	}
+	role, err := st.RoleByKey(ctx, tenant.ID, "org.manager")
+	if err != nil {
+		t.Fatalf("role: %v", err)
+	}
+	if err := st.CreateBinding(ctx, &store.Binding{
+		ID: uuid.New(), TenantID: tenant.ID, RoleID: role.ID, RoleKey: role.Key,
+		SubjectKind: "user", SubjectID: user.ID, ScopeKind: policy.ScopeOrgUnit,
+		ScopeID: &platform.ID, CreatedAt: now,
+	}); err != nil {
+		t.Fatalf("binding: %v", err)
+	}
+
+	tenantPermissions, err := st.EffectivePermissions(ctx, tenant.ID, user.ID)
+	if err != nil {
+		t.Fatalf("tenant permissions: %v", err)
+	}
+	if tenantPermissions.Has("directory.org_unit.manage") {
+		t.Fatal("organisation-scoped grant leaked into tenant scope")
+	}
+
+	own, err := st.EffectivePermissionsInScope(ctx, tenant.ID, user.ID, policy.ScopeOrgUnit, &platform.ID)
+	if err != nil {
+		t.Fatalf("own scope: %v", err)
+	}
+	if !own.Has("directory.org_unit.manage") || !own.Has("identity.user.read") {
+		t.Fatalf("own scope permissions = %v", own.Sorted())
+	}
+
+	ancestor, err := st.EffectivePermissionsInScope(ctx, tenant.ID, user.ID, policy.ScopeOrgUnit, &root.ID)
+	if err != nil {
+		t.Fatalf("ancestor scope: %v", err)
+	}
+	if ancestor.Has("directory.org_unit.manage") {
+		t.Fatal("ancestor unit inherited a descendant grant")
+	}
+
+	descendant, err := st.EffectivePermissionsInScope(ctx, tenant.ID, user.ID, policy.ScopeOrgUnit, &runtime.ID)
+	if err != nil {
+		t.Fatalf("descendant scope: %v", err)
+	}
+	if !descendant.Has("directory.org_unit.manage") {
+		t.Fatal("descendant unit did not inherit the grant")
+	}
+
+	neighbour, err := st.EffectivePermissionsInScope(ctx, tenant.ID, user.ID, policy.ScopeOrgUnit, &sibling.ID)
+	if err != nil {
+		t.Fatalf("sibling scope: %v", err)
+	}
+	if neighbour.Has("directory.org_unit.manage") {
+		t.Fatal("sibling unit inherited the grant")
+	}
+}
+
+func TestDetectionStateLivesInPostgres(t *testing.T) {
+	st := openStore(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	tenant := &store.Tenant{ID: uuid.New(), Slug: "detect-" + uuid.NewString()[:8], Name: "检测租户", Status: "active", CreatedAt: now, UpdatedAt: now}
+	if err := st.CreateTenant(ctx, tenant); err != nil {
+		t.Fatalf("tenant: %v", err)
+	}
+	user := &store.User{
+		ID: uuid.New(), TenantID: tenant.ID, Username: "detect-user", Email: "detect@example.test",
+		DisplayName: "Detect", Status: "active", PasswordHash: "hash",
+		PasswordUpdatedAt: now, CreatedAt: now, UpdatedAt: now,
+	}
+	if err := st.CreateUser(ctx, user); err != nil {
+		t.Fatalf("user: %v", err)
+	}
+	key := "fail:user:" + tenant.ID.String() + ":" + user.Username
+	first, err := st.IncrementCounter(ctx, key, time.Minute, now)
+	if err != nil || first != 1 {
+		t.Fatalf("first counter = %d, %v", first, err)
+	}
+	second, err := st.IncrementCounter(ctx, key, time.Minute, now.Add(10*time.Second))
+	if err != nil || second != 2 {
+		t.Fatalf("second counter = %d, %v", second, err)
+	}
+	afterWindow, err := st.IncrementCounter(ctx, key, time.Minute, now.Add(2*time.Minute))
+	if err != nil || afterWindow != 1 {
+		t.Fatalf("expired counter = %d, %v", afterWindow, err)
+	}
+
+	added, err := st.AddDevice(ctx, user.ID, "device-a", now)
+	if err != nil || !added {
+		t.Fatalf("add device = %v, %v", added, err)
+	}
+	added, err = st.AddDevice(ctx, user.ID, "device-a", now)
+	if err != nil || added {
+		t.Fatalf("duplicate device = %v, %v", added, err)
+	}
+	count, err := st.CountDevices(ctx, user.ID)
+	if err != nil || count != 1 {
+		t.Fatalf("device count = %d, %v", count, err)
+	}
+	if country, known, err := st.LastCountry(ctx, user.ID); err != nil || known || country != "" {
+		t.Fatalf("initial country = %q, %v, %v", country, known, err)
+	}
+	if err := st.SetCountry(ctx, user.ID, "CN", now); err != nil {
+		t.Fatalf("set country: %v", err)
+	}
+	if country, known, err := st.LastCountry(ctx, user.ID); err != nil || !known || country != "CN" {
+		t.Fatalf("stored country = %q, %v, %v", country, known, err)
+	}
+	if err := st.PurgeDetectionState(ctx, now.Add(10*time.Minute), now.Add(time.Hour)); err != nil {
+		t.Fatalf("purge detection: %v", err)
+	}
+	if _, err := st.IncrementCounter(ctx, key, time.Minute, now.Add(20*time.Minute)); err != nil {
+		t.Fatalf("counter after purge: %v", err)
+	}
+}
+
+func TestAuditRetentionKeepsChainVerifiable(t *testing.T) {
+	st := openStore(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	if _, err := st.PruneAudit(ctx, now); err != nil {
+		t.Fatalf("reset audit log: %v", err)
+	}
+	append := func(at time.Time, action string) {
+		err := st.InTx(ctx, func(tx *store.Store) error {
+			return tx.AppendAudit(ctx, &store.AuditEntry{
+				ID: uuid.New(), OccurredAt: at, ActorType: "user", ActorID: "tester",
+				Action: action, TargetType: "test", TargetID: action, Outcome: "success", RequestID: "retention-test",
+			})
+		})
+		if err != nil {
+			t.Fatalf("append audit: %v", err)
+		}
+	}
+	append(now.Add(-72*time.Hour), "old.one")
+	append(now.Add(-48*time.Hour), "old.two")
+	append(now.Add(-1*time.Hour), "fresh.one")
+
+	result, err := st.PruneAudit(ctx, now.Add(-24*time.Hour))
+	if err != nil {
+		t.Fatalf("prune audit: %v", err)
+	}
+	if result.Count != 2 || len(result.CutoffHash) == 0 {
+		t.Fatalf("unexpected prune result: %+v", result)
+	}
+	window, err := st.AuditWindow(ctx, 1, 100)
+	if err != nil {
+		t.Fatalf("audit window: %v", err)
+	}
+	if len(window) != 1 || window[0].Record.Action != "fresh.one" {
+		t.Fatalf("unexpected retained entries: %+v", window)
+	}
+	predecessor, err := st.AuditHashBefore(ctx, window[0].Seq)
+	if err != nil {
+		t.Fatalf("audit predecessor: %v", err)
+	}
+	if err := audit.VerifyFrom(window, predecessor); err != nil {
+		t.Fatalf("retained chain broken: %v", err)
+	}
+	again, err := st.PruneAudit(ctx, now.Add(-24*time.Hour))
+	if err != nil || again.Count != 0 {
+		t.Fatalf("idempotent prune failed: %+v %v", again, err)
+	}
+}

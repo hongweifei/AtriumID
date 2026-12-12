@@ -1,0 +1,24 @@
+{{define "console_audit"}}{{template "console_start" .}}
+<div class="page-head">
+  <div><h1>审计</h1><p>审计记录只追加，并以哈希链逐条校验。</p></div>
+</div>
+<form class="toolbar" method="get" action="/console/audit">
+  <input name="action" value="{{.Action}}" placeholder="按操作前缀过滤，例如 identity.user." aria-label="审计操作过滤">
+  <button class="btn secondary" type="submit">过滤</button>
+  <a class="btn secondary" href="/console/audit?verify=1&action={{.Action}}">校验哈希链</a>
+  {{if .Action}}<a class="btn ghost" href="/console/audit">清除</a>{{end}}
+</form>
+{{if .Verified}}<div class="notice">已校验 {{.VerifiedCount}} 条记录，哈希链完整。</div>{{end}}
+{{if .VerifyError}}<div class="alert">{{.VerifyError}}</div>{{end}}
+<section class="panel">
+  <div class="panel-body flush table-wrap">
+    <table>
+      <thead><tr><th>序号</th><th>时间</th><th>操作</th><th>操作者</th><th>目标</th><th>结果</th></tr></thead>
+      <tbody>
+      {{range .Entries}}<tr><td class="mono">{{.Seq}}</td><td class="muted">{{timefmt .OccurredAt}}</td><td>{{.Action}}</td><td class="mono">{{.ActorID}}</td><td>{{.TargetType}}<span class="muted mono">:{{.TargetID}}</span></td><td><span class="badge {{statusTone .Outcome}}">{{.Outcome}}</span></td></tr>
+      {{else}}<tr><td colspan="6" class="empty">没有审计记录</td></tr>{{end}}
+      </tbody>
+    </table>
+  </div>
+</section>
+{{template "console_end" .}}{{end}}

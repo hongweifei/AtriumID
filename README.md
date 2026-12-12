@@ -1,0 +1,103 @@
+# Atrium
+
+统一身份与通信融合平台。中心账号服务器是唯一权威身份源，负责凭证、多因素认证、授权、审计与目录变更；Matrix 承担会话与消息传输，由独立同步服务按变更流执行身份、房间权限与加密策略。
+
+## 组成
+
+| 组件 | 路径 | 职责 |
+|---|---|---|
+| `identityd` | `cmd/identityd` | OIDC 提供者、登录与多因素认证、自助服务、管理接口、审计链、变更流 |
+| `syncsd` | `cmd/syncsd` | 消费变更流，在 Matrix 侧创建身份、停用账号、写入房间权限与加密状态，邀请归档参与者，暴露应用服务回调与指标 |
+| `archiver` | `archiver/` | 组织可审计路径的无头客户端：加入加密房间、解密、归档、受审计的检索接口 |
+| `internal/policy` | `internal/policy` | 纯决策函数：权限并集与分级授权、多因素触发、加密策略 |
+| `migrations` | `migrations` | 前向迁移：目录、凭证、令牌、策略、审计、变更流 |
+
+## 技术选型
+
+Go 1.27，单一语言贯穿两个服务：OIDC 与 WebAuthn 的成熟库、单静态二进制带来的部署与扩容成本优势，以及与 Matrix 应用服务协议的直接 HTTP 对接。
+
+## 目录结构
+
+```
+atrium/
+  build-windows.ps1    Windows 分发包构建
+  cmd/identityd        账号服务器入口
+  cmd/syncsd           Matrix 同步服务入口
+  internal/auth        口令、TOTP、恢复码、WebAuthn
+  internal/audit       审计哈希链
+  internal/config      环境配置加载与校验
+  internal/console     管理后台模板、样式、脚本与渲染器
+  internal/crypto      字段级封装加密
+  internal/detect      安全事件检测与告警投递
+  internal/alert       SMTP 告警投递
+  internal/envfile     环境文件读取与合并
+  internal/events      变更流事件类型
+  internal/id          UUIDv7 标识生成
+  internal/matrix      Matrix 应用服务客户端、权限映射
+  internal/oidc        签名密钥环、令牌签发与校验
+  internal/platform    日志、HTTP 中间件、问题响应
+  internal/policy      授权、多因素与加密策略决策
+  internal/server      HTTP 端点：OIDC、登录、自助服务、管理接口
+  internal/store       PostgreSQL 数据访问
+  internal/sync        变更流消费与幂等执行
+  archiver             Rust 归档参与者
+  deploy               部署清单、应用服务注册、告警规则
+  docs                 架构与运维文档
+  migrations           数据库迁移
+```
+
+## 快速开始
+
+```bash
+cd deploy
+./up.sh
+cat bootstrap.json
+```
+
+容器首次安装：
+
+```bash
+cd deploy
+./first-run.sh
+```
+
+首次安装写入命名卷 `atrium-data`；完成后浏览器使用 `https://<域名>/console/`。需要显式配置或已有环境文件时，继续使用 `./up.sh` 与 `./gui.sh`。
+
+Linux 原生服务部署：执行 `make build-linux`，把 `dist/atrium-linux-amd64` 复制到服务器，以 root 运行 `install-service.sh`，浏览器打开 `http://127.0.0.1:8090` 完成首次安装。详见 `deploy/linux.md`。
+
+Windows 服务器：在仓库根目录执行 `.\build-windows.ps1`，把 `dist/atrium-windows-amd64` 复制到服务器，以管理员身份运行 `install-service.ps1`，浏览器完成首次安装。`-Zip` 同时生成压缩包。详见 `deploy/windows.md`。
+
+一条命令完成密钥生成、数据库启动、迁移、租户与管理员创建、账号服务器启动。启用 Matrix 使用 `./up.sh matrix`，启用归档使用 `./up.sh archive`，具体字段见 `deploy/README.md`。
+
+部署完成后，浏览器打开 `https://<域名>/console/`；站点域名为 `localhost` 时使用 `https://localhost:8443/console/`。使用 `bootstrap.json` 中的租户标识与管理员账号登录管理控制台。用户、组织单元、组、角色、加密与多因素策略、OIDC 客户端、空间与审计日志都可以在控制台完成。
+
+本地从源码运行时，将 `ATRIUM_INSECURE_HTTP=true`、`ATRIUM_ISSUER=http://localhost:8443`，其余变量按 `.env.example` 填写；生产环境强制 TLS。
+
+## 创建租户与客户端
+
+```bash
+curl -sS -X POST https://id.example.com/admin/v1/tenants \
+  -H "Authorization: Bearer $ATRIUM_ADMIN_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"slug":"acme","name":"Acme","admin_username":"admin","admin_email":"admin@acme.example","admin_password":"<合规口令>"}'
+
+curl -sS -X POST https://id.example.com/admin/v1/clients \
+  -H "Authorization: Bearer $ATRIUM_ADMIN_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"tenant_id":"<tenant-id>","client_id":"matrix","name":"Matrix","redirect_uris":["https://matrix.example.com/oidc/callback"],"grant_types":["authorization_code","refresh_token"],"scopes":["openid","profile","email","offline_access"],"backchannel_logout_uri":"https://matrix.example.com/oidc/backchannel-logout"}'
+```
+
+客户端密钥只在创建响应中出现一次。
+
+## 关键不变量
+
+- 审计日志只追加：数据库触发器拒绝 `UPDATE` 与 `DELETE`，每条记录以长度前缀编码链接到前一条的哈希。
+- 状态集中于 PostgreSQL：会话、令牌、检测状态与游标都在其中，没有额外缓存层；单机与多节点使用同一套代码与配置。
+- 令牌与会话即时生效：会话撤销后，内省端点立即返回 `active: false`；刷新令牌轮换检测重用并撤销整个令牌族。
+- 加密策略只在创建房间时生效：策略变更不重写存量房间的 `m.room.encryption`，变更事件是解释明文与密文的权威依据。
+- 同步幂等：事件标识与处理器的组合唯一，重复消费不产生重复副作用。
+
+## 文档
+
+- `docs/architecture.md`：部署拓扑、认证时序、同步链路、数据模型
+- `docs/operations.md`：密钥轮换、时钟、降级策略、数据保留

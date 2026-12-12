@@ -1,0 +1,416 @@
+// Package config loads and validates the process configuration from the environment.
+package config
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"net/netip"
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Config is the complete runtime configuration of a service process.
+type Config struct {
+	Environment           string
+	HTTPAddr              string
+	Issuer                *url.URL
+	DatabaseURL           string
+	TLSCertFile           string
+	TLSKeyFile            string
+	InsecureHTTP          bool
+	SigningKeyDir         string
+	ActiveSigningKid      string
+	FieldKey              string
+	AdminTokenHash        []byte
+	LogLevel              string
+	LogFile               string
+	EnvFile               string
+	TrustedProxies        []netip.Prefix
+	ArchivePurgeAfter     time.Duration
+	AuditRetention        time.Duration
+	LoginFailureThreshold int
+	LoginLockDuration     time.Duration
+
+	WebAuthn WebAuthnConfig
+	Session  SessionConfig
+	Token    TokenConfig
+	Password PasswordConfig
+	Matrix   MatrixConfig
+	Sync     SyncConfig
+	Alert    AlertConfig
+	SMTP     SMTPConfig
+}
+
+// WebAuthnConfig configures the relying party.
+type WebAuthnConfig struct {
+	RPID          string
+	RPDisplayName string
+	RPOrigins     []string
+}
+
+// SessionConfig bounds browser sessions at the account server.
+type SessionConfig struct {
+	IdleTTL     time.Duration
+	AbsoluteTTL time.Duration
+}
+
+// TokenConfig bounds every issued credential.
+type TokenConfig struct {
+	AccessTTL        time.Duration
+	IDTTL            time.Duration
+	RefreshTTL       time.Duration
+	AuthorizationTTL time.Duration
+	AuthRequestTTL   time.Duration
+	ClockSkew        time.Duration
+}
+
+// PasswordConfig is the credential policy of a tenant unless overridden.
+type PasswordConfig struct {
+	MinLength  int
+	MaxLength  int
+	ReuseDepth int
+	MaxAge     time.Duration
+	MinClasses int
+}
+
+// MatrixConfig points the synchronisation service at the homeserver.
+type MatrixConfig struct {
+	HomeserverURL   string
+	ServerName      string
+	ApplicationID   string
+	ASToken         string
+	HSToken         string
+	SenderLocalpart string
+	UserLocalpart   string
+	AliasPrefix     string
+	ArchiverMXID    string
+	ListenAddr      string
+	AdminURL        string
+	AdminToken      string
+	RequestTimeout  time.Duration
+}
+
+// SyncConfig tunes the change stream consumer.
+type SyncConfig struct {
+	ConsumerName string
+	Batch        int
+	PollInterval time.Duration
+}
+
+// SMTPConfig carries the security alert mail channel.
+type SMTPConfig struct {
+	Host       string
+	Port       int
+	Mode       string
+	Username   string
+	Password   string
+	From       string
+	Recipients []string
+	Timeout    time.Duration
+}
+
+// AlertConfig carries the security event webhook.
+type AlertConfig struct {
+	WebhookURL    string
+	WebhookSecret string
+	Timeout       time.Duration
+}
+
+func env(key string) string { return strings.TrimSpace(os.Getenv(key)) }
+
+func mustEnv(key string) (string, error) {
+	value := env(key)
+	if value == "" {
+		return "", fmt.Errorf("config: %s is required", key)
+	}
+	return value, nil
+}
+
+func envOr(key, fallback string) string {
+	if value := env(key); value != "" {
+		return value
+	}
+	return fallback
+}
+
+func envDuration(key string, fallback time.Duration) (time.Duration, error) {
+	raw := env(key)
+	if raw == "" {
+		return fallback, nil
+	}
+	value, err := time.ParseDuration(raw)
+	if err != nil {
+		return 0, fmt.Errorf("config: %s: %w", key, err)
+	}
+	return value, nil
+}
+
+func envInt(key string, fallback int) (int, error) {
+	raw := env(key)
+	if raw == "" {
+		return fallback, nil
+	}
+	value, err := strconv.Atoi(raw)
+	if err != nil {
+		return 0, fmt.Errorf("config: %s: %w", key, err)
+	}
+	return value, nil
+}
+
+func envBool(key string, fallback bool) (bool, error) {
+	raw := env(key)
+	if raw == "" {
+		return fallback, nil
+	}
+	value, err := strconv.ParseBool(raw)
+	if err != nil {
+		return false, fmt.Errorf("config: %s: %w", key, err)
+	}
+	return value, nil
+}
+
+func parsePrefixes(raw string) ([]netip.Prefix, error) {
+	if raw == "" {
+		return nil, nil
+	}
+	var out []netip.Prefix
+	for _, part := range strings.Split(raw, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		prefix, err := netip.ParsePrefix(part)
+		if err != nil {
+			return nil, fmt.Errorf("config: ATRIUM_TRUSTED_PROXIES %q: %w", part, err)
+		}
+		out = append(out, prefix)
+	}
+	return out, nil
+}
+
+// Load reads the environment and fails on the first violation.
+func Load() (*Config, error) {
+	cfg := &Config{
+		Environment:      envOr("ATRIUM_ENV", "production"),
+		HTTPAddr:         envOr("ATRIUM_HTTP_ADDR", ":8443"),
+		SigningKeyDir:    envOr("ATRIUM_SIGNING_KEY_DIR", "/run/secrets/oidc-keys"),
+		ActiveSigningKid: env("ATRIUM_SIGNING_ACTIVE_KID"),
+		LogLevel:         envOr("ATRIUM_LOG_LEVEL", "info"),
+		LogFile:          env("ATRIUM_LOG_FILE"),
+		EnvFile:          env("ATRIUM_ENV_FILE"),
+	}
+	var err error
+	if cfg.DatabaseURL, err = mustEnv("ATRIUM_DATABASE_URL"); err != nil {
+		return nil, err
+	}
+	if cfg.InsecureHTTP, err = envBool("ATRIUM_INSECURE_HTTP", false); err != nil {
+		return nil, err
+	}
+	if !cfg.InsecureHTTP {
+		if cfg.TLSCertFile, err = mustEnv("ATRIUM_TLS_CERT_FILE"); err != nil {
+			return nil, err
+		}
+		if cfg.TLSKeyFile, err = mustEnv("ATRIUM_TLS_KEY_FILE"); err != nil {
+			return nil, err
+		}
+	}
+	issuerRaw, err := mustEnv("ATRIUM_ISSUER")
+	if err != nil {
+		return nil, err
+	}
+	if cfg.Issuer, err = url.Parse(issuerRaw); err != nil {
+		return nil, fmt.Errorf("config: ATRIUM_ISSUER: %w", err)
+	}
+	if !cfg.InsecureHTTP && cfg.Issuer.Scheme != "https" {
+		return nil, errors.New("config: ATRIUM_ISSUER must use https")
+	}
+	if cfg.FieldKey, err = mustEnv("ATRIUM_FIELD_KEY"); err != nil {
+		return nil, err
+	}
+	adminHash, err := mustEnv("ATRIUM_ADMIN_TOKEN_SHA256")
+	if err != nil {
+		return nil, err
+	}
+	if cfg.AdminTokenHash, err = hex.DecodeString(adminHash); err != nil || len(cfg.AdminTokenHash) != sha256.Size {
+		return nil, errors.New("config: ATRIUM_ADMIN_TOKEN_SHA256 must be a hex encoded sha256 digest")
+	}
+	if cfg.TrustedProxies, err = parsePrefixes(env("ATRIUM_TRUSTED_PROXIES")); err != nil {
+		return nil, err
+	}
+
+	cfg.Session.IdleTTL, err = envDuration("ATRIUM_SESSION_IDLE_TTL", 30*time.Minute)
+	if err != nil {
+		return nil, err
+	}
+	cfg.Session.AbsoluteTTL, err = envDuration("ATRIUM_SESSION_ABSOLUTE_TTL", 12*time.Hour)
+	if err != nil {
+		return nil, err
+	}
+	cfg.Token.AccessTTL, err = envDuration("ATRIUM_ACCESS_TOKEN_TTL", 15*time.Minute)
+	if err != nil {
+		return nil, err
+	}
+	cfg.Token.IDTTL, err = envDuration("ATRIUM_ID_TOKEN_TTL", 15*time.Minute)
+	if err != nil {
+		return nil, err
+	}
+	cfg.Token.RefreshTTL, err = envDuration("ATRIUM_REFRESH_TOKEN_TTL", 720*time.Hour)
+	if err != nil {
+		return nil, err
+	}
+	cfg.Token.AuthorizationTTL, err = envDuration("ATRIUM_AUTHORIZATION_CODE_TTL", 60*time.Second)
+	if err != nil {
+		return nil, err
+	}
+	cfg.Token.AuthRequestTTL, err = envDuration("ATRIUM_AUTH_REQUEST_TTL", 10*time.Minute)
+	if err != nil {
+		return nil, err
+	}
+	cfg.Token.ClockSkew, err = envDuration("ATRIUM_CLOCK_SKEW", 5*time.Second)
+	if err != nil {
+		return nil, err
+	}
+
+	cfg.Password.MinLength, err = envInt("ATRIUM_PASSWORD_MIN_LENGTH", 12)
+	if err != nil {
+		return nil, err
+	}
+	cfg.Password.MaxLength, err = envInt("ATRIUM_PASSWORD_MAX_LENGTH", 256)
+	if err != nil {
+		return nil, err
+	}
+	cfg.Password.ReuseDepth, err = envInt("ATRIUM_PASSWORD_REUSE_DEPTH", 5)
+	if err != nil {
+		return nil, err
+	}
+	cfg.Password.MinClasses, err = envInt("ATRIUM_PASSWORD_MIN_CLASSES", 3)
+	if err != nil {
+		return nil, err
+	}
+	cfg.Password.MaxAge, err = envDuration("ATRIUM_PASSWORD_MAX_AGE", 180*24*time.Hour)
+	if err != nil {
+		return nil, err
+	}
+
+	cfg.WebAuthn.RPID = envOr("ATRIUM_WEBAUTHN_RPID", cfg.Issuer.Hostname())
+	cfg.WebAuthn.RPDisplayName = envOr("ATRIUM_WEBAUTHN_RP_NAME", "Atrium")
+	origin := cfg.Issuer.Scheme + "://" + cfg.Issuer.Host
+	cfg.WebAuthn.RPOrigins = []string{origin}
+	if extra := env("ATRIUM_WEBAUTHN_ORIGINS"); extra != "" {
+		cfg.WebAuthn.RPOrigins = append(cfg.WebAuthn.RPOrigins, strings.Split(extra, ",")...)
+	}
+
+	cfg.Matrix.HomeserverURL = env("ATRIUM_MATRIX_HOMESERVER_URL")
+	cfg.Matrix.ServerName = envOr("ATRIUM_MATRIX_SERVER_NAME", "matrix.local")
+	cfg.Matrix.ApplicationID = envOr("ATRIUM_MATRIX_AS_ID", "atrium-sync")
+	cfg.Matrix.ASToken = env("ATRIUM_MATRIX_AS_TOKEN")
+	cfg.Matrix.HSToken = env("ATRIUM_MATRIX_HS_TOKEN")
+	cfg.Matrix.SenderLocalpart = envOr("ATRIUM_MATRIX_SENDER_LOCALPART", "atrium-bot")
+	cfg.Matrix.UserLocalpart = envOr("ATRIUM_MATRIX_USER_LOCALPART", "u_")
+	cfg.Matrix.AliasPrefix = envOr("ATRIUM_MATRIX_ALIAS_PREFIX", "atrium-")
+	cfg.Matrix.ArchiverMXID = env("ATRIUM_MATRIX_ARCHIVER_MXID")
+	cfg.Matrix.ListenAddr = envOr("ATRIUM_MATRIX_LISTEN_ADDR", ":8081")
+	cfg.Matrix.AdminURL = env("ATRIUM_MATRIX_ADMIN_URL")
+	cfg.Matrix.AdminToken = env("ATRIUM_MATRIX_ADMIN_TOKEN")
+	if cfg.Matrix.RequestTimeout, err = envDuration("ATRIUM_MATRIX_REQUEST_TIMEOUT", 20*time.Second); err != nil {
+		return nil, err
+	}
+	cfg.Sync.ConsumerName = envOr("ATRIUM_SYNC_CONSUMER", "matrix-sync")
+	cfg.Sync.Batch, err = envInt("ATRIUM_SYNC_BATCH", 200)
+	if err != nil {
+		return nil, err
+	}
+	if cfg.Sync.PollInterval, err = envDuration("ATRIUM_SYNC_POLL_INTERVAL", 2*time.Second); err != nil {
+		return nil, err
+	}
+	if cfg.ArchivePurgeAfter, err = envDuration("ATRIUM_ARCHIVE_PURGE_AFTER", 90*24*time.Hour); err != nil {
+		return nil, err
+	}
+	if cfg.AuditRetention, err = envDuration("ATRIUM_AUDIT_RETENTION", 365*24*time.Hour); err != nil {
+		return nil, err
+	}
+	if cfg.LoginFailureThreshold, err = envInt("ATRIUM_LOGIN_FAILURE_THRESHOLD", 5); err != nil {
+		return nil, err
+	}
+	if cfg.LoginLockDuration, err = envDuration("ATRIUM_LOGIN_LOCK_DURATION", 15*time.Minute); err != nil {
+		return nil, err
+	}
+	cfg.Alert.WebhookURL = env("ATRIUM_ALERT_WEBHOOK_URL")
+	cfg.Alert.WebhookSecret = env("ATRIUM_ALERT_WEBHOOK_SECRET")
+	if cfg.Alert.Timeout, err = envDuration("ATRIUM_ALERT_TIMEOUT", 5*time.Second); err != nil {
+		return nil, err
+	}
+	if cfg.Session.IdleTTL <= 0 || cfg.Session.AbsoluteTTL <= 0 || cfg.Token.AccessTTL <= 0 {
+		return nil, errors.New("config: session and token lifetimes must be positive")
+	}
+	if cfg.Session.IdleTTL > cfg.Session.AbsoluteTTL {
+		return nil, errors.New("config: idle TTL must not exceed absolute TTL")
+	}
+	return cfg, nil
+}
+
+// ValidateMatrix fails when the synchronisation service lacks homeserver credentials.
+func (c *Config) ValidateMatrix() error {
+	if c.Matrix.HomeserverURL == "" {
+		return errors.New("config: ATRIUM_MATRIX_HOMESERVER_URL is required")
+	}
+	if c.Matrix.ASToken == "" || c.Matrix.HSToken == "" {
+		return errors.New("config: ATRIUM_MATRIX_AS_TOKEN and ATRIUM_MATRIX_HS_TOKEN are required")
+	}
+	return nil
+}
+
+// SyncConfig carries only what the synchronisation service needs.
+type SyncServiceConfig struct {
+	Environment string
+	LogLevel    string
+	LogFile     string
+	DatabaseURL string
+	Matrix      MatrixConfig
+	Sync        SyncConfig
+}
+
+// LoadSync reads the environment for the synchronisation service.
+func LoadSync() (*SyncServiceConfig, error) {
+	cfg := &SyncServiceConfig{
+		Environment: envOr("ATRIUM_ENV", "production"),
+		LogLevel:    envOr("ATRIUM_LOG_LEVEL", "info"),
+		LogFile:     envOr("ATRIUM_SYNC_LOG_FILE", env("ATRIUM_LOG_FILE")),
+	}
+	var err error
+	if cfg.DatabaseURL, err = mustEnv("ATRIUM_DATABASE_URL"); err != nil {
+		return nil, err
+	}
+	cfg.Matrix.HomeserverURL = env("ATRIUM_MATRIX_HOMESERVER_URL")
+	cfg.Matrix.ServerName = envOr("ATRIUM_MATRIX_SERVER_NAME", "matrix.local")
+	cfg.Matrix.ApplicationID = envOr("ATRIUM_MATRIX_AS_ID", "atrium-sync")
+	cfg.Matrix.ASToken = env("ATRIUM_MATRIX_AS_TOKEN")
+	cfg.Matrix.HSToken = env("ATRIUM_MATRIX_HS_TOKEN")
+	cfg.Matrix.SenderLocalpart = envOr("ATRIUM_MATRIX_SENDER_LOCALPART", "atrium-bot")
+	cfg.Matrix.UserLocalpart = envOr("ATRIUM_MATRIX_USER_LOCALPART", "u_")
+	cfg.Matrix.AliasPrefix = envOr("ATRIUM_MATRIX_ALIAS_PREFIX", "atrium-")
+	cfg.Matrix.ArchiverMXID = env("ATRIUM_MATRIX_ARCHIVER_MXID")
+	cfg.Matrix.ListenAddr = envOr("ATRIUM_MATRIX_LISTEN_ADDR", ":8081")
+	cfg.Matrix.AdminURL = env("ATRIUM_MATRIX_ADMIN_URL")
+	cfg.Matrix.AdminToken = env("ATRIUM_MATRIX_ADMIN_TOKEN")
+	if cfg.Matrix.RequestTimeout, err = envDuration("ATRIUM_MATRIX_REQUEST_TIMEOUT", 20*time.Second); err != nil {
+		return nil, err
+	}
+	cfg.Sync.ConsumerName = envOr("ATRIUM_SYNC_CONSUMER", "matrix-sync")
+	cfg.Sync.Batch, err = envInt("ATRIUM_SYNC_BATCH", 200)
+	if err != nil {
+		return nil, err
+	}
+	if cfg.Sync.PollInterval, err = envDuration("ATRIUM_SYNC_POLL_INTERVAL", 2*time.Second); err != nil {
+		return nil, err
+	}
+	if cfg.Matrix.HomeserverURL == "" || cfg.Matrix.ASToken == "" || cfg.Matrix.HSToken == "" {
+		return nil, errors.New("config: matrix homeserver URL, as token and hs token are required")
+	}
+	return cfg, nil
+}

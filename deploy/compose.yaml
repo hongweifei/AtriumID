@@ -1,0 +1,86 @@
+name: atrium
+
+# 应用服务编排。数据库既可以由 compose.postgres.yaml 在同一台机器提供，
+# 也可以指向外部受管的 PostgreSQL；两者使用同一份 atrium.env。
+services:
+  permissions:
+    image: alpine:3.20
+    command: ["sh", "-c", "mkdir -p /data && chown -R 65532:65532 /data"]
+    volumes:
+      - atrium-data:/data
+    restart: "no"
+
+  identityd:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    command: ["/usr/local/bin/identityd", "--env-file", "/var/lib/atrium/atrium.env"]
+    environment:
+      ATRIUM_DATA_DIR: /var/lib/atrium
+      ATRIUM_SETUP_ADDR: 0.0.0.0:8090
+      ATRIUM_SETUP_TOKEN: ${ATRIUM_SETUP_TOKEN:-}
+      ATRIUM_DEFAULT_DATABASE_URL: ${ATRIUM_DEFAULT_DATABASE_URL:-}
+    env_file:
+      - path: ./atrium.env
+        required: false
+    ports:
+      - "8443:8443"
+      - "8090:8090"
+    volumes:
+      - atrium-data:/var/lib/atrium
+      - ./secrets/oidc-keys:/run/secrets/oidc-keys:ro
+      - ./secrets/tls:/run/secrets/tls:ro
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      permissions:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  syncsd:
+    profiles: ["matrix"]
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    command: ["/usr/local/bin/syncsd", "--env-file", "/var/lib/atrium/atrium.env", "--wait-marker", "/var/lib/atrium/matrix.enabled"]
+    environment:
+      ATRIUM_DATA_DIR: /var/lib/atrium
+    env_file:
+      - path: ./atrium.env
+        required: false
+    ports:
+      - "127.0.0.1:8081:8081"
+    volumes:
+      - atrium-data:/var/lib/atrium
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      permissions:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  archiver:
+    profiles: ["archive"]
+    build:
+      context: ..
+      dockerfile: archiver/Dockerfile
+    command: ["/usr/local/bin/archiver"]
+    environment:
+      ATRIUM_ARCHIVER_WAIT_MARKER: /var/lib/atrium/archive.enabled
+    env_file:
+      - path: ./atrium.env
+        required: false
+    ports:
+      - "127.0.0.1:8082:8082"
+    volumes:
+      - atrium-data:/var/lib/atrium
+      - ./data/archiver:/var/lib/atrium-archiver
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      permissions:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+volumes:
+  atrium-data:

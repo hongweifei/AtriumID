@@ -1,0 +1,338 @@
+// Command identityd runs the central account server.
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"time"
+
+	"github.com/atrium-platform/atrium/internal/bootstrap"
+	"github.com/atrium-platform/atrium/internal/config"
+	"github.com/atrium-platform/atrium/internal/envfile"
+	"github.com/atrium-platform/atrium/internal/id"
+	"github.com/atrium-platform/atrium/internal/installer"
+	"github.com/atrium-platform/atrium/internal/platform"
+	"github.com/atrium-platform/atrium/internal/server"
+	"github.com/atrium-platform/atrium/internal/store"
+	"github.com/atrium-platform/atrium/migrations"
+)
+
+func main() {
+	if err := platform.RunAsService("atrium-identityd", run); err != nil {
+		slog.Error("identityd terminated", "error", err)
+		os.Exit(1)
+	}
+}
+
+func run(ctx context.Context) error {
+	flags := flag.NewFlagSet("identityd", flag.ContinueOnError)
+	envFile := flags.String("env-file", "", "环境变量文件")
+	if err := flags.Parse(os.Args[1:]); err != nil {
+		return err
+	}
+	command := flags.Arg(0)
+	if command == "" {
+		command = "serve"
+	}
+	if command != "serve" && command != "migrate" && command != "bootstrap" {
+		return fmt.Errorf("identityd: 未知子命令 %q", command)
+	}
+	path := *envFile
+	if path == "" {
+		path = os.Getenv("ATRIUM_ENV_FILE")
+	}
+	if path == "" {
+		path = defaultEnvFile()
+	}
+	if command == "serve" {
+		if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+			if err := firstRun(ctx, path); err != nil {
+				return err
+			}
+		}
+	}
+	if err := os.Setenv("ATRIUM_ENV_FILE", path); err != nil {
+		return err
+	}
+	if err := envfile.Apply(path); err != nil {
+		return err
+	}
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+	log, closer, err := platform.NewLoggerWithFile(cfg.LogLevel, cfg.Environment, cfg.LogFile)
+	if err != nil {
+		return err
+	}
+	if closer != nil {
+		defer closer.Close()
+	}
+	st, err := store.Open(ctx, cfg.DatabaseURL, log)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+
+	if command == "migrate" {
+		if err := st.Migrate(ctx, migrations.FS); err != nil {
+			return err
+		}
+		log.Info("migrations applied")
+		return nil
+	}
+	if command == "bootstrap" {
+		if err := st.Migrate(ctx, migrations.FS); err != nil {
+			return err
+		}
+		result, err := bootstrap.Run(ctx, st, cfg, bootstrapParams(), log)
+		if err != nil {
+			return err
+		}
+		encoded, err := json.MarshalIndent(result, "", "  ")
+		if err != nil {
+			return err
+		}
+		fmt.Println(string(encoded))
+		return nil
+	}
+	if os.Getenv("ATRIUM_AUTO_MIGRATE") != "false" {
+		if err := st.Migrate(ctx, migrations.FS); err != nil {
+			return err
+		}
+	}
+	app, err := server.New(cfg, log, st)
+	if err != nil {
+		return err
+	}
+	httpServer := &http.Server{
+		Addr:              cfg.HTTPAddr,
+		Handler:           app.Handler(),
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       120 * time.Second,
+	}
+	go janitor(ctx, log, st, 5*time.Minute, cfg.AuditRetention)
+	serverErr := make(chan error, 1)
+	go func() {
+		var serveErr error
+		if cfg.InsecureHTTP {
+			log.Warn("serving plaintext HTTP; this mode is for development only")
+			serveErr = httpServer.ListenAndServe()
+		} else {
+			serveErr = httpServer.ListenAndServeTLS(cfg.TLSCertFile, cfg.TLSKeyFile)
+		}
+		serverErr <- serveErr
+	}()
+	log.Info("identityd listening", "addr", cfg.HTTPAddr, "issuer", cfg.Issuer.String())
+	var serveErr error
+	restart := false
+	select {
+	case <-ctx.Done():
+	case <-app.RestartRequested():
+		restart = true
+		log.Info("configuration updated; restarting service")
+	case serveErr = <-serverErr:
+		if serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
+			log.Error("http server stopped", "error", serveErr)
+		}
+	}
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	shutdownErr := httpServer.Shutdown(shutdownCtx)
+	if restart {
+		return errors.New("配置已更新，服务重启")
+	}
+	if serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
+		return serveErr
+	}
+	return shutdownErr
+}
+
+// firstRun serves the installation wizard until the operator completes it.
+func firstRun(ctx context.Context, envPath string) error {
+	dataDir := os.Getenv("ATRIUM_DATA_DIR")
+	if dataDir == "" {
+		if runtime.GOOS == "windows" {
+			root := os.Getenv("ProgramData")
+			if root == "" {
+				root = `C:\ProgramData`
+			}
+			dataDir = filepath.Join(root, "Atrium")
+		} else {
+			dataDir = "/var/lib/atrium"
+		}
+	}
+	bundleDir := ""
+	if executable, err := os.Executable(); err == nil {
+		bundleDir = filepath.Dir(executable)
+	}
+	addr := os.Getenv("ATRIUM_SETUP_ADDR")
+	if addr == "" {
+		addr = "127.0.0.1:8090"
+	}
+	host, _, splitErr := net.SplitHostPort(addr)
+	if splitErr != nil {
+		return splitErr
+	}
+	expose := host != "" && host != "127.0.0.1" && host != "::1" && host != "localhost"
+	accessToken := os.Getenv("ATRIUM_SETUP_TOKEN")
+	if expose && accessToken == "" {
+		buffer := make([]byte, 16)
+		if _, err := rand.Read(buffer); err != nil {
+			return err
+		}
+		accessToken = hex.EncodeToString(buffer)
+		slog.Warn("远程安装界面已启用，访问令牌如下", "token", accessToken)
+	}
+	wizard, err := installer.New(installer.Options{
+		Setup:       &installer.SetupOptions{EnvFile: envPath, DataDir: dataDir, BundleDir: bundleDir},
+		Addr:        addr,
+		Expose:      expose,
+		AccessToken: accessToken,
+		Version:     "first-run",
+		Log:         slog.Default(),
+	})
+	if err != nil {
+		return err
+	}
+	runErr := make(chan error, 1)
+	go func() { runErr <- wizard.Run(ctx) }()
+	resultCh := make(chan *installer.JobResult, 1)
+	errCh := make(chan error, 1)
+	go func() {
+		result, err := wizard.WaitResult(ctx)
+		if err != nil {
+			errCh <- err
+			return
+		}
+		resultCh <- result
+	}()
+	select {
+	case result := <-resultCh:
+		slog.Info("首次安装完成", "issuer", result.Issuer, "console", result.ConsoleURL)
+		return nil
+	case err := <-errCh:
+		return err
+	case err := <-runErr:
+		if errors.Is(err, http.ErrServerClosed) {
+			return errors.New("安装界面已关闭")
+		}
+		return err
+	}
+}
+
+func defaultEnvFile() string {
+	if runtime.GOOS == "windows" {
+		root := os.Getenv("ProgramData")
+		if root == "" {
+			root = `C:\ProgramData`
+		}
+		return filepath.Join(root, "Atrium", "atrium.env")
+	}
+	return "/etc/atrium/atrium.env"
+}
+
+// janitor expires abandoned credentials and anonymises archived accounts whose purge deadline passed.
+func janitor(ctx context.Context, log *slog.Logger, st *store.Store, interval, auditRetention time.Duration) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		now := time.Now().UTC()
+		if auditRetention > 0 {
+			pruned, err := st.PruneAudit(ctx, now.Add(-auditRetention))
+			switch {
+			case err != nil:
+				log.ErrorContext(ctx, "prune audit log", "error", err)
+			case pruned.Count > 0:
+				log.InfoContext(ctx, "pruned audit log", "records", pruned.Count, "cutoff_seq", pruned.CutoffSeq)
+			}
+		}
+		if _, err := st.DeleteExpiredAuthRequests(ctx, now); err != nil {
+			log.ErrorContext(ctx, "expire authorisation requests", "error", err)
+		}
+		if _, err := st.PurgeExpiredCredentials(ctx, now); err != nil {
+			log.ErrorContext(ctx, "purge expired credentials", "error", err)
+		}
+		if err := st.PurgeDetectionState(ctx, now, now.Add(-180*24*time.Hour)); err != nil {
+			log.ErrorContext(ctx, "purge detection state", "error", err)
+		}
+		users, err := st.PurgeableUsers(ctx, now, 200)
+		if err != nil {
+			log.ErrorContext(ctx, "list purgeable accounts", "error", err)
+			continue
+		}
+		for _, user := range users {
+			tenantID := user.TenantID
+			err := st.InTx(ctx, func(tx *store.Store) error {
+				if err := tx.AnonymiseUser(ctx, user.ID, now); err != nil {
+					return err
+				}
+				return tx.AppendAudit(ctx, &store.AuditEntry{
+					ID: id.New(), OccurredAt: now, TenantID: &tenantID,
+					ActorType: "service", ActorID: "identityd-janitor",
+					Action: "user.personal_data.purged", TargetType: "user",
+					TargetID: user.ID.String(), Outcome: "success",
+				})
+			})
+			if err != nil {
+				log.ErrorContext(ctx, "anonymise archived account", "user_id", user.ID, "error", err)
+			}
+		}
+	}
+}
+
+func bootstrapParams() bootstrap.Params {
+	slug := envOr("ATRIUM_BOOTSTRAP_TENANT_SLUG", "default")
+	return bootstrap.Params{
+		TenantSlug:           slug,
+		TenantName:           envOr("ATRIUM_BOOTSTRAP_TENANT_NAME", slug),
+		AdminUsername:        envOr("ATRIUM_BOOTSTRAP_ADMIN_USERNAME", "admin"),
+		AdminEmail:           os.Getenv("ATRIUM_BOOTSTRAP_ADMIN_EMAIL"),
+		AdminPassword:        os.Getenv("ATRIUM_BOOTSTRAP_ADMIN_PASSWORD"),
+		ClientID:             os.Getenv("ATRIUM_BOOTSTRAP_CLIENT_ID"),
+		ClientName:           os.Getenv("ATRIUM_BOOTSTRAP_CLIENT_NAME"),
+		RedirectURIs:         splitList(os.Getenv("ATRIUM_BOOTSTRAP_CLIENT_REDIRECT_URIS")),
+		BackchannelLogoutURI: os.Getenv("ATRIUM_BOOTSTRAP_CLIENT_BACKCHANNEL_URI"),
+		Scopes:               splitList(os.Getenv("ATRIUM_BOOTSTRAP_CLIENT_SCOPES")),
+		GrantTypes:           splitList(os.Getenv("ATRIUM_BOOTSTRAP_CLIENT_GRANT_TYPES")),
+	}
+}
+
+func envOr(key, fallback string) string {
+	if value := strings.TrimSpace(os.Getenv(key)); value != "" {
+		return value
+	}
+	return fallback
+}
+
+func splitList(raw string) []string {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	var out []string
+	for _, part := range strings.Split(raw, ",") {
+		if part = strings.TrimSpace(part); part != "" {
+			out = append(out, part)
+		}
+	}
+	return out
+}

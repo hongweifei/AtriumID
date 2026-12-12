@@ -1,0 +1,75 @@
+name: atrium-matrix
+
+# MAS、Synapse 与反向代理。账号服务器与 syncsd 由主 compose 提供，
+# 本文件加入同一个默认网络，因此 Synapse 可以直接访问 syncsd:8081。
+services:
+  matrix-postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: postgres
+      POSTGRES_USER: matrix
+      POSTGRES_PASSWORD: ${MATRIX_DB_PASSWORD:?请先运行 setup.sh}
+    volumes:
+      - ./data/postgres:/var/lib/postgresql/data
+      - ./init/create-databases.sh:/docker-entrypoint-initdb.d/01-create-databases.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U matrix -d postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks:
+      - default
+    restart: unless-stopped
+
+  mas:
+    image: ghcr.io/element-hq/matrix-authentication-service@sha256:6010a05083a0a05458acbd534a55d040e73a3ea181a2c2f0b1c1abc7a2c37469
+    user: "0:0"
+    command: ["server", "--config=/data/config.yaml", "--config=/data/atrium.yaml"]
+    volumes:
+      - ./data/mas:/data
+    depends_on:
+      matrix-postgres:
+        condition: service_healthy
+    networks:
+      - default
+    restart: unless-stopped
+
+  synapse:
+    image: ghcr.io/element-hq/synapse@sha256:e2fe2a5087ace65923dee10611996212f56219bccc56888e3585b95426dd0044
+    user: "0:0"
+    environment:
+      SYNAPSE_CONFIG_DIR: /data
+      SYNAPSE_CONFIG_PATH: /data/homeserver.yaml
+      SYNAPSE_SERVER_NAME: ${MATRIX_SERVER_NAME:?请先运行 setup.sh}
+      SYNAPSE_REPORT_STATS: "no"
+    volumes:
+      - ./data/synapse:/data
+    ports:
+      - "127.0.0.1:8008:8008"
+    depends_on:
+      matrix-postgres:
+        condition: service_healthy
+      mas:
+        condition: service_started
+    networks:
+      - default
+    restart: unless-stopped
+
+  matrix-proxy:
+    image: caddy:2-alpine
+    ports:
+      - "443:443"
+    volumes:
+      - ./data/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ../secrets/tls:/etc/caddy/tls:ro
+    depends_on:
+      - mas
+      - synapse
+    networks:
+      - default
+    restart: unless-stopped
+
+networks:
+  default:
+    name: atrium_default
+    external: true

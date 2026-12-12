@@ -1,0 +1,127 @@
+# 运维手册
+
+## 密钥与轮换
+
+### 签名密钥
+
+签名密钥位于 `ATRIUM_SIGNING_KEY_DIR`，每个 `.pem` 文件是一把 RSA 至少 2048 位或 P-256 的 ECDSA 私钥（PKCS#1、SEC1 或 PKCS#8）。密钥标识取 JWK 拇指纹，与文件名无关。
+
+文件名以基本格式时间戳开头（`20060102T150405Z`，后接 `-` 与任意说明）时按该时间排序；否则按文件修改时间排序。容器镜像中的文件修改时间不可靠，因此生产环境一律使用时间戳前缀。
+
+轮换步骤：
+
+1. 在目录中新增一把密钥文件，时间戳晚于现有全部密钥，例如 `20270101T000000Z-signing.pem`。
+2. 滚动重启账号服务器；新密钥成为签名密钥，旧密钥继续出现在 JWKS 中用于验签。
+3. 等待旧密钥签发的全部令牌自然过期（最长 `ATRIUM_REFRESH_TOKEN_TTL`）。
+4. 从目录移除旧密钥并再次滚动重启。
+
+`ATRIUM_SIGNING_ACTIVE_KID` 可显式指定签名密钥标识，用于固定活跃密钥或回滚。
+
+### 字段密钥
+
+`ATRIUM_FIELD_KEY` 是 32 字节随机数的 base64 编码，用于封装 TOTP 密钥与待确认的绑定材料。生产环境由密钥管理服务注入。更换字段密钥会使既有 TOTP 密钥不可解密，因此轮换必须配合重新绑定流程：先以新旧密钥双写，再迁移，最后退役旧密钥。
+
+### 服务凭据
+
+`ATRIUM_ADMIN_TOKEN_SHA256` 是引导管理令牌的摘要。管理接口同时接受携带 `atrium.admin` 权限范围的账号访问令牌，租户管理员的日常操作应使用后者；引导令牌只用于创建租户与初始客户端。
+
+## 时钟同步
+
+所有节点启用 NTP，节点间偏差控制在 1 秒以内；`node_timex_offset_seconds` 绝对值超过 0.5 秒即告警。令牌校验允许 `ATRIUM_CLOCK_SKEW`（默认 5 秒）的偏差，该余量只吸收网络与调度抖动，不能替代时钟同步。
+
+## 降级策略
+
+| 故障 | 认证服务行为 | 说明 |
+|---|---|---|
+| PostgreSQL 不可达 | 拒绝服务，健康检查返回 503 | 凭证、会话、审计与检测状态都在这里，没有本地副本，无法安全降级 |
+| 告警通道不可达 | 登录继续，错误写入日志 | 检测状态保留在 PostgreSQL，恢复后继续计数 |
+| Matrix 房间服务不可达 | 账号服务器继续工作，同步服务按指数退避重试 | 变更事件持久化在中心存储，恢复后按游标追赶 |
+| 归档参与者不可达 | 账号服务器与同步服务继续工作 | 加密房间继续收发，归档从参与者恢复后开始，期间消息无法补录 |
+| 后通道登出对端不可达 | 本地会话已撤销，投递失败写入日志 | 对端必须以内省结果为准，不能仅依赖后通道通知 |
+
+故障注入演练在预发布环境按季度执行，验证行为与本表一致。
+
+## 数据保留
+
+- 审计日志保留期由 `ATRIUM_AUDIT_RETENTION` 配置，默认 365 天，设为 `0` 表示永久保留。守护任务每 5 分钟删除超过保留期的记录，并在 `audit_prune_anchor` 中保存最后一条被删除记录的序号与哈希；剩余审计链从该锚点继续校验。
+- 审计表对 `UPDATE` 与普通 `DELETE` 仍由触发器拒绝。保留期清理在同一事务内设置 `atrium.audit_prune=on`，仅允许按时间前缀删除；该会话标记不应授予日常业务连接。
+- 合规要求覆盖完整历史时，必须在清理前导出审计记录；被删除前缀无法再从数据库恢复。
+- 归档账号在 `ATRIUM_ARCHIVE_PURGE_AFTER`（默认 90 天）后被匿名化：用户名与邮箱替换为不可反查值，口令置为不可验证明文，其他个人资料清空。审计日志中指向该账号的记录保持可读。
+- 过期授权请求、授权码、刷新令牌与 WebAuthn 会话由守护任务定期清理。
+
+## 端到端加密策略语义
+
+`e2ee_policy` 取值为 `required`、`allowed`、`forbidden`，租户默认值与空间覆盖共存，空间覆盖优先。
+
+- 创建房间时读取策略：`required` 必定写入 `m.room.encryption`；`allowed` 由创建请求决定；`forbidden` 拒绝加密房间。
+- 策略收紧不修改存量房间。既有加密房间继续以密文收发，`m.room.encryption` 保持原状；策略变更事件记录作用域、旧值、新值与生效时间，是解释某条消息为何密文的权威依据。
+- 加密算法限定为 `m.megolm.v1.aes-sha2`。
+
+组织可审计路径通过在加密房间中部署受控的无头客户端实现，其密钥归组织所有。该组件的部署与密钥托管按组织运维流程执行。
+
+## 分布式部署
+
+- 所有应用节点使用同一份 `secrets/oidc-keys`、同一个 `ATRIUM_FIELD_KEY` 与 `ATRIUM_ADMIN_TOKEN_SHA256`；密钥不一致会导致验签失败与多因素材料不可解密。
+- 数据库是共享状态的核心：连接池上限按节点数量分摊，数据库使用受管主备或自建主备承担故障切换。
+- 前置负载均衡器时，把其网段写入 `ATRIUM_TRUSTED_PROXIES`，否则来源地址与地理信息头不可信。
+- 同步服务保持一个活动实例；并行实例依靠事件幂等键收敛，但会放大矩阵侧调用。
+- 节点全部启用 NTP 并监控偏移；审计链校验与令牌时间判断都依赖一致的时钟。
+- 指标按节点抓取并以 `instance` 区分，告警规则在聚合层去重。
+
+## 归档参与者
+
+归档参与者的设备密钥与 SQLite 状态存储位于 `ATRIUM_ARCHIVER_STORE_PATH`，存储口令由 `ATRIUM_ARCHIVER_STORE_PASSPHRASE` 注入，二者必须一并备份：丢失任一者都无法恢复已接收的 Megolm 会话。
+
+访问令牌由运维为该账号单独签发，只授予加入加密房间与读取自身同步流所需权限。归档实例以普通成员身份工作，设备被移除后需要重新登录并重新接收房间密钥。
+
+检索接口要求 `Authorization: Bearer <ATRIUM_ARCHIVER_API_TOKEN>`，每次检索先向账号服务器写入 `archive.search` 审计记录，写入失败时返回 502 且不返回内容。检索按子串匹配并受 `limit` 限制，跨大时间范围的关键词检索应配合 `from`、`to` 与 `room_id` 收窄，避免全表扫描。
+
+归档范围从参与者加入房间那一刻开始。加入之前的消息因缺少当时的会话密钥无法解密，这是 Megolm 的设计约束；若机构要求覆盖建群前的历史，需要启用服务端密钥备份并由成员客户端回填。
+
+## 同步监控
+
+`syncsd` 暴露以下指标：
+
+| 指标 | 含义 | 告警阈值 |
+|---|---|---|
+| `atrium_sync_backlog` | 未处理变更事件数量 | 持续 5 分钟大于 500 |
+| `atrium_sync_last_success_timestamp_seconds` | 最近成功处理时间 | 滞后超过 300 秒 |
+| `atrium_sync_failures_total` | 处理失败累计 | 5 分钟内出现增长 |
+| `atrium_sync_events_total` | 按类型与结果的事件计数 | 用于容量与异常分析 |
+
+规则见 `deploy/prometheus/alerts.yaml`。告警通道同时覆盖认证侧的安全信号（暴力破解、凭证填充、多因素失败、异地登录），由账号服务器投递：
+
+- Webhook：`ATRIUM_ALERT_WEBHOOK_URL`，请求体为 JSON，使用 `ATRIUM_ALERT_WEBHOOK_SECRET` 以 HMAC-SHA256 签名。
+- 邮件：配置 `ATRIUM_SMTP_HOST`、`ATRIUM_SMTP_PORT`、`ATRIUM_SMTP_TLS`（`starttls`、`tls`、`plain`）、`ATRIUM_SMTP_USERNAME`、`ATRIUM_SMTP_PASSWORD`、`ATRIUM_SMTP_FROM`、`ATRIUM_SMTP_TO`。`plain` 模式禁止携带用户名，避免明文口令。
+- 邮件正文为纯文本，包含信号类型、账号、来源地址、国家、计数与时间。邮件投递失败写入服务日志，不阻断登录；Webhook 投递失败仍按既有路径返回错误。
+- 告警通道只用于安全信号，不替代工单或账号恢复流程。
+
+## 数据库连接
+
+`ATRIUM_DATABASE_URL` 支持 libpq 参数。连接池规模由 `pool_max_conns` 控制，默认跟随 CPU 数量，生产环境按实例数与数据库上限显式设定。
+
+经过 PgBouncer 事务池连接时，必须追加 `default_query_exec_mode=simple_protocol`（或为连接设置 `statement_cache_capacity=0`），否则预处理语句名在共用后端时冲突，表现为 `prepared statement ... already exists`。
+
+## 备份与恢复
+
+单机部署的备份脚本 `deploy/backup.sh` 同时导出数据库、密钥目录与归档参与者状态。三者必须来自同一时间点：缺少字段密钥则多因素认证材料不可解密，缺少归档状态则已接收的会话密钥丢失。
+
+恢复顺序为停止服务、还原密钥与归档目录、恢复数据库、启动服务。恢复后执行审计链校验：`GET /admin/v1/audit/verify` 按窗口复核哈希链。备份归档必须加密存放，因为其中含签名私钥与字段密钥。
+
+脚本：
+
+| 场景 | 备份 | 恢复 | 卸载 |
+|---|---|---|---|
+| Linux systemd | `backup-native.sh` | `restore-native.sh <目录> [--yes]` | `uninstall-service.sh [--purge]` |
+| Windows 服务 | `backup-native.ps1` | `restore-native.ps1 -Backup <目录>` | `uninstall-service.ps1 [-Purge]` |
+| Docker Compose | `backup.sh` | `restore.sh <目录>` | `docker compose down` 后按需删除卷 |
+
+原生备份包含 `etc/atrium` 与 `var/lib/atrium`，Windows 包含 `ProgramData\Atrium`；恢复脚本会重建 ACL/属主并重启服务。实际演练至少每季度一次。
+
+## 配置回滚与日志
+
+- 管理控制台“安装配置”保存前会把上一版写入 `atrium.env.bak`；页面提供“回滚上一版配置”，回滚后服务自动重启。
+- 日志轮转：Linux 安装脚本写入 `/etc/logrotate.d/atrium`（每日、保留 14 份、压缩）；Windows 与原生进程日志超过 20 MiB 时轮转为 `.log.1`。systemd/Windows 服务日志仍以服务管理器为准。
+- 卸载默认保留数据；`--purge`/`-Purge` 删除程序、配置、密钥、归档与系统用户。
+
+安全检测状态位于 `detect_counter`、`detect_device` 与 `detect_location`，随数据库一同备份；过期计数与半年前的设备标记由守护任务清理，不需要额外的缓存服务。

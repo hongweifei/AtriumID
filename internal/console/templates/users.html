@@ -1,0 +1,160 @@
+{{define "console_users"}}{{template "console_start" .}}
+<div class="page-head">
+  <div><h1>用户</h1><p>管理组织账号、组织归属、角色与会话。</p></div>
+  <div class="actions"><a class="btn primary" href="#create-user">创建用户</a></div>
+</div>
+{{if .NewPassword}}<div class="notice">已创建用户 <code>{{.NewUsername}}</code>，初始口令 <code id="newPassword">{{.NewPassword}}</code> 只显示一次。<button class="btn small secondary" type="button" data-copy="#newPassword">复制</button></div>{{end}}
+<form class="toolbar" method="get" action="/console/users">
+  <input name="q" value="{{.Query}}" placeholder="按账号、邮箱或姓名搜索" aria-label="搜索用户">
+  <button class="btn secondary" type="submit">搜索</button>
+  {{if .Query}}<a class="btn ghost" href="/console/users">清除</a>{{end}}
+</form>
+<section class="panel">
+  <div class="panel-body flush table-wrap">
+    <table>
+      <thead><tr><th>账号</th><th>姓名</th><th>邮箱</th><th>状态</th></tr></thead>
+      <tbody>
+      {{range .Users}}<tr>
+        <td><a class="table-link" href="/console/users/{{.ID}}">{{.Username}}</a></td>
+        <td>{{.DisplayName}}</td>
+        <td class="muted">{{.Email}}</td>
+        <td><span class="badge {{statusTone .Status}}">{{.Status}}</span></td>
+      </tr>
+      {{else}}<tr><td colspan="4" class="empty">没有匹配的用户</td></tr>{{end}}
+      </tbody>
+    </table>
+  </div>
+</section>
+{{if .Allow "identity.user.create"}}
+<details class="panel" id="create-user">
+  <summary>创建用户</summary>
+  <div class="panel-body">
+    <form method="post" action="/console/users">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <div class="grid">
+        <label class="field"><span>账号</span><input name="username" required autocomplete="off"></label>
+        <label class="field"><span>姓名</span><input name="display_name" required autocomplete="off"></label>
+        <label class="field"><span>邮箱</span><input name="email" type="email" required autocomplete="off"></label>
+        <label class="field"><span>初始口令</span><input name="password" type="password" autocomplete="new-password" placeholder="留空自动生成"></label>
+        <label class="field"><span>组织单元</span><select name="org_unit"><option value="">不加入</option>{{range .Units}}<option value="{{.ID}}">{{.Path}}</option>{{end}}</select></label>
+        <label class="field"><span>角色</span><select name="role"><option value="">不分配</option>{{range .Roles}}<option value="{{.Key}}">{{.Key}} · {{.Name}}</option>{{end}}</select></label>
+      </div>
+      <button class="btn primary" type="submit">创建用户</button>
+    </form>
+  </div>
+</details>
+{{end}}
+{{template "console_end" .}}{{end}}
+
+{{define "console_user"}}{{template "console_start" .}}
+<div class="page-head">
+  <div>
+    <h1>{{.Target.Username}}</h1>
+    <p>{{.Target.DisplayName}} · {{.Target.Email}} · 创建于 {{timefmt .Target.CreatedAt}}</p>
+  </div>
+  <div class="actions">
+    <a class="btn secondary" href="/console/users">返回列表</a>
+    <span class="badge {{statusTone .Target.Status}}">{{.Target.Status}}</span>
+    {{if .Allow "identity.user.modify"}}{{if eq .Target.Status "active"}}
+    <form method="post" action="/console/users/{{.Target.ID}}/status" data-confirm="确认禁用此账号？所有会话会立即失效。">
+      <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="status" value="disabled">
+      <button class="btn danger" type="submit">禁用</button>
+    </form>
+    {{else}}
+    <form method="post" action="/console/users/{{.Target.ID}}/status">
+      <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="status" value="active">
+      <button class="btn secondary" type="submit">启用</button>
+    </form>
+    {{end}}{{end}}
+    {{if .Allow "identity.user.archive"}}
+    <form method="post" action="/console/users/{{.Target.ID}}/status" data-confirm="确认归档此账号？归档后按保留策略清理个人数据。">
+      <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="status" value="archived">
+      <button class="btn danger" type="submit">归档</button>
+    </form>
+    {{end}}
+  </div>
+</div>
+
+<div class="split">
+  <div>
+    <section class="panel">
+      <div class="panel-head"><h2>身份</h2></div>
+      <div class="panel-body">
+        <dl class="dl">
+          <dt>用户标识</dt><dd class="mono">{{.Target.ID}}</dd>
+          <dt>账号</dt><dd>{{.Target.Username}}</dd>
+          <dt>邮箱</dt><dd>{{.Target.Email}}</dd>
+          <dt>最近更新</dt><dd>{{timefmt .Target.UpdatedAt}}</dd>
+        </dl>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head"><h2>有效权限</h2><span class="muted">租户范围</span></div>
+      <div class="panel-body"><div class="actions">{{range .Perms}}<code>{{.}}</code>{{else}}<span class="muted">无</span>{{end}}</div></div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head"><h2>角色绑定</h2></div>
+      <div class="panel-body flush table-wrap">
+        <table><thead><tr><th>角色</th><th>范围</th><th>范围标识</th></tr></thead><tbody>
+        {{range .Bindings}}<tr><td>{{.RoleKey}}</td><td>{{.ScopeKind}}</td><td class="mono">{{if .ScopeID}}{{.ScopeID}}{{else}}—{{end}}</td></tr>
+        {{else}}<tr><td colspan="3" class="empty">没有角色绑定</td></tr>{{end}}
+        </tbody></table>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head"><h2>组织归属</h2><div class="actions"><span class="muted">{{len .UserUnits}} 个组织单元</span></div></div>
+      <div class="panel-body">
+        <div class="stack-list">{{range .UserUnits}}<div><code>{{.Path}}</code> <span class="muted">{{.Name}}</span></div>{{else}}<span class="muted">未加入组织单元</span>{{end}}</div>
+        {{if .Allow "identity.user.modify"}}
+        <details class="mt">
+          <summary class="muted">编辑组织归属</summary>
+          <form method="post" action="/console/users/{{.Target.ID}}/memberships" class="mt-sm">
+            <input type="hidden" name="csrf" value="{{.CSRF}}">
+            <div class="check-list">{{range .AllUnits}}<label><input type="checkbox" name="units" value="{{.ID}}" {{if has $.UserUnitIDs (uuidstring .ID)}}checked{{end}}> {{.Path}}</label>{{end}}</div>
+            <label class="field"><span>主组织单元</span><select name="primary"><option value="">—</option>{{range .AllUnits}}<option value="{{.ID}}">{{.Path}}</option>{{end}}</select></label>
+            <button class="btn" type="submit">保存归属</button>
+          </form>
+        </details>
+        {{end}}
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head"><h2>会话</h2><span class="muted">{{len .Sessions}} 个</span></div>
+      <div class="panel-body flush table-wrap">
+        <table><thead><tr><th>客户端</th><th>来源</th><th>创建</th><th>最近活动</th><th>状态</th><th></th></tr></thead><tbody>
+        {{range .Sessions}}<tr>
+          <td class="mono">{{.ClientID}}</td><td>{{.SourceIP}}</td><td class="muted">{{timefmt .CreatedAt}}</td><td class="muted">{{timefmt .LastSeenAt}}</td>
+          <td>{{if .RevokedAt}}<span class="badge danger">已撤销</span>{{else}}<span class="badge success">有效</span>{{end}}</td>
+          <td>{{if and (not .RevokedAt) ($.Allow "identity.user.session.revoke")}}<form method="post" action="/console/sessions/{{.ID}}/revoke" data-confirm="确认强制下线此会话？"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="btn danger small" type="submit">下线</button></form>{{end}}</td>
+        </tr>{{else}}<tr><td colspan="6" class="empty">没有活动会话</td></tr>{{end}}
+        </tbody></table>
+      </div>
+    </section>
+  </div>
+
+  <div>
+    {{if .Allow "identity.user.role.assign"}}
+    <section class="panel">
+      <div class="panel-head"><h2>分配角色</h2></div>
+      <div class="panel-body">
+        <form method="post" action="/console/users/{{.Target.ID}}/roles">
+          <input type="hidden" name="csrf" value="{{.CSRF}}">
+          <label class="field"><span>角色</span><select name="role_key">{{range .Roles}}<option value="{{.Key}}">{{.Key}} · {{.Name}}</option>{{end}}</select></label>
+          <label class="field"><span>范围</span><select name="scope_kind"><option value="tenant">租户</option><option value="org_unit">组织单元</option></select></label>
+          <label class="field"><span>组织单元</span><select name="scope_id"><option value="">—</option>{{range .AllUnits}}<option value="{{.ID}}">{{.Path}}</option>{{end}}</select></label>
+          <button class="btn primary" type="submit">分配角色</button>
+        </form>
+      </div>
+    </section>
+    {{end}}
+    <section class="panel">
+      <div class="panel-head"><h2>用户组</h2></div>
+      <div class="panel-body"><div class="stack-list">{{range .Groups}}<div><code>{{.Key}}</code> <span class="muted">{{.Name}}</span></div>{{else}}<span class="muted">不在任何用户组</span>{{end}}</div></div>
+    </section>
+  </div>
+</div>
+{{template "console_end" .}}{{end}}

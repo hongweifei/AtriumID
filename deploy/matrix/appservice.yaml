@@ -1,0 +1,15 @@
+# Synapse 应用服务注册。令牌由密钥管理注入，示例中的占位符在部署时替换。
+id: atrium-sync
+url: http://syncsd:8081/_matrix/app/v1/transactions
+as_token: "{{ ATRIUM_MATRIX_AS_TOKEN }}"
+hs_token: "{{ ATRIUM_MATRIX_HS_TOKEN }}"
+sender_localpart: atrium-bot
+rate_limited: false
+namespaces:
+  users:
+    - exclusive: true
+      regex: '@u_[0-9a-f]{32}:matrix\.example\.com'
+  aliases:
+    - exclusive: true
+      regex: '#atrium-[0-9a-f]{32}:matrix\.example\.com'
+  rooms: []

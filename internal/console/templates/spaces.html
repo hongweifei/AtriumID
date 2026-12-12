@@ -1,0 +1,35 @@
+{{define "console_spaces"}}{{template "console_start" .}}
+<div class="page-head">
+  <div><h1>协作空间</h1><p>空间由同步服务映射为 Matrix 房间，组织单元成员获得对应权限。</p></div>
+  <div class="actions"><a class="btn primary" href="#create-space">创建空间</a></div>
+</div>
+<section class="panel">
+  <div class="panel-body flush table-wrap">
+    <table>
+      <thead><tr><th>标识</th><th>名称</th><th>状态</th><th>房间</th><th>加密</th></tr></thead>
+      <tbody>
+      {{range .Spaces}}<tr><td class="mono">{{.Key}}</td><td>{{.Name}}</td><td><span class="badge {{statusTone .Status}}">{{.Status}}</span></td><td class="mono muted">{{.MatrixRoomID}}</td><td>{{if .Encrypted}}<span class="badge success">已加密</span>{{else}}<span class="badge neutral">明文</span>{{end}}</td></tr>
+      {{else}}<tr><td colspan="5" class="empty">尚未创建空间</td></tr>{{end}}
+      </tbody>
+    </table>
+  </div>
+</section>
+{{if .Allow "collab.space.manage"}}
+<details class="panel" id="create-space">
+  <summary>创建空间</summary>
+  <div class="panel-body">
+    <form method="post" action="/console/spaces">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <div class="grid">
+        <label class="field"><span>标识</span><input name="key" required autocomplete="off"></label>
+        <label class="field"><span>名称</span><input name="name" required autocomplete="off"></label>
+        <label class="field"><span>加密房间</span><select name="encrypt"><option value="true">是</option><option value="false">否</option></select></label>
+      </div>
+      <p class="muted">勾选组织单元，成员获得 50 级权限；创建者与同步服务保留最高权限。</p>
+      <div class="check-list">{{range .Units}}<label><input type="checkbox" name="units" value="{{.ID}}"> {{.Path}}</label>{{end}}</div>
+      <button class="btn primary" type="submit">创建空间</button>
+    </form>
+  </div>
+</details>
+{{end}}
+{{template "console_end" .}}{{end}}

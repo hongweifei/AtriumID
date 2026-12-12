@@ -1,0 +1,167 @@
+# 架构
+
+## 目标与边界
+
+账号服务器是权威身份源：凭证、多因素认证、授权、目录、策略与审计全部在此产生。Matrix 负责消息与会话，同步服务把账号服务器的状态单向投影到 Matrix，任何方向都不允许 Matrix 侧反过来修改身份数据。用户只使用组织账号登录，Matrix 专有概念不出现在登录与账号管理界面。
+
+## 部署拓扑
+
+```mermaid
+graph LR
+  subgraph 客户端
+    Browser[浏览器与自助服务]
+    Console[浏览器管理控制台]
+    MClient[Matrix 客户端]
+  end
+  subgraph 应用节点 1..N
+    ID[identityd 账号服务器]
+    SYNC[syncsd 同步服务]
+    ARCH[archiver 归档参与者]
+  end
+  subgraph 数据与消息
+    PG[(PostgreSQL 中心存储)]
+    HS[Synapse 消息服务]
+    MAS[MAS 认证桥接]
+  end
+  Browser -->|OIDC 授权码与 PKCE| ID
+  Console -->|同源会话| ID
+  MClient -->|OIDC 委托登录| MAS
+  MAS -->|授权码流程| ID
+  MAS -->|Matrix 会话| HS
+  ID --> PG
+  SYNC -->|拉取变更流| PG
+  SYNC -->|应用服务 API| HS
+  HS -->|应用服务回调| SYNC
+  ID -->|后通道登出| MAS
+  HS -->|加密房间同步| ARCH
+  ARCH -->|归档写入| PG
+  ARCH -->|读取审计| ID
+  ID -->|Webhook 告警| Alert[告警通道]
+```
+
+管理控制台由 identityd 直接渲染，与服务端共用会话与权限判定，不引入独立前端构建链。页面模板、样式与脚本位于 `internal/console`，通过 `embed` 打包进服务二进制；控制台代码只负责展示，权限与业务判断留在服务端。Windows 与 Linux 都支持原生服务部署：Linux 使用 systemd 单元，Windows 使用服务管理器。服务首次启动时缺少配置，由 identityd 自身在回环 8090 提供安装向导，完成后同一进程转入账号服务器；PostgreSQL 与 Matrix homeserver 独立部署：
+
+```mermaid
+graph LR
+  Browser[浏览器、管理控制台] --> ID[identityd 原生服务]
+  ID --> PG[(PostgreSQL 本机或外部)]
+  SYNC[syncsd 原生服务] --> PG
+  SYNC -->|应用服务 API| HS[Synapse Linux]
+  MAS[MAS] -->|OIDC| ID
+  HS -->|应用服务回调| SYNC
+```
+
+默认形态是一台服务器承载全部组件与数据库；同一套编排去掉内置数据库即可拆分为多节点：应用服务无状态，会话、令牌、变更游标、审计头与安全检测状态全部位于 PostgreSQL，追加节点即分担负载。数据库的可用性由所选部署方式决定，单机没有高可用承诺，分布式使用受管主备或自建主备。
+
+节点之间不共享内存，也不需要广播：审计链头由数据库行锁串行化，变更流游标单调递增，检测计数与设备基线在共享数据库中。签发密钥与字段密钥必须在所有节点保持一致，否则跨节点验签失败、多因素材料不可解密。
+
+## 授权码登录时序
+
+```mermaid
+sequenceDiagram
+  participant U as 用户浏览器
+  participant C as 下游客户端
+  participant ID as identityd
+  participant DB as PostgreSQL
+  U->>C: 打开应用
+  C->>ID: /authorize client_id redirect_uri PKCE S256
+  ID->>DB: 载入客户端与租户，写入授权请求
+  ID-->>U: 302 /login?rid=...
+  U->>ID: POST /login 账号 口令 动态验证码
+  ID->>DB: 校验口令，评估多因素策略，创建会话
+  ID-->>U: 302 redirect_uri?code=...&state=...
+  U->>C: 携带授权码回调
+  C->>ID: /token authorization_code code_verifier
+  ID->>DB: 原子消费授权码，校验 PKCE
+  ID-->>C: access_token id_token refresh_token
+```
+
+授权码单次使用：重复提交触发该授权码所绑定会话与刷新令牌族的撤销，并写入审计事件。刷新令牌每次使用后轮换，旧值再次出现即判定重用并撤销整个令牌族。
+
+## 变更流与 Matrix 同步
+
+```mermaid
+flowchart TD
+  A[管理接口或自助服务] -->|同一事务| B[业务状态]
+  B --> C[审计链追加]
+  A --> D[变更事件追加 seq]
+  D --> E[(domain_event)]
+  E --> F[syncsd 按游标拉取]
+  F --> G{事件类型}
+  G -->|user.created| H[应用服务创建用户并回写映射]
+  G -->|user.disabled| I[停用 Matrix 账号]
+  G -->|role 或组成员变更| J[重算空间 power_levels]
+  G -->|space.created| K[创建房间并按策略写入加密状态]
+  H --> L[(matrix_applied_event)]
+  I --> L
+  J --> L
+  K --> L
+  L --> M[推进消费游标]
+```
+
+每个事件在成功后写入 `matrix_applied_event(event_id, handler)`；重复投递在此处短路。Matrix 侧调用本身收敛：注册遇到已存在账号视为成功，状态事件写入相同内容不产生差异，停用遇到不存在账号视为已完成，房间创建先按确定性别名解析已有房间。
+
+## 归档参与者
+
+组织可审计路径由一个独立的无头客户端执行。它以普通成员身份加入每一个加密房间，用自己的设备密钥解密 Megolm 会话，把消息正文写入 `archive_message`。它不持有服务端后门，也不修改房间状态：加入、退出与读取全部是标准客户端行为。
+
+```mermaid
+sequenceDiagram
+  participant SYNC as syncsd
+  participant HS as 消息服务
+  participant AR as archiver
+  participant PG as PostgreSQL
+  participant ID as identityd
+  SYNC->>HS: 邀请归档参与者进入加密房间
+  HS-->>AR: 邀请事件
+  AR->>HS: 加入房间并同步
+  HS-->>AR: 房间密钥与密文事件
+  AR->>PG: 解密后写入归档表
+  Note over AR: 检索请求到达
+  AR->>ID: 写入 archive.search 审计记录
+  ID-->>AR: 审计序号
+  AR-->>AR: 返回检索结果
+```
+
+归档实例按租户部署：检索接口固定使用配置中的 `tenant_id`，跨租户查询在数据层被条件约束。归档内容的读取必须先写入中心审计链，审计通道不可用时接口拒绝返回内容。
+
+## 标识
+
+新建记录的 UUID 由 `internal/id` 使用 UUIDv7 生成：前 48 位是毫秒时间戳，其余位保持随机性。新主键近似按时间追加，降低 B 树索引随机写入与页分裂。UUIDv7 中的时间戳只用于排序，业务时间仍以数据库中的 `created_at` 等字段为准。
+
+## 数据模型
+
+```mermaid
+erDiagram
+  app_tenant ||--o{ app_user : contains
+  app_tenant ||--o{ org_unit : contains
+  org_unit ||--o{ membership : groups
+  app_user ||--o{ membership : belongs
+  app_tenant ||--o{ user_group : contains
+  user_group ||--o{ group_member : contains
+  iam_role ||--o{ role_permission : grants
+  iam_role ||--o{ role_binding : bound
+  app_user ||--o{ role_binding : subject
+  app_tenant ||--o{ oidc_client : registers
+  auth_session ||--o{ refresh_token : derives
+  app_user ||--o{ auth_session : owns
+  app_user ||--o{ mfa_totp : enrolls
+  app_user ||--o{ webauthn_credential : enrolls
+  app_tenant ||--o{ collaboration_space : owns
+  collaboration_space ||--o{ space_binding : maps
+  app_tenant ||--o{ audit_log : records
+  app_tenant ||--o{ domain_event : publishes
+```
+
+## 安全设计
+
+- 口令：Argon2id（64 MiB、三轮、四并行），PHC 字符串存储；策略校验包含长度、字符类别、账号属性包含、历史重用、泄露库比对与内置弱口令表。泄露库不可达时拒绝修改口令。
+- 多因素：TOTP 使用 RFC 6238 与三十年步长，拒绝重复步长；恢复码单次使用；WebAuthn 注册与断言由 `go-webauthn` 完成，私钥不离开验证器。
+- 令牌：访问令牌 RS256 或 ES256 签名，携带 `sid`、`tenant_id`、`scope`、`amr`、`acr` 与 `e2ee`；ID 令牌受众为客户端标识。发现文档不发布 `none`。
+- 会话：浏览器会话标识由 HMAC 签名，空闲与绝对双时限；撤销会同步撤销刷新令牌并触发后通道登出。
+- 审计：字段按长度前缀编码后哈希，链接到前一条记录的哈希；数据库触发器阻止更新与删除。
+- 密钥：签名密钥从文件目录加载，目录内全部密钥进入 JWKS，最新修改时间者签名；字段密钥来自环境或密钥管理注入，不落盘。
+
+## 扩展性
+
+授权请求、授权码、刷新令牌与消费游标均为共享状态；服务进程不持有跨请求内存。变更流以单调序列暴露游标，消费端可以无遗漏追赶，积压深度与最近成功时间导出为指标。
