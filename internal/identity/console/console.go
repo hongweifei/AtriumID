@@ -45,6 +45,7 @@ func New() (*Renderer, error) {
 		"policyName":  policyName,
 		"mfaName":     mfaName,
 		"triggerName": triggerName,
+		"scopeName":   scopeName,
 	}
 	templates, err := template.New("console").Funcs(funcs).ParseFS(files, "templates/*.html")
 	if err != nil {
@@ -176,6 +177,23 @@ func navIcon(key string) template.HTML {
 		path = icons["dashboard"]
 	}
 	return template.HTML(`<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">` + path + `</svg>`)
+}
+
+func scopeName(value string) string {
+	switch value {
+	case "openid":
+		return "确认你的身份"
+	case "profile":
+		return "姓名与基本资料"
+	case "email":
+		return "邮箱地址"
+	case "offline_access":
+		return "在你离线时保持登录"
+	case "atrium.admin":
+		return "管理接口访问"
+	default:
+		return value
+	}
 }
 
 func policyName(value any) string {

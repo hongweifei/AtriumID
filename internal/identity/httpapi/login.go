@@ -312,7 +312,7 @@ func (s *Server) loginSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.setSessionCookie(w, session, s.cfg.Session.IdleTTL)
-	if err := s.issueAuthorization(w, r, request); err != nil {
+	if err := s.authorizeAfterAuthentication(w, r, request); err != nil {
 		platform.InternalError(w, r, s.log, err)
 	}
 }
@@ -534,7 +534,7 @@ func (s *Server) loginEnroll(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.setSessionCookie(w, session, s.cfg.Session.IdleTTL)
-	if err := s.issueAuthorization(w, r, request); err != nil {
+	if err := s.authorizeAfterAuthentication(w, r, request); err != nil {
 		platform.InternalError(w, r, s.log, err)
 	}
 }

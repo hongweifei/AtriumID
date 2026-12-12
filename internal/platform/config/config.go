@@ -31,6 +31,7 @@ type Config struct {
 	LogFile               string
 	EnvFile               string
 	TrustedProxies        []netip.Prefix
+	CORSOrigins           []string
 	ArchivePurgeAfter     time.Duration
 	AuditRetention        time.Duration
 	LoginFailureThreshold int
@@ -174,6 +175,29 @@ func envBool(key string, fallback bool) (bool, error) {
 	return value, nil
 }
 
+func parseOrigins(raw string) ([]string, error) {
+	var origins []string
+	for _, item := range strings.Split(raw, ",") {
+		item = strings.TrimSpace(item)
+		if item == "" {
+			continue
+		}
+		parsed, err := url.Parse(item)
+		if err != nil || parsed.Scheme == "" || parsed.Host == "" || parsed.Path != "" || parsed.RawQuery != "" || parsed.Fragment != "" {
+			return nil, fmt.Errorf("ATRIUM_CORS_ORIGINS 包含无效来源 %q", item)
+		}
+		if parsed.Scheme != "https" && !(parsed.Scheme == "http" && isLoopbackHost(parsed.Hostname())) {
+			return nil, fmt.Errorf("ATRIUM_CORS_ORIGINS 来源必须使用 https：%q", item)
+		}
+		origins = append(origins, parsed.Scheme+"://"+parsed.Host)
+	}
+	return origins, nil
+}
+
+func isLoopbackHost(host string) bool {
+	return host == "localhost" || host == "127.0.0.1" || host == "::1"
+}
+
 func parsePrefixes(raw string) ([]netip.Prefix, error) {
 	if raw == "" {
 		return nil, nil
@@ -240,6 +264,9 @@ func Load() (*Config, error) {
 		return nil, errors.New("config: ATRIUM_ADMIN_TOKEN_SHA256 must be a hex encoded sha256 digest")
 	}
 	if cfg.TrustedProxies, err = parsePrefixes(env("ATRIUM_TRUSTED_PROXIES")); err != nil {
+		return nil, err
+	}
+	if cfg.CORSOrigins, err = parseOrigins(env("ATRIUM_CORS_ORIGINS")); err != nil {
 		return nil, err
 	}
 

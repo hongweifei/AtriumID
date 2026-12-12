@@ -132,7 +132,7 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 						platform.InternalError(w, r, s.log, err)
 						return
 					}
-					if err := s.issueAuthorization(w, r, request); err != nil {
+					if err := s.authorizeAfterAuthentication(w, r, request); err != nil {
 						platform.InternalError(w, r, s.log, err)
 					}
 					return

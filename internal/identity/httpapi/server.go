@@ -137,7 +137,7 @@ func (s *Server) scheduleRestart() {
 // Handler builds the router.
 func (s *Server) Handler() http.Handler {
 	r := chi.NewRouter()
-	r.Use(platform.RequestID, platform.Recover(s.log), platform.AccessLog(s.log))
+	r.Use(platform.RequestID, platform.Recover(s.log), platform.AccessLog(s.log), s.cors)
 	r.Get("/healthz", s.health)
 	r.Get("/.well-known/openid-configuration", s.discovery)
 	r.Get("/jwks.json", s.jwks)
@@ -153,6 +153,8 @@ func (s *Server) Handler() http.Handler {
 	r.Get("/userinfo", s.userinfo)
 	r.Get("/logout", s.logout)
 	r.Post("/logout", s.logout)
+	r.Get("/consent", s.consentPage)
+	r.Post("/consent", s.consentSubmit)
 
 	r.Handle("/console/assets/*", s.console.Assets())
 
@@ -239,6 +241,31 @@ func (s *Server) Handler() http.Handler {
 		r.Post("/recovery-request", s.selfServiceRecoveryRequest)
 	})
 	return r
+}
+
+func (s *Server) cors(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		origin := r.Header.Get("Origin")
+		allowed := false
+		for _, candidate := range s.cfg.CORSOrigins {
+			if candidate == origin {
+				allowed = true
+				break
+			}
+		}
+		if allowed {
+			w.Header().Set("Access-Control-Allow-Origin", origin)
+			w.Header().Add("Vary", "Origin")
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
+			w.Header().Set("Access-Control-Max-Age", "600")
+		}
+		if r.Method == http.MethodOptions && allowed {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func (s *Server) health(w http.ResponseWriter, r *http.Request) {

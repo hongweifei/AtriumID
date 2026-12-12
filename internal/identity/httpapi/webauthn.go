@@ -3,6 +3,7 @@ package httpapi
 import (
 	"errors"
 	"net/http"
+	"net/url"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -204,10 +205,18 @@ func (s *Server) webauthnLoginFinish(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.setSessionCookie(w, session, s.cfg.Session.IdleTTL)
-	target, err := s.authorizationRedirect(ctx, r, request)
+	granted, err := s.consentGranted(ctx, request)
 	if err != nil {
 		platform.InternalError(w, r, s.log, err)
 		return
+	}
+	target := "/consent?rid=" + url.QueryEscape(request.ID.String())
+	if granted {
+		target, err = s.authorizationRedirect(ctx, r, request)
+		if err != nil {
+			platform.InternalError(w, r, s.log, err)
+			return
+		}
 	}
 	platform.WriteJSON(w, http.StatusOK, map[string]string{"redirect": target})
 }
