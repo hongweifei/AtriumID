@@ -1,0 +1,22 @@
+{{define "login"}}<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}} · Atrium</title><link rel="stylesheet" href="{{asset "console.css"}}">
+<script src="{{asset "auth-login.js"}}" defer></script></head>
+<body><div class="login-wrap"><div class="login-card">
+<div class="login-brand">{{if .LogoData}}<img src="{{.LogoData}}" alt="" style="max-width:42px;max-height:42px;border-radius:8px">{{else}}<span class="brand-mark">A</span>{{end}}<span class="brand-text"><strong>{{.BrandName}}</strong><small>{{.ClientName}}</small></span></div>
+<h1>登录 {{.BrandName}}</h1>
+<p class="muted">{{.ClientName}}</p>
+{{if .Error}}<div class="alert">{{.Error}}</div>{{end}}
+<form method="post" action="/login">
+<input type="hidden" name="rid" value="{{.RID}}"><input type="hidden" name="csrf" value="{{.CSRF}}">
+<label class="field"><span>账号</span><input id="username" name="username" value="{{.Username}}" autocomplete="username" required autofocus></label>
+<label class="field"><span>密码</span><input id="password" name="password" type="password" autocomplete="current-password" required></label>
+{{if .MFAChallenge}}<label class="field"><span>动态验证码或恢复码</span><input id="otp" name="otp" inputmode="numeric" autocomplete="one-time-code" required></label>{{end}}
+<button class="btn primary" type="submit">继续</button>
+</form>
+{{if .PasskeyAvailable}}<button class="btn secondary" type="button" id="passkey" data-rid="{{.RID}}">使用通行密钥登录</button>{{end}}
+<p class="login-foot"><a href="/forgot-password">忘记密码</a> · <a href="/register">创建账号</a> · <a href="/self-service/">自助服务</a></p>
+{{if .UpstreamEnabled}}<p><a class="btn secondary" href="/upstream/login?rid={{.RID}}">使用{{.UpstreamName}}登录</a></p>{{end}}
+{{if .SupportEmail}}<p class="muted">需要帮助：{{.SupportEmail}}</p>{{end}}
+</div></div></body></html>{{end}}

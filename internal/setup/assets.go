@@ -3,11 +3,11 @@ package setup
 
 import _ "embed"
 
-//go:embed ui/index.html
+//go:embed templates/index.html
 var indexHTML string
 
-//go:embed ui/style.css
+//go:embed assets/installer.css
 var styleCSS string
 
-//go:embed ui/app.js
+//go:embed assets/installer.js
 var appJS string

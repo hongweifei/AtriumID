@@ -42,7 +42,8 @@ atrium/
   internal/platform/envfile     环境文件读取与合并
   internal/platform/id          UUIDv7 标识生成
   internal/setup                安装配置、数据库创建与原生服务驱动
-  internal/setup/ui             安装界面 HTML、CSS 与 JavaScript
+  internal/setup/templates      安装界面 HTML
+  internal/setup/assets         安装界面 CSS 与 JavaScript
   archiver             Rust 归档参与者
   deploy               部署清单、应用服务注册、告警规则
   docs                 架构与运维文档

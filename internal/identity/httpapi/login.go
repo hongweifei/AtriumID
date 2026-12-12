@@ -2,9 +2,6 @@ package httpapi
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/base64"
-	"fmt"
 	"net/http"
 	"strings"
 
@@ -40,34 +37,14 @@ type pageData struct {
 	Message          string
 	Link             string
 	LinkText         string
-	Nonce            string
 	BrandName        string
 	BrandColor       string
 	LogoData         string
 	SupportEmail     string
 }
 
-func nonce() string {
-	raw := make([]byte, 18)
-	if _, err := rand.Read(raw); err != nil {
-		panic(fmt.Sprintf("server: nonce entropy: %v", err))
-	}
-	return base64.RawURLEncoding.EncodeToString(raw)
-}
-
 func (s *Server) render(w http.ResponseWriter, status int, name string, data pageData) {
-	if data.Nonce == "" {
-		data.Nonce = nonce()
-	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Content-Security-Policy",
-		"default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-"+data.Nonce+"'; connect-src 'self'; img-src 'self' data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Referrer-Policy", "no-referrer")
-	w.WriteHeader(status)
-	if err := pages.ExecuteTemplate(w, name, data); err != nil {
-		s.log.Error("template render failed", "template", name, "error", err)
-	}
+	s.console.Render(w, status, name, data)
 }
 
 func (s *Server) renderMessage(w http.ResponseWriter, status int, title, message string) {
