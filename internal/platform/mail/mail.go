@@ -6,12 +6,15 @@ import (
 	"context"
 	"embed"
 	"errors"
+	"io/fs"
+	"strings"
 	"text/template"
 
 	"github.com/atrium-platform/atrium/internal/platform/config"
+	"github.com/atrium-platform/atrium/internal/platform/i18n"
 )
 
-//go:embed templates/*.txt
+//go:embed templates/*/*.txt
 var templateFiles embed.FS
 
 // Message is one plain-text email.
@@ -34,11 +37,30 @@ func New(cfg config.SMTPConfig) (*Client, error) {
 	if err != nil || transport == nil {
 		return nil, err
 	}
-	templates, err := template.ParseFS(templateFiles, "templates/*.txt")
+	templates, err := loadTemplates()
 	if err != nil {
 		return nil, err
 	}
 	return &Client{transport: transport, templates: templates, recipients: cfg.Recipients}, nil
+}
+
+func loadTemplates() (*template.Template, error) {
+	templates := template.New("mail")
+	err := fs.WalkDir(templateFiles, "templates", func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		data, err := templateFiles.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		_, err = templates.New(strings.TrimPrefix(path, "templates/")).Parse(string(data))
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return templates, nil
 }
 
 // Send delivers one message to explicit recipients.
@@ -57,20 +79,25 @@ func (c *Client) SendAlert(ctx context.Context, subject, body string) error {
 	return c.Send(ctx, Message{To: c.recipients, Subject: subject, Text: body})
 }
 
-// SendVerification sends the account verification link.
-func (c *Client) SendVerification(ctx context.Context, to, link string) error {
-	return c.sendTemplate(ctx, "verification.txt", to, "验证你的 Atrium 账号", map[string]string{"Link": link})
+// SendVerification sends the account verification link in the requested locale.
+func (c *Client) SendVerification(ctx context.Context, locale, to, link string) error {
+	localizer := i18n.NewLocalizer(locale)
+	return c.sendTemplate(ctx, locale, "verification.txt", to, localizer.T("验证你的 Atrium 账号"), map[string]string{"Link": link})
 }
 
-// SendPasswordReset sends the password reset link.
-func (c *Client) SendPasswordReset(ctx context.Context, to, link string) error {
-	return c.sendTemplate(ctx, "password_reset.txt", to, "重置你的 Atrium 密码", map[string]string{"Link": link})
+// SendPasswordReset sends the password reset link in the requested locale.
+func (c *Client) SendPasswordReset(ctx context.Context, locale, to, link string) error {
+	localizer := i18n.NewLocalizer(locale)
+	return c.sendTemplate(ctx, locale, "password_reset.txt", to, localizer.T("重置你的 Atrium 密码"), map[string]string{"Link": link})
 }
 
-func (c *Client) sendTemplate(ctx context.Context, name, to, subject string, data any) error {
+func (c *Client) sendTemplate(ctx context.Context, locale, name, to, subject string, data any) error {
 	var body bytes.Buffer
-	if err := c.templates.ExecuteTemplate(&body, name, data); err != nil {
-		return err
+	if err := c.templates.ExecuteTemplate(&body, locale+"/"+name, data); err != nil {
+		body.Reset()
+		if fallbackErr := c.templates.ExecuteTemplate(&body, i18n.DefaultLocale+"/"+name, data); fallbackErr != nil {
+			return err
+		}
 	}
 	return c.Send(ctx, Message{To: []string{to}, Subject: subject, Text: body.String()})
 }

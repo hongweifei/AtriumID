@@ -41,6 +41,7 @@ atrium/
   internal/platform/config      环境配置加载与校验
   internal/platform/crypto      字段级封装加密
   internal/platform/envfile     环境文件读取与合并
+  internal/platform/i18n        语言协商、消息目录与本地化中间件
   internal/platform/id          UUIDv7 标识生成
   internal/setup                安装配置、数据库创建与原生服务驱动
   internal/setup/templates      安装界面 HTML
@@ -76,7 +77,7 @@ Windows 服务器：在仓库根目录执行 `.\build-windows.ps1`，把 `dist/a
 
 配置 `ATRIUM_REGISTRATION_TENANT` 后，登录页提供自助注册与找回密码入口。GitHub、QQ 与微信登录可在管理后台“安装配置”页填写，回调地址由站点域名自动生成；通用 OIDC 使用 `ATRIUM_UPSTREAM_*` 环境变量配置。管理后台“品牌”页可以为每个租户设置独立的登录品牌。部署完成后，浏览器打开 `https://<域名>/console/`；站点域名为 `localhost` 时使用 `https://localhost:8443/console/`。使用 `bootstrap.json` 中的租户标识与管理员账号登录管理控制台。用户、组织单元、组、角色、加密与多因素策略、OIDC 客户端、空间与审计日志都可以在控制台完成。
 
-本地从源码运行时，将 `ATRIUM_INSECURE_HTTP=true`、`ATRIUM_ISSUER=http://localhost:8443`，其余变量按 `.env.example` 填写；生产环境强制 TLS。
+本地从源码运行时，将 `ATRIUM_INSECURE_HTTP=true`、`ATRIUM_ISSUER=http://localhost:8443`，其余变量按 `.env.example` 填写；生产环境强制 TLS。界面提供简体中文与英文，通过浏览器语言、`atrium_locale` Cookie 与 `ATRIUM_DEFAULT_LOCALE` 决定，页面右上角可以切换。
 
 ## 创建租户与客户端
 

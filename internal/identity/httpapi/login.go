@@ -12,6 +12,7 @@ import (
 	"github.com/atrium-platform/atrium/internal/identity/policy"
 	"github.com/atrium-platform/atrium/internal/identity/store"
 	"github.com/atrium-platform/atrium/internal/platform"
+	"github.com/atrium-platform/atrium/internal/platform/i18n"
 )
 
 const (
@@ -21,6 +22,7 @@ const (
 )
 
 type pageData struct {
+	Locale           string
 	Title            string
 	TenantName       string
 	ClientName       string
@@ -42,12 +44,17 @@ type pageData struct {
 	SupportEmail     string
 }
 
+func (d pageData) LocaleCode() string { return d.Locale }
+
 func (s *Server) render(w http.ResponseWriter, status int, name string, data pageData) {
 	s.console.Render(w, status, name, data)
 }
 
-func (s *Server) renderMessage(w http.ResponseWriter, status int, title, message string) {
-	s.render(w, status, "message", pageData{Title: title, Message: message})
+func (s *Server) renderMessage(w http.ResponseWriter, r *http.Request, status int, title, message string) {
+	localizer := i18n.FromContext(r.Context())
+	s.render(w, status, "message", pageData{
+		Locale: localizer.Locale(), Title: localizer.T(title), Message: localizer.T(message),
+	})
 }
 
 // setLoginCSRF binds the authorisation request to this browser.
@@ -91,12 +98,12 @@ func subtleEqual(a, b string) bool {
 func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
 	rid, err := uuid.Parse(r.URL.Query().Get("rid"))
 	if err != nil {
-		s.renderMessage(w, http.StatusBadRequest, "登录请求无效", "链接缺少有效的登录请求标识，请重新从应用发起登录。")
+		s.renderMessage(w, r, http.StatusBadRequest, "登录请求无效", "链接缺少有效的登录请求标识，请重新从应用发起登录。")
 		return
 	}
 	request, err := s.st.AuthRequestByID(r.Context(), rid)
 	if err != nil || request.ConsumedAt != nil || s.now().UTC().After(request.ExpiresAt) {
-		s.renderMessage(w, http.StatusGone, "登录请求已失效", "请重新从应用发起登录。")
+		s.renderMessage(w, r, http.StatusGone, "登录请求已失效", "请重新从应用发起登录。")
 		return
 	}
 	client, err := s.st.ClientByClientID(r.Context(), request.ClientID)
@@ -109,8 +116,10 @@ func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
 		platform.InternalError(w, r, s.log, err)
 		return
 	}
+	localizer := i18n.FromContext(r.Context())
 	s.render(w, http.StatusOK, "login", pageData{
-		Title:            "登录",
+		Locale:           localizer.Locale(),
+		Title:            localizer.T("登录"),
 		TenantName:       tenant.Name,
 		ClientName:       client.Name,
 		RID:              request.ID.String(),
@@ -151,13 +160,13 @@ func (s *Server) loginSubmit(w http.ResponseWriter, r *http.Request) {
 	ridRaw := r.PostFormValue("rid")
 	rid, err := uuid.Parse(ridRaw)
 	if err != nil || !s.verifyLoginCSRF(r, ridRaw, r.PostFormValue("csrf")) {
-		s.renderMessage(w, http.StatusForbidden, "请求已过期", "页面校验失败，请重新从应用发起登录。")
+		s.renderMessage(w, r, http.StatusForbidden, "请求已过期", "页面校验失败，请重新从应用发起登录。")
 		return
 	}
 	ctx := r.Context()
 	request, err := s.st.AuthRequestByID(ctx, rid)
 	if err != nil || request.ConsumedAt != nil || s.now().UTC().After(request.ExpiresAt) {
-		s.renderMessage(w, http.StatusGone, "登录请求已失效", "请重新从应用发起登录。")
+		s.renderMessage(w, r, http.StatusGone, "登录请求已失效", "请重新从应用发起登录。")
 		return
 	}
 	client, err := s.st.ClientByClientID(ctx, request.ClientID)
@@ -173,8 +182,10 @@ func (s *Server) loginSubmit(w http.ResponseWriter, r *http.Request) {
 	username := strings.TrimSpace(r.PostFormValue("username"))
 	password := r.PostFormValue("password")
 	otp := strings.TrimSpace(r.PostFormValue("otp"))
+	localizer := i18n.FromContext(ctx)
 	view := pageData{
-		Title:            "登录",
+		Locale:           localizer.Locale(),
+		Title:            localizer.T("登录"),
 		TenantName:       tenant.Name,
 		ClientName:       client.Name,
 		Username:         username,
@@ -467,13 +478,13 @@ func (s *Server) loginEnroll(w http.ResponseWriter, r *http.Request) {
 	ridRaw := r.PostFormValue("rid")
 	rid, err := uuid.Parse(ridRaw)
 	if err != nil || !s.verifyLoginCSRF(r, ridRaw, r.PostFormValue("csrf")) {
-		s.renderMessage(w, http.StatusForbidden, "请求已过期", "页面校验失败，请重新从应用发起登录。")
+		s.renderMessage(w, r, http.StatusForbidden, "请求已过期", "页面校验失败，请重新从应用发起登录。")
 		return
 	}
 	ctx := r.Context()
 	request, err := s.st.AuthRequestByID(ctx, rid)
 	if err != nil || request.UserID == nil || len(request.PendingTOTPSecret) == 0 || s.now().UTC().After(request.ExpiresAt) {
-		s.renderMessage(w, http.StatusGone, "绑定请求已失效", "请重新登录以完成绑定。")
+		s.renderMessage(w, r, http.StatusGone, "绑定请求已失效", "请重新登录以完成绑定。")
 		return
 	}
 	user, err := s.st.UserByID(ctx, *request.UserID)
@@ -498,13 +509,15 @@ func (s *Server) loginEnroll(w http.ResponseWriter, r *http.Request) {
 			platform.InternalError(w, r, s.log, err)
 			return
 		}
+		localizer := i18n.FromContext(ctx)
 		view := pageData{
-			Title:      "绑定动态验证码",
+			Locale:     localizer.Locale(),
+			Title:      localizer.T("绑定动态验证码"),
 			TenantName: tenant.Name,
 			ClientName: client.Name,
 			RID:        request.ID.String(),
 			CSRF:       s.setLoginCSRF(w, request.ID.String()),
-			Error:      "验证码不正确，请核对验证器时间后重试",
+			Error:      localizer.T("验证码不正确，请核对验证器时间后重试"),
 			Secret:     string(secret),
 		}
 		s.render(w, http.StatusUnauthorized, "enroll", view)

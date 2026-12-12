@@ -22,6 +22,8 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+
+	"github.com/atrium-platform/atrium/internal/platform/i18n"
 )
 
 // Options configures the local installation interface.
@@ -40,6 +42,7 @@ type Options struct {
 
 // Server serves the installation interface on the loopback interface.
 type Server struct {
+	locale    i18n.Handler
 	runner    Runner
 	target    string
 	options   Options
@@ -91,9 +94,14 @@ func New(options Options) (*Server, error) {
 	if _, err := rand.Read(raw); err != nil {
 		return nil, err
 	}
+	bundle, err := i18n.New()
+	if err != nil {
+		return nil, err
+	}
 	server := &Server{
 		runner: runner, target: target, options: options, token: hex.EncodeToString(raw),
 		started: time.Now().UTC(), completed: make(chan struct{}),
+		locale: i18n.Handler{Bundle: bundle, Default: i18n.DefaultLocale, CookieName: i18n.CookieName},
 	}
 	server.handler = server.routes()
 	return server, nil
@@ -151,6 +159,7 @@ func (s *Server) Run(ctx context.Context) error {
 
 func (s *Server) routes() http.Handler {
 	router := chi.NewRouter()
+	router.Use(s.locale.Middleware)
 	router.Get("/", s.page)
 	router.Get("/style.css", s.stylesheet)
 	router.Get("/app.js", s.script)
@@ -200,7 +209,8 @@ func (s *Server) page(w http.ResponseWriter, r *http.Request) {
 	setCommonHeaders(w)
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; form-action 'none'; base-uri 'none'; frame-ancestors 'none'")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_, _ = w.Write([]byte(indexHTML))
+	localizer := i18n.FromContext(r.Context())
+	_, _ = w.Write([]byte(localizeHTML(indexHTML, localizer)))
 }
 
 func (s *Server) stylesheet(w http.ResponseWriter, r *http.Request) {
@@ -212,7 +222,23 @@ func (s *Server) stylesheet(w http.ResponseWriter, r *http.Request) {
 func (s *Server) script(w http.ResponseWriter, r *http.Request) {
 	setCommonHeaders(w)
 	w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
-	_, _ = w.Write([]byte(appJS))
+	localizer := i18n.FromContext(r.Context())
+	messages, _ := json.Marshal(s.locale.Bundle.Messages(localizer.Locale()))
+	_, _ = w.Write([]byte("window.AtriumLocale = " + strconv.Quote(localizer.Locale()) + ";\nwindow.AtriumMessages = " + string(messages) + ";\n" + `window.AtriumT = function (source) {
+  var value = (window.AtriumMessages && window.AtriumMessages[source]) || source;
+  if (value === source && window.AtriumMessages) {
+    var best = "";
+    for (var key in window.AtriumMessages) {
+      if (source.indexOf(key) === 0 && key.length > best.length && /[:： ]$/.test(key)) { best = key; }
+    }
+    if (best) { value = window.AtriumMessages[best] + source.slice(best.length); }
+  }
+  for (var index = 1; index < arguments.length; index++) {
+    value = value.replace(/%[sd]/, String(arguments[index]));
+  }
+  return value;
+};
+` + appJS))
 }
 
 func setCommonHeaders(w http.ResponseWriter) {

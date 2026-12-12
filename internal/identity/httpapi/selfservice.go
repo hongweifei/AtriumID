@@ -11,6 +11,7 @@ import (
 	"github.com/atrium-platform/atrium/internal/identity/detect"
 	"github.com/atrium-platform/atrium/internal/identity/store"
 	"github.com/atrium-platform/atrium/internal/platform"
+	"github.com/atrium-platform/atrium/internal/platform/i18n"
 )
 
 func (s *Server) passwordPolicy() auth.PasswordPolicy {
@@ -54,8 +55,10 @@ func (s *Server) selfServicePage(w http.ResponseWriter, r *http.Request) {
 		platform.InternalError(w, r, s.log, err)
 		return
 	}
+	localizer := i18n.FromContext(ctx)
 	data := selfServiceData{
-		Title:           "账号自助服务",
+		Locale:          localizer.Locale(),
+		Title:           localizer.T("账号自助服务"),
 		Username:        user.Username,
 		DisplayName:     user.DisplayName,
 		Email:           user.Email,
@@ -68,6 +71,7 @@ func (s *Server) selfServicePage(w http.ResponseWriter, r *http.Request) {
 }
 
 type selfServiceData struct {
+	Locale          string
 	Title           string
 	Username        string
 	DisplayName     string
@@ -77,6 +81,8 @@ type selfServiceData struct {
 	Passkeys        []store.WebAuthnCredential
 	PasswordChanged time.Time
 }
+
+func (d selfServiceData) LocaleCode() string { return d.Locale }
 
 func (s *Server) selfServiceLoginHistory(w http.ResponseWriter, r *http.Request) {
 	session, ok := s.requireSession(w, r)

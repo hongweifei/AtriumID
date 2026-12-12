@@ -12,6 +12,7 @@ import (
 	"github.com/atrium-platform/atrium/internal/identity/store"
 	"github.com/atrium-platform/atrium/internal/platform"
 	"github.com/atrium-platform/atrium/internal/platform/audit"
+	"github.com/atrium-platform/atrium/internal/platform/i18n"
 	"github.com/atrium-platform/atrium/internal/platform/id"
 )
 
@@ -19,7 +20,7 @@ func (s *Server) consoleRequireView(w http.ResponseWriter, r *http.Request, stat
 	if state.Permissions.Has(permission) {
 		return true
 	}
-	s.consoleForbidden(w, r, "缺少权限 "+permission)
+	s.consoleForbiddenf(w, r, "缺少权限 %s", permission)
 	return false
 }
 
@@ -43,7 +44,7 @@ func (s *Server) consoleDirectory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	view := s.newConsoleView(ctx, "目录", "directory")
-	view.Notice = r.URL.Query().Get("notice")
+	view.Notice = i18n.FromContext(r.Context()).T(r.URL.Query().Get("notice"))
 	s.renderConsole(w, http.StatusOK, "console_directory", consoleDirectoryData{
 		consoleView: view, Units: units, Groups: groups,
 	})
@@ -218,7 +219,7 @@ func (s *Server) consolePolicies(w http.ResponseWriter, r *http.Request) {
 		triggerStrings = append(triggerStrings, string(trigger))
 	}
 	view := s.newConsoleView(ctx, "策略", "policies")
-	view.Notice = r.URL.Query().Get("notice")
+	view.Notice = i18n.FromContext(r.Context()).T(r.URL.Query().Get("notice"))
 	s.renderConsole(w, http.StatusOK, "console_policies", consolePoliciesData{
 		consoleView: view, E2EE: level,
 		E2EEOptions:    []string{string(policy.LevelRequired), string(policy.LevelAllowed), string(policy.LevelForbidden)},
@@ -329,7 +330,7 @@ func (s *Server) consoleClients(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	view := s.newConsoleView(ctx, "客户端", "clients")
-	view.Notice = r.URL.Query().Get("notice")
+	view.Notice = i18n.FromContext(r.Context()).T(r.URL.Query().Get("notice"))
 	s.renderConsole(w, http.StatusOK, "console_clients", consoleClientsData{consoleView: view, Clients: clients})
 }
 
@@ -456,7 +457,7 @@ func (s *Server) consoleSpaces(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	view := s.newConsoleView(ctx, "协作空间", "spaces")
-	view.Notice = r.URL.Query().Get("notice")
+	view.Notice = i18n.FromContext(r.Context()).T(r.URL.Query().Get("notice"))
 	s.renderConsole(w, http.StatusOK, "console_spaces", consoleSpacesData{consoleView: view, Spaces: spaces, Units: units})
 }
 

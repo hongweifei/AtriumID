@@ -13,14 +13,18 @@ import (
 
 	"github.com/atrium-platform/atrium/internal/identity/store"
 	"github.com/atrium-platform/atrium/internal/platform"
+	"github.com/atrium-platform/atrium/internal/platform/i18n"
 )
 
 type consentData struct {
+	Locale     string
 	ClientName string
 	RequestID  uuid.UUID
 	CSRF       string
 	Scopes     []string
 }
+
+func (d consentData) LocaleCode() string { return d.Locale }
 
 func (s *Server) consentToken(requestID uuid.UUID) string {
 	mac := hmac.New(sha256.New, s.cookieKey)
@@ -110,11 +114,12 @@ func (s *Server) consentPage(w http.ResponseWriter, r *http.Request) {
 		platform.InternalError(w, r, s.log, err)
 		return
 	}
+	localizer := i18n.FromContext(r.Context())
 	s.console.Render(w, http.StatusOK, "consent", consentData{
-		ClientName: client.Name,
-		RequestID:  request.ID,
-		CSRF:       s.consentToken(request.ID),
-		Scopes:     request.Scopes,
+		Locale: localizer.Locale(), ClientName: client.Name,
+		RequestID: request.ID,
+		CSRF:      s.consentToken(request.ID),
+		Scopes:    request.Scopes,
 	})
 }
 

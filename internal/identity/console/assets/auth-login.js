@@ -19,7 +19,7 @@
     const begin = await fetch("/login/webauthn/begin", { method: "POST", body: new URLSearchParams({ rid: button.dataset.rid }) });
     const started = await begin.json();
     if (!begin.ok) {
-      window.alert(started.detail || "无法开始通行密钥登录");
+      window.alert(started.detail || window.AtriumT("无法开始通行密钥登录"));
       return;
     }
     const publicKey = started.options.publicKey;
@@ -43,6 +43,6 @@
     });
     const result = await finish.json();
     if (result.redirect) window.location.href = result.redirect;
-    else window.alert(result.detail || "通行密钥登录失败");
+    else window.alert(result.detail || window.AtriumT("通行密钥登录失败"));
   });
 })();

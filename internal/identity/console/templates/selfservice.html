@@ -1,10 +1,11 @@
 {{define "selfservice"}}<!doctype html>
-<html lang="zh-CN">
+<html lang="{{locale}}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{.Title}} · Atrium</title>
 <link rel="stylesheet" href="{{asset "console.css"}}">
+<script src="{{asset "i18n.js"}}" defer></script>
 <script src="{{asset "selfservice.js"}}" defer></script>
 </head>
 <body>
@@ -12,57 +13,57 @@
   <header class="topbar">
     <a class="brand" href="/self-service/">
       <span class="brand-mark">A</span>
-      <span class="brand-text"><strong>Atrium</strong><small>账号自助服务</small></span>
+      <span class="brand-text"><strong>Atrium</strong><small>{{T "账号自助服务"}}</small></span>
     </a>
     <div class="topbar-spacer"></div>
     <div class="topbar-user"><span class="avatar">{{initial .Username}}</span><span class="name">{{.Username}}</span></div>
-    <a class="btn ghost" href="/console/">管理后台</a>
+    <a class="btn ghost" href="/console/">{{T "管理后台"}}</a>
   </header>
   <main class="page">
     <div class="page-head">
-      <div><h1>{{.DisplayName}}</h1><p>{{.Email}} · 密码最近更新于 {{timefmt .PasswordChanged}}</p></div>
+      <div><h1>{{.DisplayName}}</h1><p>{{.Email}} · {{Tf "密码最近更新于 %s" (timefmt .PasswordChanged)}}</p></div>
     </div>
     <div id="status" class="notice hidden" role="status"></div>
 
     <section class="cards">
-      <div class="stat"><div class="stat-label">动态验证码</div><div class="stat-value">{{if .TOTPEnabled}}已启用{{else}}未启用{{end}}</div><div class="stat-note">TOTP 第二因素</div></div>
-      <div class="stat"><div class="stat-label">恢复码</div><div class="stat-value">{{.RecoveryCodes}}</div><div class="stat-note">剩余可用数量</div></div>
-      <div class="stat"><div class="stat-label">通行密钥</div><div class="stat-value">{{len .Passkeys}}</div><div class="stat-note">已注册设备</div></div>
+      <div class="stat"><div class="stat-label">{{T "动态验证码"}}</div><div class="stat-value">{{if .TOTPEnabled}}{{T "已启用"}}{{else}}{{T "未启用"}}{{end}}</div><div class="stat-note">{{T "TOTP 第二因素"}}</div></div>
+      <div class="stat"><div class="stat-label">{{T "恢复码"}}</div><div class="stat-value">{{.RecoveryCodes}}</div><div class="stat-note">{{T "剩余可用数量"}}</div></div>
+      <div class="stat"><div class="stat-label">{{T "通行密钥"}}</div><div class="stat-value">{{len .Passkeys}}</div><div class="stat-note">{{T "已注册设备"}}</div></div>
     </section>
 
     <div class="split mt">
       <div>
         <section class="panel">
-          <div class="panel-head"><h2>修改密码</h2></div>
+          <div class="panel-head"><h2>{{T "修改密码"}}</h2></div>
           <div class="panel-body">
             <form id="password-form">
-              <label class="field"><span>当前密码</span><input type="password" name="current_password" autocomplete="current-password" required></label>
-              <label class="field"><span>新密码</span><input type="password" name="new_password" autocomplete="new-password" required></label>
-              <p class="muted-block">新密码需要满足组织口令策略；修改后其他设备上的会话会立即下线。</p>
-              <button class="btn primary" type="submit">修改密码</button>
+              <label class="field"><span>{{T "当前密码"}}</span><input type="password" name="current_password" autocomplete="current-password" required></label>
+              <label class="field"><span>{{T "新密码"}}</span><input type="password" name="new_password" autocomplete="new-password" required></label>
+              <p class="muted-block">{{T "新密码需要满足组织口令策略；修改后其他设备上的会话会立即下线。"}}</p>
+              <button class="btn primary" type="submit">{{T "修改密码"}}</button>
             </form>
           </div>
         </section>
 
         <section class="panel">
-          <div class="panel-head"><h2>动态验证码</h2><span class="muted">{{if .TOTPEnabled}}已绑定{{else}}未绑定{{end}}</span></div>
+          <div class="panel-head"><h2>{{T "动态验证码"}}</h2><span class="muted">{{if .TOTPEnabled}}{{T "已绑定"}}{{else}}{{T "未绑定"}}{{end}}</span></div>
           <div class="panel-body">
-            <p class="muted-block">使用 TOTP 验证器作为第二因素。重新绑定或解绑需要验证当前密码{{if .TOTPEnabled}}与动态验证码{{end}}。</p>
+            <p class="muted-block">{{T "使用 TOTP 验证器作为第二因素。重新绑定或解绑需要验证当前密码"}}{{if .TOTPEnabled}}{{T "与动态验证码"}}{{end}}{{T "。"}}</p>
             <div class="grid two">
-              <label class="field"><span>当前密码</span><input id="totp-password" type="password" autocomplete="current-password"></label>
-              {{if .TOTPEnabled}}<label class="field"><span>当前动态验证码</span><input id="totp-current-code" inputmode="numeric" autocomplete="one-time-code" placeholder="解绑时填写"></label>{{end}}
+              <label class="field"><span>{{T "当前密码"}}</span><input id="totp-password" type="password" autocomplete="current-password"></label>
+              {{if .TOTPEnabled}}<label class="field"><span>{{T "当前动态验证码"}}</span><input id="totp-current-code" inputmode="numeric" autocomplete="one-time-code" placeholder="{{T "解绑时填写"}}"></label>{{end}}
             </div>
             <div class="actions">
-              <button class="btn" type="button" id="totp-begin">{{if .TOTPEnabled}}重新绑定{{else}}绑定动态验证码{{end}}</button>
-              {{if .TOTPEnabled}}<button class="btn danger" type="button" id="totp-delete" data-confirm="确认解绑动态验证码？">解绑</button>{{end}}
+              <button class="btn" type="button" id="totp-begin">{{if .TOTPEnabled}}{{T "重新绑定"}}{{else}}{{T "绑定动态验证码"}}{{end}}</button>
+              {{if .TOTPEnabled}}<button class="btn danger" type="button" id="totp-delete" data-confirm="{{T "确认解绑动态验证码？"}}">{{T "解绑"}}</button>{{end}}
             </div>
             <div id="totp-panel" class="mt hidden">
               <dl class="dl">
-                <dt>密钥</dt><dd><code id="totp-secret"></code></dd>
-                <dt>otpauth 地址</dt><dd><code id="totp-uri"></code></dd>
+                <dt>{{T "密钥"}}</dt><dd><code id="totp-secret"></code></dd>
+                <dt>{{T "otpauth 地址"}}</dt><dd><code id="totp-uri"></code></dd>
               </dl>
-              <label class="field"><span>验证器当前验证码</span><input id="totp-code" inputmode="numeric" autocomplete="one-time-code"></label>
-              <button class="btn primary" type="button" id="totp-confirm">确认绑定</button>
+              <label class="field"><span>{{T "验证器当前验证码"}}</span><input id="totp-code" inputmode="numeric" autocomplete="one-time-code"></label>
+              <button class="btn primary" type="button" id="totp-confirm">{{T "确认绑定"}}</button>
             </div>
           </div>
         </section>
@@ -70,31 +71,31 @@
 
       <div>
         <section class="panel">
-          <div class="panel-head"><h2>通行密钥</h2><span class="muted">{{len .Passkeys}} 个</span><div class="actions"><button class="btn small" type="button" id="passkey-register">注册</button></div></div>
+          <div class="panel-head"><h2>{{T "通行密钥"}}</h2><span class="muted">{{Tf "%d 个" (len .Passkeys)}}</span><div class="actions"><button class="btn small" type="button" id="passkey-register">{{T "注册"}}</button></div></div>
           <div class="panel-body">
             <div id="passkey-list" class="stack-list">
-              {{range .Passkeys}}<div class="inline" data-passkey-id="{{.ID}}"><span>{{.Name}}</span><span class="muted">注册于 {{timefmt .CreatedAt}}</span><button class="btn danger small passkey-remove" type="button" data-id="{{.ID}}">删除</button></div>
-              {{else}}<p class="muted">尚未注册通行密钥。</p>{{end}}
+              {{range .Passkeys}}<div class="inline" data-passkey-id="{{.ID}}"><span>{{.Name}}</span><span class="muted">{{Tf "注册于 %s" (timefmt .CreatedAt)}}</span><button class="btn danger small passkey-remove" type="button" data-id="{{.ID}}">{{T "删除"}}</button></div>
+              {{else}}<p class="muted">{{T "尚未注册通行密钥。"}}</p>{{end}}
             </div>
           </div>
         </section>
 
         <section class="panel">
-          <div class="panel-head"><h2>恢复码</h2><span class="muted">{{.RecoveryCodes}} 个剩余</span></div>
+          <div class="panel-head"><h2>{{T "恢复码"}}</h2><span class="muted">{{Tf "%d 个剩余" .RecoveryCodes}}</span></div>
           <div class="panel-body">
-            <label class="field"><span>当前密码</span><input id="recovery-password" type="password" autocomplete="current-password"></label>
-            <button class="btn" type="button" id="recovery-generate">重新生成恢复码</button>
+            <label class="field"><span>{{T "当前密码"}}</span><input id="recovery-password" type="password" autocomplete="current-password"></label>
+            <button class="btn" type="button" id="recovery-generate">{{T "重新生成恢复码"}}</button>
             <pre id="recovery-codes" class="mt hidden"></pre>
-            <p class="muted-block">恢复码只显示一次，请立即保存到安全位置。生成新恢复码会使旧恢复码全部失效。</p>
+            <p class="muted-block">{{T "恢复码只显示一次，请立即保存到安全位置。生成新恢复码会使旧恢复码全部失效。"}}</p>
           </div>
         </section>
       </div>
     </div>
 
     <section class="panel">
-      <div class="panel-head"><h2>最近登录</h2><span class="muted">最近 50 条认证记录</span><div class="actions"><button class="btn small secondary" type="button" id="history-refresh">刷新</button></div></div>
+      <div class="panel-head"><h2>{{T "最近登录"}}</h2><span class="muted">{{T "最近 50 条认证记录"}}</span><div class="actions"><button class="btn small secondary" type="button" id="history-refresh">{{T "刷新"}}</button></div></div>
       <div class="panel-body flush table-wrap">
-        <table><thead><tr><th>时间</th><th>操作</th><th>结果</th><th>来源</th></tr></thead><tbody id="login-history"><tr><td colspan="4" class="empty">正在加载…</td></tr></tbody></table>
+        <table><thead><tr><th>{{T "时间"}}</th><th>{{T "操作"}}</th><th>{{T "结果"}}</th><th>{{T "来源"}}</th></tr></thead><tbody id="login-history"><tr><td colspan="4" class="empty">{{T "正在加载…"}}</td></tr></tbody></table>
       </div>
     </section>
   </main>

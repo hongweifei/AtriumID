@@ -185,3 +185,7 @@ Token、UserInfo、Revocation 与 Introspection 端点支持跨域请求，但�
 ## 租户品牌
 
 租户可以在管理后台“品牌”页面设置品牌名称、品牌色、Logo 图片与支持邮箱。登录页从当前授权请求所属租户读取这些字段，因此同一部署的不同租户拥有各自的登录品牌；OIDC issuer 仍由部署域名统一提供。品牌色必须是 `#rrggbb`，Logo 由管理页面上传，支持 PNG、JPEG、WebP 与 GIF；服务端按最长边 512 像素自动缩放并压缩，最终存储为不超过 256 KiB 的 data URI。
+
+## 国际化
+
+界面语言优先读取 `atrium_locale` Cookie，其次匹配浏览器 `Accept-Language`，最后使用 `ATRIUM_DEFAULT_LOCALE`；支持 `zh-CN` 与 `en-US`。管理后台、登录页、自助服务、安装界面与交易邮件共用 `internal/platform/i18n` 的消息目录；模板通过 `T`、`Tf` 与 `TN` 输出本地化文本，API 问题响应在写入时按当前请求语言翻译。语言切换使用 `?lang=` 参数并由中间件写入 Cookie。

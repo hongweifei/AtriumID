@@ -11,6 +11,8 @@ import (
 	"runtime/debug"
 
 	"github.com/google/uuid"
+
+	"github.com/atrium-platform/atrium/internal/platform/i18n"
 )
 
 type contextKey string
@@ -120,10 +122,15 @@ func WriteProblem(w http.ResponseWriter, r *http.Request, status int, code, deta
 		Type:     "about:blank",
 		Title:    http.StatusText(status),
 		Status:   status,
-		Detail:   detail,
+		Detail:   i18n.Translate(r.Context(), detail),
 		Instance: r.URL.Path,
 		Code:     code,
 	})
+}
+
+// WriteProblemf translates one formatted problem message.
+func WriteProblemf(w http.ResponseWriter, r *http.Request, status int, code, format string, args ...any) {
+	WriteProblem(w, r, status, code, i18n.FromContext(r.Context()).Tf(format, args...))
 }
 
 // InternalError logs the cause and answers 500.

@@ -37,17 +37,17 @@ func randomState() (string, error) {
 func (s *Server) upstreamLogin(w http.ResponseWriter, r *http.Request) {
 	provider, ok := s.upstreams[chi.URLParam(r, "provider")]
 	if !ok {
-		s.renderMessage(w, http.StatusNotFound, "外部登录未配置", "当前部署没有配置该外部身份提供者。")
+		s.renderMessage(w, r, http.StatusNotFound, "外部登录未配置", "当前部署没有配置该外部身份提供者。")
 		return
 	}
 	rid, err := uuid.Parse(r.URL.Query().Get("rid"))
 	if err != nil {
-		s.renderMessage(w, http.StatusBadRequest, "登录请求无效", "缺少有效的登录请求标识。")
+		s.renderMessage(w, r, http.StatusBadRequest, "登录请求无效", "缺少有效的登录请求标识。")
 		return
 	}
 	request, err := s.st.AuthRequestByID(r.Context(), rid)
 	if err != nil || request.ConsumedAt != nil || s.now().UTC().After(request.ExpiresAt) {
-		s.renderMessage(w, http.StatusGone, "登录请求已失效", "请重新从应用发起登录。")
+		s.renderMessage(w, r, http.StatusGone, "登录请求已失效", "请重新从应用发起登录。")
 		return
 	}
 	state, err := randomState()
@@ -73,54 +73,54 @@ func (s *Server) upstreamCallback(w http.ResponseWriter, r *http.Request) {
 	providerID := chi.URLParam(r, "provider")
 	provider, ok := s.upstreams[providerID]
 	if !ok {
-		s.renderMessage(w, http.StatusNotFound, "外部登录未配置", "当前部署没有配置该外部身份提供者。")
+		s.renderMessage(w, r, http.StatusNotFound, "外部登录未配置", "当前部署没有配置该外部身份提供者。")
 		return
 	}
 	if r.URL.Query().Get("error") != "" {
-		s.renderMessage(w, http.StatusUnauthorized, "外部登录失败", "外部身份提供者返回了错误。")
+		s.renderMessage(w, r, http.StatusUnauthorized, "外部登录失败", "外部身份提供者返回了错误。")
 		return
 	}
 	cookie, err := r.Cookie(upstreamStateCookie)
 	if err != nil {
-		s.renderMessage(w, http.StatusBadRequest, "外部登录已过期", "请重新从登录页发起。")
+		s.renderMessage(w, r, http.StatusBadRequest, "外部登录已过期", "请重新从登录页发起。")
 		return
 	}
 	raw, ok := s.verifySignedValue(cookie.Value)
 	if !ok {
-		s.renderMessage(w, http.StatusBadRequest, "外部登录已过期", "登录状态校验失败。")
+		s.renderMessage(w, r, http.StatusBadRequest, "外部登录已过期", "登录状态校验失败。")
 		return
 	}
 	parts := strings.Split(string(raw), "|")
 	if len(parts) != 5 || parts[0] != provider.ID() || parts[2] != r.URL.Query().Get("state") {
-		s.renderMessage(w, http.StatusBadRequest, "外部登录已过期", "登录状态不匹配。")
+		s.renderMessage(w, r, http.StatusBadRequest, "外部登录已过期", "登录状态不匹配。")
 		return
 	}
 	rid, err := uuid.Parse(parts[1])
 	if err != nil {
-		s.renderMessage(w, http.StatusBadRequest, "外部登录已过期", "登录请求标识无效。")
+		s.renderMessage(w, r, http.StatusBadRequest, "外部登录已过期", "登录请求标识无效。")
 		return
 	}
 	request, err := s.st.AuthRequestByID(r.Context(), rid)
 	if err != nil || request.ConsumedAt != nil || s.now().UTC().After(request.ExpiresAt) {
-		s.renderMessage(w, http.StatusGone, "登录请求已失效", "请重新从应用发起登录。")
+		s.renderMessage(w, r, http.StatusGone, "登录请求已失效", "请重新从应用发起登录。")
 		return
 	}
 	http.SetCookie(w, &http.Cookie{Name: upstreamStateCookie, Value: "", Path: "/upstream", MaxAge: -1, HttpOnly: true})
 	code := r.URL.Query().Get("code")
 	if code == "" {
-		s.renderMessage(w, http.StatusBadRequest, "外部登录失败", "授权码缺失。")
+		s.renderMessage(w, r, http.StatusBadRequest, "外部登录失败", "授权码缺失。")
 		return
 	}
 	identity, err := provider.Exchange(r.Context(), code, parts[4], parts[3])
 	if err != nil {
 		s.log.WarnContext(r.Context(), "upstream identity exchange", "provider", providerID, "error", err)
-		s.renderMessage(w, http.StatusBadGateway, "外部登录失败", "无法完成外部账号认证。")
+		s.renderMessage(w, r, http.StatusBadGateway, "外部登录失败", "无法完成外部账号认证。")
 		return
 	}
 	user, err := s.upstreamUser(r.Context(), request, providerID, identity)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			s.renderMessage(w, http.StatusUnauthorized, "外部登录失败", "外部账号已停用或无法关联本地账号。")
+			s.renderMessage(w, r, http.StatusUnauthorized, "外部登录失败", "外部账号已停用或无法关联本地账号。")
 			return
 		}
 		platform.InternalError(w, r, s.log, err)
@@ -132,7 +132,7 @@ func (s *Server) upstreamCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if decision.Required {
-		s.renderMessage(w, http.StatusForbidden, "需要多因素认证", "该账号按策略要求多因素认证，请使用账号密码与动态验证码登录。")
+		s.renderMessage(w, r, http.StatusForbidden, "需要多因素认证", "该账号按策略要求多因素认证，请使用账号密码与动态验证码登录。")
 		return
 	}
 	client, err := s.st.ClientByClientID(r.Context(), request.ClientID)

@@ -29,6 +29,7 @@ type Config struct {
 	AdminTokenHash        []byte
 	LogLevel              string
 	LogFile               string
+	DefaultLocale         string
 	EnvFile               string
 	TrustedProxies        []netip.Prefix
 	CORSOrigins           []string
@@ -248,6 +249,7 @@ func Load() (*Config, error) {
 		ActiveSigningKid: env("ATRIUM_SIGNING_ACTIVE_KID"),
 		LogLevel:         envOr("ATRIUM_LOG_LEVEL", "info"),
 		LogFile:          env("ATRIUM_LOG_FILE"),
+		DefaultLocale:    envOr("ATRIUM_DEFAULT_LOCALE", "zh-CN"),
 		EnvFile:          env("ATRIUM_ENV_FILE"),
 	}
 	var err error

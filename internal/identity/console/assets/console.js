@@ -32,10 +32,10 @@
       try {
         await navigator.clipboard.writeText(target.textContent.trim());
         const previous = button.textContent;
-        button.textContent = "已复制";
+        button.textContent = window.AtriumT("已复制");
         window.setTimeout(function () { button.textContent = previous; }, 1200);
       } catch (error) {
-        window.prompt("复制此值", target.textContent.trim());
+        window.prompt(window.AtriumT("复制此值"), target.textContent.trim());
       }
     });
   });

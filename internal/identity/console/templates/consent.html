@@ -1,9 +1,9 @@
 {{define "consent"}}<!doctype html>
-<html lang="zh-CN">
+<html lang="{{locale}}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>授权确认 · Atrium</title>
+<title>{{T "授权确认"}} · Atrium</title>
 <link rel="stylesheet" href="{{asset "console.css"}}">
 </head>
 <body>
@@ -11,22 +11,23 @@
   <div class="login-card">
     <div class="login-brand">
       <span class="brand-mark">A</span>
-      <span class="brand-text"><strong>Atrium</strong><small>账号中心</small></span>
+      <span class="brand-text"><strong>Atrium</strong><small>{{T "账号中心"}}</small></span>
     </div>
-    <h1>授权 {{.ClientName}}</h1>
-    <p class="muted">该应用请求访问以下账号信息。</p>
+    <h1>{{Tf "授权 %s" .ClientName}}</h1>
+    <p class="muted">{{T "该应用请求访问以下账号信息。"}}</p>
     <ul class="stack-list">
       {{range .Scopes}}<li><strong>{{scopeName .}}</strong> <span class="muted">{{.}}</span></li>{{end}}
     </ul>
-    <p class="muted-block">同意后，该应用会获得你授权的信息。你可以在自助服务中查看登录记录。</p>
+    <p class="muted-block">{{T "同意后，该应用会获得你授权的信息。你可以在自助服务中查看登录记录。"}}</p>
     <form method="post" action="/consent">
       <input type="hidden" name="rid" value="{{.RequestID}}">
       <input type="hidden" name="csrf" value="{{.CSRF}}">
       <div class="actions">
-        <button class="btn primary" type="submit" name="decision" value="approve">允许</button>
-        <button class="btn secondary" type="submit" name="decision" value="deny">拒绝</button>
+        <button class="btn primary" type="submit" name="decision" value="approve">{{T "允许"}}</button>
+        <button class="btn secondary" type="submit" name="decision" value="deny">{{T "拒绝"}}</button>
       </div>
     </form>
+    <p class="login-foot lang-switch">{{range locales}}<a href="?lang={{.Code}}&rid={{$.RequestID}}">{{.Name}}</a>{{end}}</p>
   </div>
 </div>
 </body>

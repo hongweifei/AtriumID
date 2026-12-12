@@ -16,6 +16,7 @@ import (
 	"github.com/atrium-platform/atrium/internal/identity/policy"
 	"github.com/atrium-platform/atrium/internal/identity/store"
 	"github.com/atrium-platform/atrium/internal/platform"
+	"github.com/atrium-platform/atrium/internal/platform/i18n"
 	"github.com/atrium-platform/atrium/internal/platform/id"
 )
 
@@ -43,20 +44,25 @@ type consoleUserData struct {
 }
 
 func (s *Server) consoleForbidden(w http.ResponseWriter, r *http.Request, detail string) {
+	s.consoleForbiddenf(w, r, "%s", detail)
+}
+
+func (s *Server) consoleForbiddenf(w http.ResponseWriter, r *http.Request, format string, args ...any) {
+	localizer := i18n.FromContext(r.Context())
 	view := s.newConsoleView(r.Context(), "权限不足", "")
-	view.Error = detail
+	view.Error = localizer.Tf(format, args...)
 	s.renderConsole(w, http.StatusForbidden, "console_message", view)
 }
 
 // consoleMutation enforces permission, multi-factor strength and the CSRF token.
 func (s *Server) consoleMutation(w http.ResponseWriter, r *http.Request, state *consoleContext, permission string) bool {
 	if !state.Permissions.Has(permission) {
-		s.consoleForbidden(w, r, "缺少权限 "+permission)
+		s.consoleForbiddenf(w, r, "缺少权限 %s", permission)
 		return false
 	}
 	if !s.consoleMutationsAllowed(r.Context(), state) {
 		view := s.newConsoleView(r.Context(), "需要多因素认证", "")
-		view.Error = "租户策略要求多因素认证。请先在自助服务中绑定动态验证码，重新登录后再执行修改操作。"
+		view.Error = i18n.FromContext(r.Context()).T("租户策略要求多因素认证。请先在自助服务中绑定动态验证码，重新登录后再执行修改操作。")
 		s.renderConsole(w, http.StatusForbidden, "console_message", view)
 		return false
 	}
@@ -102,7 +108,7 @@ func (s *Server) consoleUsers(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	view := s.newConsoleView(ctx, "用户", "users")
-	view.Notice = r.URL.Query().Get("notice")
+	view.Notice = i18n.FromContext(ctx).T(r.URL.Query().Get("notice"))
 	s.renderConsole(w, http.StatusOK, "console_users", consoleUsersData{
 		consoleView: view, Users: users, Query: query, Units: units, Roles: roles,
 	})
@@ -136,7 +142,7 @@ func (s *Server) consoleCreateUser(w http.ResponseWriter, r *http.Request) {
 	} else if err := policySet.Validate(ctx, auth.PasswordChange{
 		New: password, Attributes: attributes, Now: s.now().UTC(), Breach: s.breach,
 	}); err != nil {
-		s.renderConsoleFormError(w, r, "console_users", "初始口令不符合策略："+err.Error(), func(view *consoleUsersData) {
+		s.renderConsoleFormError(w, r, "console_users", i18n.FromContext(r.Context()).Tf("初始口令不符合策略：%s", err), func(view *consoleUsersData) {
 			view.NewUsername = username
 		})
 		return
@@ -239,7 +245,7 @@ func (s *Server) renderConsoleFormError(w http.ResponseWriter, r *http.Request, 
 	ctx := r.Context()
 	state := consoleFrom(ctx)
 	view := s.newConsoleView(ctx, "用户", "users")
-	view.Error = message
+	view.Error = i18n.FromContext(ctx).T(message)
 	data := consoleUsersData{consoleView: view}
 	if state != nil {
 		data.Units, _ = s.st.ListOrgUnits(ctx, state.Tenant.ID)
@@ -309,7 +315,7 @@ func (s *Server) consoleUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	view := s.newConsoleView(ctx, target.Username, "users")
-	view.Notice = r.URL.Query().Get("notice")
+	view.Notice = i18n.FromContext(ctx).T(r.URL.Query().Get("notice"))
 	s.renderConsole(w, http.StatusOK, "console_user", consoleUserData{
 		consoleView: view, Target: target, AllUnits: units, UserUnits: userUnits,
 		UserUnitIDs: unitIDs, Groups: groups, Bindings: bindings,
@@ -403,7 +409,7 @@ func (s *Server) consoleUserStatus(w http.ResponseWriter, r *http.Request) {
 		platform.InternalError(w, r, s.log, err)
 		return
 	}
-	consoleRedirect(w, r, "/console/users/"+target.ID.String(), "账号状态已更新为 "+status)
+	consoleRedirect(w, r, "/console/users/"+target.ID.String(), i18n.FromContext(r.Context()).Tf("账号状态已更新为 %s", status))
 }
 
 func (s *Server) consoleUserRole(w http.ResponseWriter, r *http.Request) {

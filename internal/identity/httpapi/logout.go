@@ -12,6 +12,7 @@ import (
 	"github.com/atrium-platform/atrium/internal/domain/events"
 	"github.com/atrium-platform/atrium/internal/identity/store"
 	"github.com/atrium-platform/atrium/internal/platform"
+	"github.com/atrium-platform/atrium/internal/platform/i18n"
 )
 
 // LogoutClaims is the back-channel logout token payload.
@@ -82,9 +83,10 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	localizer := i18n.FromContext(r.Context())
 	s.render(w, http.StatusOK, "message", pageData{
-		Title:   "已退出",
-		Message: "当前设备的登录状态已经结束。",
+		Locale: localizer.Locale(), Title: localizer.T("已退出"),
+		Message: localizer.T("当前设备的登录状态已经结束。"),
 	})
 }
 

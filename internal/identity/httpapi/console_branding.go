@@ -10,6 +10,7 @@ import (
 
 	"github.com/atrium-platform/atrium/internal/identity/store"
 	"github.com/atrium-platform/atrium/internal/platform"
+	"github.com/atrium-platform/atrium/internal/platform/i18n"
 )
 
 var brandColorPattern = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
@@ -29,7 +30,7 @@ func (s *Server) consoleBranding(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	view := s.newConsoleView(ctx, "品牌", "branding")
-	view.Notice = r.URL.Query().Get("notice")
+	view.Notice = i18n.FromContext(r.Context()).T(r.URL.Query().Get("notice"))
 	s.renderConsole(w, http.StatusOK, "console_branding", consoleBrandingData{
 		consoleView: view, BrandName: state.Tenant.BrandName, BrandColor: state.Tenant.BrandColor,
 		LogoData: state.Tenant.LogoData, SupportEmail: state.Tenant.SupportEmail,

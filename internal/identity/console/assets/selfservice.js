@@ -17,7 +17,7 @@
     const response = await fetch(url, Object.assign({ credentials: "same-origin" }, options || {}));
     const body = await response.json().catch(function () { return {}; });
     if (!response.ok) {
-      throw new Error(body.detail || body.error || "请求失败");
+      throw new Error(body.detail || body.error || window.AtriumT("请求失败"));
     }
     return body;
   }
@@ -49,7 +49,7 @@
       try {
         await request("/self-service/password", { method: "POST", body: data });
         passwordForm.reset();
-        setStatus("密码已修改，其他设备上的会话已下线。");
+        setStatus(window.AtriumT("密码已修改，其他设备上的会话已下线。"));
       } catch (error) {
         setStatus(error.message, "error");
       }
@@ -72,7 +72,7 @@
         if (totpPanel) totpPanel.classList.remove("hidden");
         if (totpSecret) totpSecret.textContent = body.secret;
         if (totpURI) totpURI.textContent = body.otpauth_uri;
-        setStatus("密钥已生成，请在验证器中添加后输入当前验证码。");
+        setStatus(window.AtriumT("密钥已生成，请在验证器中添加后输入当前验证码。"));
       } catch (error) {
         setStatus(error.message, "error");
       }
@@ -88,7 +88,7 @@
           method: "POST",
           body: formData({ code: (document.getElementById("totp-code") || {}).value || "" })
         });
-        setStatus("动态验证码已绑定。");
+        setStatus(window.AtriumT("动态验证码已绑定。"));
         window.setTimeout(function () { window.location.reload(); }, 700);
       } catch (error) {
         setStatus(error.message, "error");
@@ -99,7 +99,7 @@
   const totpDelete = document.getElementById("totp-delete");
   if (totpDelete) {
     totpDelete.addEventListener("click", async function () {
-      if (!window.confirm("确认解绑动态验证码？")) return;
+      if (!window.confirm(window.AtriumT("确认解绑动态验证码？"))) return;
       clearStatus();
       try {
         await request("/self-service/mfa/totp/delete", {
@@ -109,7 +109,7 @@
             otp: (document.getElementById("totp-current-code") || {}).value || ""
           })
         });
-        setStatus("动态验证码已解绑。");
+        setStatus(window.AtriumT("动态验证码已解绑。"));
         window.setTimeout(function () { window.location.reload(); }, 700);
       } catch (error) {
         setStatus(error.message, "error");
@@ -122,7 +122,7 @@
     passkeyRegister.addEventListener("click", async function () {
       clearStatus();
       if (!window.PublicKeyCredential) {
-        setStatus("当前浏览器不支持通行密钥。", "error");
+        setStatus(window.AtriumT("当前浏览器不支持通行密钥。"), "error");
         return;
       }
       try {
@@ -142,12 +142,12 @@
           },
           clientExtensionResults: credential.getExtensionResults ? credential.getExtensionResults() : credential.getClientExtensionResults()
         };
-        await request("/self-service/mfa/webauthn/finish?ceremony=" + encodeURIComponent(started.ceremony) + "&name=" + encodeURIComponent("通行密钥"), {
+        await request("/self-service/mfa/webauthn/finish?ceremony=" + encodeURIComponent(started.ceremony) + "&name=" + encodeURIComponent(window.AtriumT("通行密钥")), {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(payload)
         });
-        setStatus("通行密钥已注册。");
+        setStatus(window.AtriumT("通行密钥已注册。"));
         window.setTimeout(function () { window.location.reload(); }, 700);
       } catch (error) {
         setStatus(error.message, "error");
@@ -157,7 +157,7 @@
 
   document.querySelectorAll(".passkey-remove").forEach(function (button) {
     button.addEventListener("click", async function () {
-      const password = window.prompt("输入当前密码以删除此通行密钥");
+      const password = window.prompt(window.AtriumT("输入当前密码以删除此通行密钥"));
       if (!password) return;
       clearStatus();
       try {
@@ -165,7 +165,7 @@
           method: "POST",
           body: formData({ password: password })
         });
-        setStatus("通行密钥已删除。");
+        setStatus(window.AtriumT("通行密钥已删除。"));
         window.setTimeout(function () { window.location.reload(); }, 500);
       } catch (error) {
         setStatus(error.message, "error");
@@ -188,7 +188,7 @@
           codes.textContent = body.codes.join("\n");
           codes.classList.remove("hidden");
         }
-        setStatus("新的恢复码已生成，只显示这一次。");
+        setStatus(window.AtriumT("新的恢复码已生成，只显示这一次。"));
       } catch (error) {
         setStatus(error.message, "error");
       }
@@ -224,7 +224,7 @@
         const cell = document.createElement("td");
         cell.colSpan = 4;
         cell.className = "empty";
-        cell.textContent = "没有登录记录";
+        cell.textContent = window.AtriumT("没有登录记录");
         row.appendChild(cell);
         body.appendChild(row);
       }

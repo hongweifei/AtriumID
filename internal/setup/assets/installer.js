@@ -1,3 +1,4 @@
+(function () {
   "use strict";
 
   var state = { token: "", answers: {}, target: "docker", platform: "", jobState: "idle", logNext: 0, timer: null, tlsCert: "", tlsKey: "", pfxBase64: "", busy: false };
@@ -46,18 +47,18 @@
 
   async function loadState() {
     var response = await fetch("/api/state", { cache: "no-store" });
-    if (!response.ok) { throw new Error("读取安装状态失败"); }
+    if (!response.ok) { throw new Error(AtriumT("读取安装状态失败")); }
     var data = await response.json();
     state.token = data.token;
     state.answers = data.answers;
     state.target = data.target || "docker";
     state.platform = data.platform || "";
-    var targetLabels = { windows: "Windows 服务", systemd: "systemd 服务", docker: "Docker Compose", setup: "首次安装" };
+    var targetLabels = { windows: AtriumT("Windows 服务"), systemd: AtriumT("systemd 服务"), docker: "Docker Compose", setup: AtriumT("首次安装") };
     var targetLabel = targetLabels[state.target] || state.target;
-    el("meta").textContent = (data.deploy_dir || data.bundle_dir) + " · " + targetLabel + " · " + (data.existing ? "检测到现有配置" : "全新安装");
+    el("meta").textContent = (data.deploy_dir || data.bundle_dir) + " · " + targetLabel + " · " + (data.existing ? AtriumT("检测到现有配置") : AtriumT("全新安装"));
     if (data.existing) {
       var notice = el("existingNotice");
-      notice.textContent = "检测到现有部署：将沿用数据库口令与签名密钥，只更新站点与集成参数。数据库数据会保留。";
+      notice.textContent = AtriumT("检测到现有部署：将沿用数据库口令与签名密钥，只更新站点与集成参数。数据库数据会保留。");
       show(notice);
     }
     fillForm(data.answers);
@@ -163,31 +164,31 @@
       var row = text("div", "check " + check.status);
       row.appendChild(text("span", "check-icon", check.status === "ok" ? "✓" : check.status === "warn" ? "!" : "×"));
       var body = text("div");
-      body.appendChild(text("div", "check-label", check.label));
-      body.appendChild(text("div", "check-detail", check.detail));
+      body.appendChild(text("div", "check-label", AtriumT(check.label)));
+      body.appendChild(text("div", "check-detail", AtriumT(check.detail)));
       row.appendChild(body);
-      row.appendChild(text("span", "tag" + (check.required ? " required" : ""), check.required ? "必需" : "参考"));
+      row.appendChild(text("span", "tag" + (check.required ? " required" : ""), check.required ? AtriumT("必需") : AtriumT("参考")));
       container.appendChild(row);
     });
     var ok = report.ok;
     el("toForm").disabled = !ok;
     if (ok) {
-      setStatus("ok", "环境就绪");
+      setStatus("ok", AtriumT("环境就绪"));
     } else {
-      setStatus("fail", "环境未就绪");
+      setStatus("fail", AtriumT("环境未就绪"));
     }
   }
 
   async function checkEnvironment() {
-    el("checks").innerHTML = '<div class="skeleton">正在检查 Docker、Compose、OpenSSL、目录与端口…</div>';
+    el("checks").innerHTML = '<div class="skeleton">' + AtriumT("正在检查 Docker、Compose、OpenSSL、目录与端口…") + '</div>';
     el("recheck").disabled = true;
     try {
       var response = await api("/api/preflight", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
       var data = await response.json();
-      if (!response.ok) { throw new Error(data.error || "环境检查失败"); }
+      if (!response.ok) { throw new Error(AtriumT(data.error) || AtriumT("环境检查失败")); }
       renderChecks(data.report);
       if (state.jobState !== "running") {
-        setStatus(data.report.ok ? "ok" : "fail", data.report.ok ? "环境就绪" : "需要处理");
+        setStatus(data.report.ok ? "ok" : "fail", data.report.ok ? AtriumT("环境就绪") : AtriumT("需要处理"));
       }
     } catch (error) {
       el("checks").textContent = "";
@@ -195,7 +196,7 @@
       failure.appendChild(text("span", "check-icon", "×"));
       failure.appendChild(text("div", "check-detail", String(error)));
       el("checks").appendChild(failure);
-      setStatus("fail", "检查失败");
+      setStatus("fail", AtriumT("检查失败"));
     } finally {
       el("recheck").disabled = false;
     }
@@ -208,13 +209,13 @@
     if (!errors || !errors.length) { hide(box); return; }
     var list = document.createElement("ul");
     errors.forEach(function (error) {
-      list.appendChild(text("li", "", (error.field ? error.field + "：" : "") + error.message));
+      list.appendChild(text("li", "", (error.field ? error.field + "：" : "") + AtriumT(error.message)));
       var target = document.querySelector('[name="' + error.field + '"]');
       if (target && target.classList.contains("invalid") === false && target.type !== "radio") {
         target.classList.add("invalid");
       }
     });
-    box.appendChild(text("div", "", "请修正以下问题："));
+    box.appendChild(text("div", "", AtriumT("请修正以下问题：")));
     box.appendChild(list);
     show(box);
     box.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -269,11 +270,11 @@
     if (state.busy) { return; }
     var answers = collectAnswers();
     if (state.target !== "docker" && !answers.database_url) {
-      showErrors([{ field: el("database_advanced").checked ? "database_url" : "db_password", message: "请填写数据库管理员账号与口令" }]);
+      showErrors([{ field: el("database_advanced").checked ? "database_url" : "db_password", message: AtriumT("请填写数据库管理员账号与口令") }]);
       setPanel("form");
       return;
     }
-    if (!window.confirm("开始部署会写入配置、执行数据库迁移并启动服务，可能持续数分钟。确认继续？")) { return; }
+    if (!window.confirm(AtriumT("开始部署会写入配置、执行数据库迁移并启动服务，可能持续数分钟。确认继续？"))) { return; }
     state.busy = true;
     el("startDeploy").disabled = true;
     try {
@@ -284,7 +285,7 @@
       });
       var data = await response.json().catch(function () { return {}; });
       if (!response.ok) {
-        if (data.errors) { showErrors(data.errors); } else { showErrors([{ field: "", message: data.error || "部署请求被拒绝" }]); }
+        if (data.errors) { showErrors(data.errors); } else { showErrors([{ field: "", message: AtriumT(data.error) || AtriumT("部署请求被拒绝") }]); }
         return;
       }
       hide(el("formErrors"));
@@ -301,13 +302,13 @@
     state.jobState = "running";
     state.logNext = 0;
     el("log").textContent = "";
-    el("runTitle").textContent = "正在部署";
-    el("runStep").textContent = "准备配置…";
+    el("runTitle").textContent = AtriumT("正在部署");
+    el("runStep").textContent = AtriumT("准备配置…");
     el("cancelDeploy").classList.remove("hidden");
     el("cancelDeploy").disabled = false;
-    el("cancelDeploy").textContent = "取消部署";
+    el("cancelDeploy").textContent = AtriumT("取消部署");
     el("retryDeploy").classList.add("hidden");
-    setStatus("running", "部署中");
+    setStatus("running", AtriumT("部署中"));
     setPanel("run");
     pollJob();
     if (state.timer) { clearInterval(state.timer); }
@@ -333,10 +334,10 @@
     state.logNext = 0;
     el("log").textContent = "";
     setPanel("run");
-    setStatus("running", "部署中");
+    setStatus("running", AtriumT("部署中"));
     appendLines(view.lines || []);
     state.logNext = view.next;
-    if (view.step) { el("runStep").textContent = view.step; }
+    if (view.step) { el("runStep").textContent = AtriumT(view.step); }
     if (state.timer) { clearInterval(state.timer); }
     state.timer = setInterval(pollJob, 800);
   }
@@ -346,7 +347,7 @@
       var response = await fetch("/api/job?from=" + state.logNext, { cache: "no-store" });
       if (!response.ok) { return; }
       var view = await response.json();
-      if (view.step) { el("runStep").textContent = view.step; }
+      if (view.step) { el("runStep").textContent = AtriumT(view.step); }
       if (view.lines && view.lines.length) { appendLines(view.lines); }
       if (typeof view.next === "number") { state.logNext = view.next; }
       if (view.state === "succeeded") {
@@ -377,9 +378,9 @@
     stopPolling();
     state.jobState = view.state;
     var failed = view.state === "failed";
-    el("runTitle").textContent = failed ? "部署失败" : "部署已取消";
-    el("runStep").textContent = view.error || (failed ? "请查看日志并修正后重试。" : "已按请求停止。");
-    setStatus(failed ? "fail" : "idle", failed ? "部署失败" : "已取消");
+    el("runTitle").textContent = failed ? AtriumT("部署失败") : AtriumT("部署已取消");
+    el("runStep").textContent = AtriumT(view.error) || (failed ? AtriumT("请查看日志并修正后重试。") : AtriumT("已按请求停止。"));
+    setStatus(failed ? "fail" : "idle", failed ? AtriumT("部署失败") : AtriumT("已取消"));
     el("cancelDeploy").classList.add("hidden");
     el("retryDeploy").classList.remove("hidden");
   }
@@ -387,7 +388,7 @@
   async function showResult() {
     stopPolling();
     state.jobState = "succeeded";
-    setStatus("ok", "部署完成");
+    setStatus("ok", AtriumT("部署完成"));
     var response = await fetch("/api/result", { cache: "no-store" });
     if (!response.ok) { return; }
     var result = await response.json();
@@ -400,12 +401,12 @@
     item.appendChild(text("div", "label", label));
     item.appendChild(text("div", "value", value || "—"));
     if (value) {
-      var button = text("button", "copy", "复制");
+      var button = text("button", "copy", AtriumT("复制"));
       button.type = "button";
       button.addEventListener("click", function () {
         navigator.clipboard.writeText(value).then(function () {
-          button.textContent = "已复制";
-          setTimeout(function () { button.textContent = "复制"; }, 1500);
+          button.textContent = AtriumT("已复制");
+          setTimeout(function () { button.textContent = AtriumT("复制"); }, 1500);
         });
       });
       item.appendChild(button);
@@ -417,29 +418,29 @@
     var container = el("result");
     container.textContent = "";
     var grid = text("div", "result-grid");
-    grid.appendChild(resultItem("签发者", result.issuer));
-    grid.appendChild(resultItem("租户标识", result.tenant_slug));
-    grid.appendChild(resultItem("管理员账号", result.admin_username));
+    grid.appendChild(resultItem(AtriumT("签发者"), result.issuer));
+    grid.appendChild(resultItem(AtriumT("租户标识"), result.tenant_slug));
+    grid.appendChild(resultItem(AtriumT("管理员账号"), result.admin_username));
     if (result.admin_password) {
-      grid.appendChild(resultItem("管理员初始口令", result.admin_password, true));
+      grid.appendChild(resultItem(AtriumT("管理员初始口令"), result.admin_password, true));
     } else {
-      grid.appendChild(resultItem("管理员初始口令", "已存在，本次未重置"));
+      grid.appendChild(resultItem(AtriumT("管理员初始口令"), AtriumT("已存在，本次未重置")));
     }
     if (result.client_id) {
-      grid.appendChild(resultItem("OIDC 客户端", result.client_id));
+      grid.appendChild(resultItem(AtriumT("OIDC 客户端"), result.client_id));
     }
     if (result.client_secret) {
-      grid.appendChild(resultItem("客户端密钥", result.client_secret, true));
+      grid.appendChild(resultItem(AtriumT("客户端密钥"), result.client_secret, true));
     }
     if (result.archive_api_token) {
-      grid.appendChild(resultItem("归档接口令牌", result.archive_api_token, true));
+      grid.appendChild(resultItem(AtriumT("归档接口令牌"), result.archive_api_token, true));
     }
     container.appendChild(grid);
-    var noticeText = "管理员口令来自安装选项。";
+    var noticeText = AtriumT("管理员口令来自安装选项。");
     if (!result.admin_password) {
-      noticeText = "管理员已存在，本次未重置口令。";
+      noticeText = AtriumT("管理员已存在，本次未重置口令。");
     } else if (result.password_was_generated) {
-      noticeText = "管理员口令由系统生成，只显示这一次。";
+      noticeText = AtriumT("管理员口令由系统生成，只显示这一次。");
     }
     var notice = text("p", "muted", noticeText);
     container.appendChild(notice);
@@ -447,16 +448,16 @@
     el("openConsole").href = result.console_url || "#";
     var steps = el("nextSteps");
     steps.textContent = "";
-    steps.appendChild(text("h3", "", "下一步"));
+    steps.appendChild(text("h3", "", AtriumT("下一步")));
     var list = document.createElement("ul");
-    (result.next_steps || []).forEach(function (item) { list.appendChild(text("li", "", item)); });
+    (result.next_steps || []).forEach(function (item) { list.appendChild(text("li", "", AtriumT(item))); });
     steps.appendChild(list);
   }
 
   async function cancelDeploy() {
-    if (!window.confirm("取消会停止正在执行的部署脚本；已写入的配置会保留。确认取消？")) { return; }
+    if (!window.confirm(AtriumT("取消会停止正在执行的部署脚本；已写入的配置会保留。确认取消？"))) { return; }
     el("cancelDeploy").disabled = true;
-    el("cancelDeploy").textContent = "正在取消…";
+    el("cancelDeploy").textContent = AtriumT("正在取消…");
     await api("/api/cancel", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
   }
 
@@ -504,11 +505,11 @@
       var result = el("dbResult");
       var databaseURL = currentDatabaseURL();
       if (!databaseURL) {
-        result.textContent = el("database_advanced").checked ? "请填写 PostgreSQL 连接串" : "请填写管理员账号与口令";
+        result.textContent = el("database_advanced").checked ? AtriumT("请填写 PostgreSQL 连接串") : AtriumT("请填写管理员账号与口令");
         result.className = "db-fail";
         return;
       }
-      result.textContent = "正在连接…";
+      result.textContent = AtriumT("正在连接…");
       result.className = "muted";
       try {
         var response = await api("/api/database/test", {
@@ -517,8 +518,8 @@
           body: JSON.stringify({ database_url: databaseURL, database_create: databaseAutoCreate() })
         });
         var data = await response.json();
-        if (!response.ok) { throw new Error(data.error || "连接失败"); }
-        result.textContent = "连接成功，PostgreSQL " + data.version;
+        if (!response.ok) { throw new Error(data.error || AtriumT("连接失败")); }
+        result.textContent = AtriumT("连接成功，PostgreSQL ") + data.version;
         result.className = "db-ok";
       } catch (error) {
         result.textContent = String(error.message || error);
@@ -528,10 +529,18 @@
   }
 
   document.addEventListener("DOMContentLoaded", function () {
+    document.querySelectorAll(".lang-switch a[href*=\"lang=\"]").forEach(function (link) {
+      var target = new URL(link.getAttribute("href"), window.location.href);
+      var language = target.searchParams.get("lang");
+      var current = new URL(window.location.href);
+      if (!language) { return; }
+      current.searchParams.set("lang", language);
+      link.setAttribute("href", current.toString());
+    });
     bind();
     loadState().catch(function (error) {
-      el("meta").textContent = "读取状态失败";
-      setStatus("fail", "不可用");
+      el("meta").textContent = AtriumT("读取状态失败");
+      setStatus("fail", AtriumT("不可用"));
       el("checks").textContent = "";
       el("checks").appendChild(text("div", "check fail", String(error)));
     });

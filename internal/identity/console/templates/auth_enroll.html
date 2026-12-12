@@ -1,15 +1,16 @@
 {{define "enroll"}}<!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<html lang="{{locale}}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{.Title}} · Atrium</title><link rel="stylesheet" href="{{asset "console.css"}}"></head>
 <body><div class="login-wrap"><div class="login-card">
-<div class="login-brand"><span class="brand-mark">A</span><span class="brand-text"><strong>Atrium</strong><small>多因素认证</small></span></div>
-<h1>绑定动态验证码</h1><p class="muted">该账号启用了多因素认证，需要先完成绑定。</p>
-{{if .Error}}<div class="alert">{{.Error}}</div>{{end}}
-<p class="muted">在验证器应用中添加以下密钥：</p><pre>{{.Secret}}</pre>
-<p class="muted">otpauth 地址：</p><pre>{{.OTPAuthURI}}</pre>
+<div class="login-brand"><span class="brand-mark">A</span><span class="brand-text"><strong>Atrium</strong><small>{{T "多因素认证"}}</small></span></div>
+<h1>{{T "绑定动态验证码"}}</h1><p class="muted">{{T "该账号启用了多因素认证，需要先完成绑定。"}}</p>
+{{if .Error}}<div class="alert">{{T .Error}}</div>{{end}}
+<p class="muted">{{T "在验证器应用中添加以下密钥："}}</p><pre>{{.Secret}}</pre>
+<p class="muted">{{T "otpauth 地址："}}</p><pre>{{.OTPAuthURI}}</pre>
 <form method="post" action="/login/enroll">
 <input type="hidden" name="rid" value="{{.RID}}"><input type="hidden" name="csrf" value="{{.CSRF}}">
-<label class="field"><span>验证器当前验证码</span><input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" required></label>
-<button class="btn primary" type="submit">完成绑定并登录</button>
+<label class="field"><span>{{T "验证器当前验证码"}}</span><input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" required></label>
+<button class="btn primary" type="submit">{{T "完成绑定并登录"}}</button>
 </form>
+<p class="login-foot lang-switch">{{range locales}}<a href="?lang={{.Code}}&rid={{$.RID}}">{{.Name}}</a>{{end}}</p>
 </div></div></body></html>{{end}}

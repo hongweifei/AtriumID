@@ -14,6 +14,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/atrium-platform/atrium/internal/platform/i18n"
 )
 
 //go:embed templates/*.html assets/*
@@ -21,44 +23,75 @@ var files embed.FS
 
 // Renderer owns the parsed templates and the embedded assets.
 type Renderer struct {
-	templates *template.Template
+	templates map[string]*template.Template
+	bundle    *i18n.Bundle
 	assets    http.Handler
 }
 
-// New parses every console template and prepares the asset handler.
-func New() (*Renderer, error) {
+// New parses every console template for every supported locale and prepares the asset handler.
+func New(bundle *i18n.Bundle) (*Renderer, error) {
 	version, err := assetsVersion()
 	if err != nil {
 		return nil, err
 	}
-	funcs := template.FuncMap{
-		"asset": func(name string) string {
-			return "/console/assets/" + name + "?v=" + version
-		},
-		"timefmt":     formatTime,
-		"timeptr":     formatTimePtr,
-		"has":         contains,
-		"uuidstring":  uuidString,
-		"statusTone":  statusTone,
-		"initial":     initial,
-		"navIcon":     navIcon,
-		"policyName":  policyName,
-		"mfaName":     mfaName,
-		"triggerName": triggerName,
-		"scopeName":   scopeName,
-	}
-	templates, err := template.New("console").Funcs(funcs).ParseFS(files, "templates/*.html")
-	if err != nil {
-		return nil, err
+	templates := make(map[string]*template.Template, len(bundle.Locales()))
+	for _, locale := range bundle.Locales() {
+		localizer := bundle.Localizer(locale.Code)
+		funcs := template.FuncMap{
+			"asset": func(name string) string {
+				return "/console/assets/" + name + "?v=" + version
+			},
+			"T":       localizer.T,
+			"Tf":      localizer.Tf,
+			"TN":      localizer.TN,
+			"locales": func() []i18n.Locale { return bundle.Locales() },
+			"locale":  localizer.Locale,
+			"timefmt": localizer.FormatTime,
+			"timeptr": func(value *time.Time) string {
+				if value == nil {
+					return "—"
+				}
+				return localizer.FormatTime(*value)
+			},
+			"has":           contains,
+			"uuidstring":    uuidString,
+			"statusTone":    statusTone,
+			"statusName":    func(value string) string { return statusName(localizer, value) },
+			"modeName":      func(value string) string { return modeName(localizer, value) },
+			"scopeKindName": func(value string) string { return scopeKindName(localizer, value) },
+			"initial":       initial,
+			"navIcon":       navIcon,
+			"policyName":    func(value any) string { return policyName(localizer, value) },
+			"mfaName":       func(value any) string { return mfaName(localizer, value) },
+			"triggerName":   func(value string) string { return triggerName(localizer, value) },
+			"scopeName":     func(value string) string { return scopeName(localizer, value) },
+		}
+		parsed, err := template.New("console").Funcs(funcs).ParseFS(files, "templates/*.html")
+		if err != nil {
+			return nil, err
+		}
+		templates[locale.Code] = parsed
 	}
 	assetFiles, err := fs.Sub(files, "assets")
 	if err != nil {
 		return nil, err
 	}
-	return &Renderer{
-		templates: templates,
-		assets:    http.FileServer(http.FS(assetFiles)),
-	}, nil
+	return &Renderer{templates: templates, bundle: bundle, assets: http.FileServer(http.FS(assetFiles))}, nil
+}
+
+type localeProvider interface {
+	LocaleCode() string
+}
+
+func (r *Renderer) templateFor(data any) *template.Template {
+	locale := i18n.DefaultLocale
+	if provider, ok := data.(localeProvider); ok && provider.LocaleCode() != "" {
+		locale = provider.LocaleCode()
+	}
+	if parsed, ok := r.templates[locale]; ok {
+		return parsed
+	}
+	return r.templates[i18n.DefaultLocale]
 }
 
 // Render writes one page with the console security headers.
@@ -70,7 +103,7 @@ func (r *Renderer) Render(w http.ResponseWriter, status int, name string, data a
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	var body bytes.Buffer
-	if err := r.templates.ExecuteTemplate(&body, name, data); err != nil {
+	if err := r.templateFor(data).ExecuteTemplate(&body, name, data); err != nil {
 		http.Error(w, "console render failed", http.StatusInternalServerError)
 		return
 	}
@@ -114,20 +147,6 @@ func assetsVersion() (string, error) {
 	return hex.EncodeToString(hash.Sum(nil))[:12], nil
 }
 
-func formatTime(value time.Time) string {
-	if value.IsZero() {
-		return "—"
-	}
-	return value.Local().Format("2006-01-02 15:04")
-}
-
-func formatTimePtr(value *time.Time) string {
-	if value == nil {
-		return "—"
-	}
-	return formatTime(*value)
-}
-
 func contains(list []string, value string) bool {
 	for _, item := range list {
 		if item == value {
@@ -149,6 +168,46 @@ func statusTone(status string) string {
 		return "warning"
 	default:
 		return "neutral"
+	}
+}
+
+func statusName(localizer *i18n.Localizer, value string) string {
+	labels := map[string]string{
+		"active": "有效", "success": "成功", "ok": "正常",
+		"disabled": "已禁用", "archived": "已归档", "pending": "待激活",
+		"failure": "失败", "error": "错误", "denied": "拒绝",
+		"revoked": "已撤销", "created": "已创建", "provisioning": "开通中",
+		"failed": "失败", "running": "进行中", "cancelled": "已取消",
+	}
+	if label, ok := labels[value]; ok {
+		return localizer.T(label)
+	}
+	return value
+}
+
+func modeName(localizer *i18n.Localizer, value string) string {
+	switch value {
+	case "core":
+		return localizer.T("核心部署")
+	case "matrix":
+		return localizer.T("Matrix")
+	case "archive":
+		return localizer.T("归档")
+	default:
+		return value
+	}
+}
+
+func scopeKindName(localizer *i18n.Localizer, value string) string {
+	switch value {
+	case "tenant":
+		return localizer.T("租户")
+	case "org_unit":
+		return localizer.T("组织单元")
+	case "space":
+		return localizer.T("空间")
+	default:
+		return value
 	}
 }
 
@@ -179,50 +238,50 @@ func navIcon(key string) template.HTML {
 	return template.HTML(`<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">` + path + `</svg>`)
 }
 
-func scopeName(value string) string {
+func scopeName(localizer *i18n.Localizer, value string) string {
 	switch value {
 	case "openid":
-		return "确认你的身份"
+		return localizer.T("确认你的身份")
 	case "profile":
-		return "姓名与基本资料"
+		return localizer.T("姓名与基本资料")
 	case "email":
-		return "邮箱地址"
+		return localizer.T("邮箱地址")
 	case "offline_access":
-		return "在你离线时保持登录"
+		return localizer.T("在你离线时保持登录")
 	case "atrium.admin":
-		return "管理接口访问"
+		return localizer.T("管理接口访问")
 	default:
 		return value
 	}
 }
 
-func policyName(value any) string {
+func policyName(localizer *i18n.Localizer, value any) string {
 	switch strings.TrimSpace(fmt.Sprint(value)) {
 	case "required":
-		return "强制加密"
+		return localizer.T("强制加密")
 	case "allowed":
-		return "允许加密"
+		return localizer.T("允许加密")
 	case "forbidden":
-		return "禁止加密"
+		return localizer.T("禁止加密")
 	default:
 		return fmt.Sprint(value)
 	}
 }
 
-func mfaName(value any) string {
+func mfaName(localizer *i18n.Localizer, value any) string {
 	switch strings.TrimSpace(fmt.Sprint(value)) {
 	case "required":
-		return "强制多因素"
+		return localizer.T("强制多因素")
 	case "optional":
-		return "可选多因素"
+		return localizer.T("可选多因素")
 	case "disabled":
-		return "关闭多因素"
+		return localizer.T("关闭多因素")
 	default:
 		return fmt.Sprint(value)
 	}
 }
 
-func triggerName(value string) string {
+func triggerName(localizer *i18n.Localizer, value string) string {
 	labels := map[string]string{
 		"new_device":          "新设备",
 		"geo_anomaly":         "异常位置",
@@ -230,7 +289,7 @@ func triggerName(value string) string {
 		"always":              "每次登录",
 	}
 	if label, ok := labels[value]; ok {
-		return label
+		return localizer.T(label)
 	}
 	return value
 }

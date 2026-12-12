@@ -1,10 +1,11 @@
 {{define "console_start"}}<!doctype html>
-<html lang="zh-CN">
+<html lang="{{locale}}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{{.Title}} · Atrium 管理后台</title>
+<title>{{.Title}} · {{T "Atrium 管理后台"}}</title>
 <link rel="stylesheet" href="{{asset "console.css"}}">
+<script src="{{asset "i18n.js"}}" defer></script>
 <script src="{{asset "console.js"}}" defer></script>
 </head>
 <body>
@@ -12,33 +13,36 @@
   <aside class="sidebar" id="sidebar">
     <a class="brand" href="/console/">
       <span class="brand-mark">A</span>
-      <span class="brand-text"><strong>Atrium</strong><small>管理后台</small></span>
+      <span class="brand-text"><strong>Atrium</strong><small>{{T "管理后台"}}</small></span>
     </a>
-    <nav class="nav" aria-label="主导航">
+    <nav class="nav" aria-label="{{T "主导航"}}">
       {{range .Nav}}<a class="nav-link {{if eq .Key $.Active}}active{{end}}" href="{{.Href}}">{{navIcon .Key}}<span>{{.Label}}</span></a>{{end}}
     </nav>
     {{if .Tenant}}<div class="sidebar-foot"><strong>{{.Tenant.Name}}</strong><span>{{.User.Username}}</span></div>{{end}}
   </aside>
   <div class="main">
     <header class="topbar">
-      <button class="menu-toggle" id="menuToggle" type="button" aria-label="打开导航" aria-controls="sidebar" aria-expanded="false">
+      <button class="menu-toggle" id="menuToggle" type="button" aria-label="{{T "打开导航"}}" aria-controls="sidebar" aria-expanded="false">
         <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
       </button>
       <div class="topbar-title">{{.Title}}</div>
       <div class="topbar-spacer"></div>
+      <div class="lang-switch">
+        {{range locales}}<a href="?lang={{.Code}}" {{if eq .Code (locale)}}class="active"{{end}}>{{.Name}}</a>{{end}}
+      </div>
       <div class="topbar-user">
         <span class="avatar">{{initial .User.Username}}</span>
         <span class="name">{{.User.Username}}</span>
       </div>
-      <a class="btn ghost" href="/self-service/">自助服务</a>
+      <a class="btn ghost" href="/self-service/">{{T "自助服务"}}</a>
       <form method="post" action="/console/logout">
         <input type="hidden" name="csrf" value="{{.CSRF}}">
-        <button class="btn secondary" type="submit">退出</button>
+        <button class="btn secondary" type="submit">{{T "退出"}}</button>
       </form>
     </header>
     <main class="page">
-      {{if .Notice}}<div class="notice">{{.Notice}}</div>{{end}}
-      {{if .Error}}<div class="alert">{{.Error}}</div>{{end}}
+      {{if .Notice}}<div class="notice">{{T .Notice}}</div>{{end}}
+      {{if .Error}}<div class="alert">{{T .Error}}</div>{{end}}
 {{end}}
 
 {{define "console_end"}}

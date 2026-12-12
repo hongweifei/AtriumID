@@ -17,6 +17,7 @@ import (
 
 	"github.com/atrium-platform/atrium/internal/identity/store"
 	"github.com/atrium-platform/atrium/internal/platform/envfile"
+	"github.com/atrium-platform/atrium/internal/platform/i18n"
 	"github.com/atrium-platform/atrium/internal/setup"
 )
 
@@ -73,19 +74,19 @@ func (s *Server) installationPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	view := s.newConsoleView(ctx, "安装配置", "installation")
-	view.Notice = r.URL.Query().Get("notice")
+	view.Notice = i18n.FromContext(r.Context()).T(r.URL.Query().Get("notice"))
 	data := installationData{
 		consoleView: view, EnvFile: s.cfg.EnvFile, DataDir: s.installationDataDir(),
 	}
 	if s.cfg.EnvFile == "" {
 		data.Available = false
-		data.Error = "当前进程未通过环境文件启动，无法在控制台修改安装配置。"
+		data.Error = i18n.FromContext(ctx).T("当前进程未通过环境文件启动，无法在控制台修改安装配置。")
 		s.renderConsole(w, http.StatusOK, "console_installation", data)
 		return
 	}
 	env, err := envfile.Read(s.cfg.EnvFile)
 	if err != nil {
-		data.Error = "读取配置失败：" + err.Error()
+		data.Error = i18n.FromContext(ctx).Tf("读取配置失败：%s", err)
 		data.Available = true
 		s.renderConsole(w, http.StatusInternalServerError, "console_installation", data)
 		return
@@ -198,7 +199,7 @@ func (s *Server) installationSave(w http.ResponseWriter, r *http.Request) {
 	}
 	env, err := envfile.Read(s.cfg.EnvFile)
 	if err != nil {
-		s.consoleForbidden(w, r, "读取配置失败："+err.Error())
+		s.consoleForbiddenf(w, r, "读取配置失败：%s", err)
 		return
 	}
 	domain := strings.ToLower(strings.TrimSpace(r.PostFormValue("domain")))
@@ -244,12 +245,12 @@ func (s *Server) installationSave(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err := validateInstallationURL(updates["ATRIUM_MATRIX_HOMESERVER_URL"]); err != nil {
-			s.renderInstallationError(w, r, "消息服务地址无效："+err.Error())
+			s.renderInstallationErrorf(w, r, "消息服务地址无效：%s", err)
 			return
 		}
 		if updates["ATRIUM_MATRIX_ADMIN_URL"] != "" {
 			if err := validateInstallationURL(updates["ATRIUM_MATRIX_ADMIN_URL"]); err != nil {
-				s.renderInstallationError(w, r, "消息服务管理地址无效："+err.Error())
+				s.renderInstallationErrorf(w, r, "消息服务管理地址无效：%s", err)
 				return
 			}
 		}
@@ -262,12 +263,12 @@ func (s *Server) installationSave(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err := validateInstallationHTTPS(updates["ATRIUM_MATRIX_REDIRECT_URI"]); err != nil {
-			s.renderInstallationError(w, r, "OIDC 回调地址无效："+err.Error())
+			s.renderInstallationErrorf(w, r, "OIDC 回调地址无效：%s", err)
 			return
 		}
 		if updates["ATRIUM_MATRIX_BACKCHANNEL_URI"] != "" {
 			if err := validateInstallationHTTPS(updates["ATRIUM_MATRIX_BACKCHANNEL_URI"]); err != nil {
-				s.renderInstallationError(w, r, "后通道登出地址无效："+err.Error())
+				s.renderInstallationErrorf(w, r, "后通道登出地址无效：%s", err)
 				return
 			}
 		}
@@ -300,7 +301,7 @@ func (s *Server) installationSave(w http.ResponseWriter, r *http.Request) {
 	switch tlsMode {
 	case "self_signed":
 		if _, err := setup.EnsureSelfSignedCertificate(s.installationDataDir(), domain); err != nil {
-			s.renderInstallationError(w, r, "生成自签名证书失败："+err.Error())
+			s.renderInstallationErrorf(w, r, "生成自签名证书失败：%s", err)
 			return
 		}
 	case "upload":
@@ -310,11 +311,11 @@ func (s *Server) installationSave(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if _, err := tls.X509KeyPair([]byte(certPEM), []byte(keyPEM)); err != nil {
-			s.renderInstallationError(w, r, "证书与私钥无法配对："+err.Error())
+			s.renderInstallationErrorf(w, r, "证书与私钥无法配对：%s", err)
 			return
 		}
 		if err := setup.WriteTLSPEM(s.installationDataDir(), certPEM, keyPEM); err != nil {
-			s.renderInstallationError(w, r, "写入证书失败："+err.Error())
+			s.renderInstallationErrorf(w, r, "写入证书失败：%s", err)
 			return
 		}
 	default:
@@ -345,7 +346,7 @@ func (s *Server) installationSave(w http.ResponseWriter, r *http.Request) {
 		_ = os.WriteFile(s.cfg.EnvFile+".bak", existing, 0o600)
 	}
 	if err := envfile.Merge(s.cfg.EnvFile, updates); err != nil {
-		s.renderInstallationError(w, r, "写入配置失败："+err.Error())
+		s.renderInstallationErrorf(w, r, "写入配置失败：%s", err)
 		return
 	}
 	if matrixMode {
@@ -379,10 +380,14 @@ func (s *Server) installationSave(w http.ResponseWriter, r *http.Request) {
 	consoleRedirect(w, r, "/console/settings", "安装配置已保存，服务将在数秒后重启")
 }
 
+func (s *Server) renderInstallationErrorf(w http.ResponseWriter, r *http.Request, format string, args ...any) {
+	s.renderInstallationError(w, r, i18n.FromContext(r.Context()).Tf(format, args...))
+}
+
 func (s *Server) renderInstallationError(w http.ResponseWriter, r *http.Request, message string) {
 	state := consoleFrom(r.Context())
 	data := installationData{consoleView: s.newConsoleView(r.Context(), "安装配置", "installation"), Available: true, EnvFile: s.cfg.EnvFile, DataDir: s.installationDataDir()}
-	data.Error = message
+	data.Error = i18n.FromContext(r.Context()).T(message)
 	_ = state
 	s.renderConsole(w, http.StatusBadRequest, "console_installation", data)
 }

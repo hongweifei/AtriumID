@@ -162,3 +162,6 @@ input.invalid { border-color: var(--fail); }
   .panel { padding: 18px; border-radius: 16px; }
   .panel-head { flex-direction: column; }
 }
+.lang-switch { display: flex; gap: 10px; margin-left: 18px; font-size: 13px; }
+.lang-switch a { color: var(--muted); text-decoration: none; }
+.lang-switch a:hover { color: var(--text); }

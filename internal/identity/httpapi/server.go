@@ -31,6 +31,7 @@ import (
 	"github.com/atrium-platform/atrium/internal/platform"
 	"github.com/atrium-platform/atrium/internal/platform/config"
 	"github.com/atrium-platform/atrium/internal/platform/crypto"
+	"github.com/atrium-platform/atrium/internal/platform/i18n"
 	"github.com/atrium-platform/atrium/internal/platform/id"
 	"github.com/atrium-platform/atrium/internal/platform/mail"
 )
@@ -53,6 +54,7 @@ type Server struct {
 	console   *consoleui.Renderer
 	mailer    *mail.Client
 	upstreams map[string]upstream.Provider
+	i18n      i18n.Handler
 }
 
 // New assembles the server, failing on any invalid configuration.
@@ -102,7 +104,11 @@ func New(cfg *config.Config, log *slog.Logger, st *store.Store) (*Server, error)
 	if err != nil {
 		return nil, err
 	}
-	consoleRenderer, err := consoleui.New()
+	bundle, err := i18n.New()
+	if err != nil {
+		return nil, err
+	}
+	consoleRenderer, err := consoleui.New(bundle)
 	if err != nil {
 		return nil, err
 	}
@@ -127,6 +133,7 @@ func New(cfg *config.Config, log *slog.Logger, st *store.Store) (*Server, error)
 		console:   consoleRenderer,
 		mailer:    mailer,
 		upstreams: upstreams,
+		i18n:      i18n.Handler{Bundle: bundle, Default: cfg.DefaultLocale, CookieName: i18n.CookieName},
 	}, nil
 }
 
@@ -146,7 +153,7 @@ func (s *Server) scheduleRestart() {
 // Handler builds the router.
 func (s *Server) Handler() http.Handler {
 	r := chi.NewRouter()
-	r.Use(platform.RequestID, platform.Recover(s.log), platform.AccessLog(s.log), s.cors)
+	r.Use(platform.RequestID, platform.Recover(s.log), s.i18n.Middleware, platform.AccessLog(s.log), s.cors)
 	r.Get("/healthz", s.health)
 	r.Get("/.well-known/openid-configuration", s.discovery)
 	r.Get("/jwks.json", s.jwks)

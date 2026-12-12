@@ -1,0 +1,7 @@
+You are creating an Atrium account.
+
+Open this link to verify your email:
+
+{{.Link}}
+
+The link is valid for 24 hours. If you did not start this registration, ignore this message.

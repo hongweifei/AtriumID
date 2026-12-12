@@ -1,8 +1,9 @@
 {{define "message"}}<!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<html lang="{{locale}}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{.Title}} · Atrium</title><link rel="stylesheet" href="{{asset "console.css"}}"></head>
 <body><div class="login-wrap"><div class="login-card">
-<div class="login-brand"><span class="brand-mark">A</span><span class="brand-text"><strong>Atrium</strong><small>账号中心</small></span></div>
-<h1>{{.Title}}</h1><div class="notice">{{.Message}}</div>
-<p class="login-foot"><a href="/console/login">管理后台</a></p>
+<div class="login-brand"><span class="brand-mark">A</span><span class="brand-text"><strong>Atrium</strong><small>{{T "账号中心"}}</small></span></div>
+<h1>{{T .Title}}</h1><div class="notice">{{T .Message}}</div>
+<p class="login-foot lang-switch">{{range locales}}<a href="?lang={{.Code}}">{{.Name}}</a>{{end}}</p>
+<p class="login-foot"><a href="/console/login">{{T "管理后台"}}</a></p>
 </div></div></body></html>{{end}}

@@ -103,7 +103,7 @@ func (s *Server) authorizeAdmin(w http.ResponseWriter, r *http.Request, tenantID
 		return false
 	}
 	if !permissions.Has(permission) {
-		platform.WriteProblem(w, r, http.StatusForbidden, "forbidden", "缺少权限 "+permission)
+		platform.WriteProblemf(w, r, http.StatusForbidden, "forbidden", "缺少权限 %s", permission)
 		return false
 	}
 	return true
@@ -455,7 +455,7 @@ func (s *Server) adminCreateUser(w http.ResponseWriter, r *http.Request) {
 	for _, key := range request.OrgUnitKeys {
 		unit, err := s.st.OrgUnitByKey(ctx, request.TenantID, key)
 		if err != nil {
-			platform.WriteProblem(w, r, http.StatusBadRequest, "invalid_request", "组织单元不存在: "+key)
+			platform.WriteProblemf(w, r, http.StatusBadRequest, "invalid_request", "组织单元不存在: %s", key)
 			return
 		}
 		units = append(units, unit)
@@ -464,7 +464,7 @@ func (s *Server) adminCreateUser(w http.ResponseWriter, r *http.Request) {
 	for _, key := range request.GroupKeys {
 		group, err := s.st.GroupByKey(ctx, request.TenantID, key)
 		if err != nil {
-			platform.WriteProblem(w, r, http.StatusBadRequest, "invalid_request", "用户组不存在: "+key)
+			platform.WriteProblemf(w, r, http.StatusBadRequest, "invalid_request", "用户组不存在: %s", key)
 			return
 		}
 		groups = append(groups, group)
@@ -563,7 +563,7 @@ func actorID(r *http.Request) string { return principalFrom(r.Context()).ID }
 func (s *Server) roleForGrant(w http.ResponseWriter, r *http.Request, tenantID uuid.UUID, key string) (*store.Role, policy.PermissionSet, error) {
 	role, err := s.st.RoleByKey(r.Context(), tenantID, key)
 	if err != nil {
-		platform.WriteProblem(w, r, http.StatusBadRequest, "invalid_request", "角色不存在: "+key)
+		platform.WriteProblemf(w, r, http.StatusBadRequest, "invalid_request", "角色不存在: %s", key)
 		return nil, nil, err
 	}
 	permissions, err := s.st.RolePermissions(r.Context(), role.ID)
@@ -1075,7 +1075,7 @@ func (s *Server) adminMoveUser(w http.ResponseWriter, r *http.Request) {
 	for _, key := range request.OrgUnitKeys {
 		unit, err := s.st.OrgUnitByKey(ctx, user.TenantID, key)
 		if err != nil {
-			platform.WriteProblem(w, r, http.StatusBadRequest, "invalid_request", "组织单元不存在: "+key)
+			platform.WriteProblemf(w, r, http.StatusBadRequest, "invalid_request", "组织单元不存在: %s", key)
 			return
 		}
 		ids = append(ids, unit.ID)
@@ -1563,7 +1563,7 @@ func (s *Server) adminPutMFAPolicy(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, trigger := range request.Triggers {
 		if _, ok := valid[policy.Trigger(trigger)]; !ok {
-			platform.WriteProblem(w, r, http.StatusBadRequest, "invalid_request", "未知的触发条件: "+trigger)
+			platform.WriteProblemf(w, r, http.StatusBadRequest, "invalid_request", "未知的触发条件: %s", trigger)
 			return
 		}
 	}

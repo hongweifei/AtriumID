@@ -18,6 +18,7 @@ import (
 	"github.com/atrium-platform/atrium/internal/identity/policy"
 	"github.com/atrium-platform/atrium/internal/identity/store"
 	"github.com/atrium-platform/atrium/internal/platform"
+	"github.com/atrium-platform/atrium/internal/platform/i18n"
 )
 
 const consoleLoginCookie = "atrium_console_login"
@@ -50,6 +51,7 @@ type navEntry struct {
 
 // consoleView is the shared frame of every console page.
 type consoleView struct {
+	Locale    string
 	Title     string
 	Active    string
 	CSRF      string
@@ -63,6 +65,8 @@ type consoleView struct {
 }
 
 func (v consoleView) Allow(permission string) bool { return v.Perms.Has(permission) }
+
+func (v consoleView) LocaleCode() string { return v.Locale }
 
 func (s *Server) consoleNav() []navEntry {
 	return []navEntry{
@@ -80,7 +84,8 @@ func (s *Server) consoleNav() []navEntry {
 
 func (s *Server) newConsoleView(ctx context.Context, title, active string) consoleView {
 	state := consoleFrom(ctx)
-	view := consoleView{Title: title, Active: active}
+	localizer := i18n.FromContext(ctx)
+	view := consoleView{Locale: localizer.Locale(), Title: localizer.T(title), Active: active}
 	if state != nil {
 		view.User = state.User
 		view.Tenant = state.Tenant
@@ -98,6 +103,7 @@ func (s *Server) newConsoleView(ctx context.Context, title, active string) conso
 		"audit":        "audit.read",
 	}
 	for _, entry := range s.consoleNav() {
+		entry.Label = localizer.T(entry.Label)
 		permission, restricted := required[entry.Key]
 		if !restricted || view.Perms.Has(permission) {
 			view.Nav = append(view.Nav, entry)
@@ -155,9 +161,10 @@ func (s *Server) consoleSession(next http.Handler) http.Handler {
 			return
 		}
 		if !permissions.Has("identity.user.read") && !permissions.Has("platform.tenant.manage") {
+			localizer := i18n.FromContext(r.Context())
 			s.renderConsole(w, http.StatusForbidden, "console_message", consoleView{
-				Title: "没有控制台权限",
-				Error: "当前账号没有任何目录或审计权限，请联系租户管理员分配角色。",
+				Locale: localizer.Locale(), Title: localizer.T("没有控制台权限"),
+				Error: localizer.T("当前账号没有任何目录或审计权限，请联系租户管理员分配角色。"),
 			})
 			return
 		}
@@ -219,6 +226,10 @@ func (s *Server) verifyLoginNonce(r *http.Request, submitted string) bool {
 }
 
 func (s *Server) renderConsoleLogin(w http.ResponseWriter, r *http.Request, status int, view consoleView, tenantSlug string) {
+	localizer := i18n.FromContext(r.Context())
+	view.Locale = localizer.Locale()
+	view.Title = localizer.T(view.Title)
+	view.Error = localizer.T(view.Error)
 	tenants, err := s.st.LoginTenants(r.Context())
 	if err != nil {
 		platform.InternalError(w, r, s.log, err)

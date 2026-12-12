@@ -222,3 +222,7 @@ details.panel > summary + .panel-body { border-top: 1px solid var(--line); }
   .dl { grid-template-columns: 1fr; gap: 3px; }
   .dl dd { margin-bottom: 9px; }
 }
+
+.lang-switch { display: flex; gap: 8px; align-items: center; font-size: 13px; }
+.lang-switch a { color: var(--muted); text-decoration: none; }
+.lang-switch a:hover, .lang-switch a.active { color: var(--fg); }

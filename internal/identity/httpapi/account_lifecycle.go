@@ -11,12 +11,14 @@ import (
 	"github.com/atrium-platform/atrium/internal/identity/auth"
 	"github.com/atrium-platform/atrium/internal/identity/store"
 	"github.com/atrium-platform/atrium/internal/platform"
+	"github.com/atrium-platform/atrium/internal/platform/i18n"
 	"github.com/atrium-platform/atrium/internal/platform/id"
 )
 
 const publicCSRFCookie = "atrium_public_csrf"
 
 type accountPageData struct {
+	Locale      string
 	Title       string
 	Tenant      string
 	Username    string
@@ -28,6 +30,8 @@ type accountPageData struct {
 	Error       string
 	Disabled    bool
 }
+
+func (d accountPageData) LocaleCode() string { return d.Locale }
 
 func (s *Server) publicCSRF(w http.ResponseWriter) string {
 	nonce := randomNonce()
@@ -60,17 +64,22 @@ func (s *Server) registrationTenant(ctx context.Context) (*store.Tenant, bool) {
 	return tenant, true
 }
 
-func (s *Server) renderAccountPage(w http.ResponseWriter, status int, name string, data accountPageData) {
+func (s *Server) renderAccountPage(w http.ResponseWriter, r *http.Request, status int, name string, data accountPageData) {
+	localizer := i18n.FromContext(r.Context())
+	data.Locale = localizer.Locale()
+	data.Title = localizer.T(data.Title)
+	data.Message = localizer.T(data.Message)
+	data.Error = localizer.T(data.Error)
 	s.console.Render(w, status, name, data)
 }
 
 func (s *Server) registerPage(w http.ResponseWriter, r *http.Request) {
 	tenant, ok := s.registrationTenant(r.Context())
 	if !ok {
-		s.renderAccountPage(w, http.StatusNotFound, "auth_message", accountPageData{Title: "注册", Message: "当前部署未开放自助注册。"})
+		s.renderAccountPage(w, r, http.StatusNotFound, "auth_message", accountPageData{Title: "注册", Message: "当前部署未开放自助注册。"})
 		return
 	}
-	s.renderAccountPage(w, http.StatusOK, "register", accountPageData{
+	s.renderAccountPage(w, r, http.StatusOK, "register", accountPageData{
 		Title: "创建账号", Tenant: tenant.Name, CSRF: s.publicCSRF(w),
 		Disabled: s.mailer == nil,
 	})
@@ -79,11 +88,11 @@ func (s *Server) registerPage(w http.ResponseWriter, r *http.Request) {
 func (s *Server) registerSubmit(w http.ResponseWriter, r *http.Request) {
 	tenant, ok := s.registrationTenant(r.Context())
 	if !ok {
-		s.renderAccountPage(w, http.StatusNotFound, "auth_message", accountPageData{Title: "注册", Message: "当前部署未开放自助注册。"})
+		s.renderAccountPage(w, r, http.StatusNotFound, "auth_message", accountPageData{Title: "注册", Message: "当前部署未开放自助注册。"})
 		return
 	}
 	if !s.verifyPublicCSRF(r, r.PostFormValue("csrf")) {
-		s.renderAccountPage(w, http.StatusForbidden, "register", accountPageData{Title: "创建账号", Tenant: tenant.Name, Error: "页面已过期，请重新打开。", CSRF: s.publicCSRF(w), Disabled: s.mailer == nil})
+		s.renderAccountPage(w, r, http.StatusForbidden, "register", accountPageData{Title: "创建账号", Tenant: tenant.Name, Error: "页面已过期，请重新打开。", CSRF: s.publicCSRF(w), Disabled: s.mailer == nil})
 		return
 	}
 	username := strings.TrimSpace(r.PostFormValue("username"))
@@ -91,18 +100,18 @@ func (s *Server) registerSubmit(w http.ResponseWriter, r *http.Request) {
 	display := strings.TrimSpace(r.PostFormValue("display_name"))
 	password := r.PostFormValue("password")
 	if username == "" || email == "" || display == "" || password == "" {
-		s.renderAccountPage(w, http.StatusBadRequest, "register", accountPageData{Title: "创建账号", Tenant: tenant.Name, Error: "所有字段均为必填。", CSRF: s.publicCSRF(w), Disabled: s.mailer == nil})
+		s.renderAccountPage(w, r, http.StatusBadRequest, "register", accountPageData{Title: "创建账号", Tenant: tenant.Name, Error: "所有字段均为必填。", CSRF: s.publicCSRF(w), Disabled: s.mailer == nil})
 		return
 	}
 	if s.mailer == nil {
-		s.renderAccountPage(w, http.StatusServiceUnavailable, "register", accountPageData{Title: "创建账号", Tenant: tenant.Name, Error: "邮件服务尚未配置，无法发送验证邮件。", CSRF: s.publicCSRF(w), Disabled: true})
+		s.renderAccountPage(w, r, http.StatusServiceUnavailable, "register", accountPageData{Title: "创建账号", Tenant: tenant.Name, Error: "邮件服务尚未配置，无法发送验证邮件。", CSRF: s.publicCSRF(w), Disabled: true})
 		return
 	}
 	policy := s.passwordPolicy()
 	if err := policy.Validate(r.Context(), auth.PasswordChange{
 		New: password, Attributes: []string{username, email, display}, Now: s.now().UTC(), Breach: s.breach,
 	}); err != nil {
-		s.renderAccountPage(w, http.StatusBadRequest, "register", accountPageData{Title: "创建账号", Tenant: tenant.Name, Error: "口令不满足策略：" + err.Error(), CSRF: s.publicCSRF(w), Disabled: false})
+		s.renderAccountPage(w, r, http.StatusBadRequest, "register", accountPageData{Title: "创建账号", Tenant: tenant.Name, Error: i18n.FromContext(r.Context()).Tf("口令不满足策略：%s", err), CSRF: s.publicCSRF(w), Disabled: false})
 		return
 	}
 	hash, err := auth.HashPassword(password)
@@ -138,7 +147,7 @@ func (s *Server) registerSubmit(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		if store.IsUniqueViolation(err) {
-			s.renderAccountPage(w, http.StatusConflict, "register", accountPageData{Title: "创建账号", Tenant: tenant.Name, Error: "账号或邮箱已存在。", CSRF: s.publicCSRF(w), Disabled: false})
+			s.renderAccountPage(w, r, http.StatusConflict, "register", accountPageData{Title: "创建账号", Tenant: tenant.Name, Error: "账号或邮箱已存在。", CSRF: s.publicCSRF(w), Disabled: false})
 			return
 		}
 		platform.InternalError(w, r, s.log, err)
@@ -150,23 +159,23 @@ func (s *Server) registerSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	link := strings.TrimSuffix(s.cfg.Issuer.String(), "/") + "/verify-email?token=" + url.QueryEscape(token)
-	if err := s.mailer.SendVerification(r.Context(), email, link); err != nil {
+	if err := s.mailer.SendVerification(r.Context(), i18n.FromContext(r.Context()).Locale(), email, link); err != nil {
 		s.log.ErrorContext(r.Context(), "send verification mail", "error", err)
-		s.renderAccountPage(w, http.StatusServiceUnavailable, "auth_message", accountPageData{Title: "创建账号", Message: "账号已创建，但验证邮件发送失败，请联系管理员。"})
+		s.renderAccountPage(w, r, http.StatusServiceUnavailable, "auth_message", accountPageData{Title: "创建账号", Message: "账号已创建，但验证邮件发送失败，请联系管理员。"})
 		return
 	}
-	s.renderAccountPage(w, http.StatusOK, "auth_message", accountPageData{Title: "检查邮箱", Message: "验证邮件已发送，请打开邮件中的链接完成注册。"})
+	s.renderAccountPage(w, r, http.StatusOK, "auth_message", accountPageData{Title: "检查邮箱", Message: "验证邮件已发送，请打开邮件中的链接完成注册。"})
 }
 
 func (s *Server) verifyEmail(w http.ResponseWriter, r *http.Request) {
 	token := strings.TrimSpace(r.URL.Query().Get("token"))
 	if token == "" {
-		s.renderAccountPage(w, http.StatusBadRequest, "auth_message", accountPageData{Title: "邮箱验证", Error: "缺少验证令牌。"})
+		s.renderAccountPage(w, r, http.StatusBadRequest, "auth_message", accountPageData{Title: "邮箱验证", Error: "缺少验证令牌。"})
 		return
 	}
 	consumed, err := s.st.ConsumeAccountToken(r.Context(), "email_verification", hashToken(token), s.now().UTC())
 	if err != nil {
-		s.renderAccountPage(w, http.StatusBadRequest, "auth_message", accountPageData{Title: "邮箱验证", Error: "验证链接无效或已过期。"})
+		s.renderAccountPage(w, r, http.StatusBadRequest, "auth_message", accountPageData{Title: "邮箱验证", Error: "验证链接无效或已过期。"})
 		return
 	}
 	user, err := s.st.UserByID(r.Context(), consumed.UserID)
@@ -193,7 +202,7 @@ func (s *Server) verifyEmail(w http.ResponseWriter, r *http.Request) {
 		platform.InternalError(w, r, s.log, err)
 		return
 	}
-	s.renderAccountPage(w, http.StatusOK, "auth_message", accountPageData{Title: "邮箱已验证", Message: "账号已激活，可以返回登录。"})
+	s.renderAccountPage(w, r, http.StatusOK, "auth_message", accountPageData{Title: "邮箱已验证", Message: "账号已激活，可以返回登录。"})
 }
 
 func (s *Server) accountToken(ctx context.Context, tenant *store.Tenant, user *store.User, kind string, ttl time.Duration) (string, error) {
@@ -212,14 +221,14 @@ func (s *Server) accountToken(ctx context.Context, tenant *store.Tenant, user *s
 }
 
 func (s *Server) forgotPage(w http.ResponseWriter, r *http.Request) {
-	s.renderAccountPage(w, http.StatusOK, "forgot", accountPageData{
+	s.renderAccountPage(w, r, http.StatusOK, "forgot", accountPageData{
 		Title: "找回密码", CSRF: s.publicCSRF(w), Disabled: s.mailer == nil,
 	})
 }
 
 func (s *Server) forgotSubmit(w http.ResponseWriter, r *http.Request) {
 	if !s.verifyPublicCSRF(r, r.PostFormValue("csrf")) {
-		s.renderAccountPage(w, http.StatusForbidden, "forgot", accountPageData{Title: "找回密码", Error: "页面已过期，请重新打开。", CSRF: s.publicCSRF(w)})
+		s.renderAccountPage(w, r, http.StatusForbidden, "forgot", accountPageData{Title: "找回密码", Error: "页面已过期，请重新打开。", CSRF: s.publicCSRF(w)})
 		return
 	}
 	email := strings.TrimSpace(r.PostFormValue("email"))
@@ -229,34 +238,34 @@ func (s *Server) forgotSubmit(w http.ResponseWriter, r *http.Request) {
 			_ = s.st.InvalidateAccountTokens(r.Context(), user.ID, "password_reset", s.now().UTC())
 			if token, tokenErr := s.accountToken(r.Context(), tenant, user, "password_reset", time.Hour); tokenErr == nil {
 				link := strings.TrimSuffix(s.cfg.Issuer.String(), "/") + "/reset-password?token=" + url.QueryEscape(token)
-				if mailErr := s.mailer.SendPasswordReset(r.Context(), user.Email, link); mailErr != nil {
+				if mailErr := s.mailer.SendPasswordReset(r.Context(), i18n.FromContext(r.Context()).Locale(), user.Email, link); mailErr != nil {
 					s.log.ErrorContext(r.Context(), "send reset mail", "error", mailErr)
 				}
 			}
 		}
 	}
-	s.renderAccountPage(w, http.StatusOK, "auth_message", accountPageData{Title: "检查邮箱", Message: "如果该邮箱对应有效账号，重置邮件已经发送。"})
+	s.renderAccountPage(w, r, http.StatusOK, "auth_message", accountPageData{Title: "检查邮箱", Message: "如果该邮箱对应有效账号，重置邮件已经发送。"})
 }
 
 func (s *Server) resetPage(w http.ResponseWriter, r *http.Request) {
 	token := strings.TrimSpace(r.URL.Query().Get("token"))
 	if token == "" {
-		s.renderAccountPage(w, http.StatusBadRequest, "auth_message", accountPageData{Title: "重置密码", Error: "缺少重置令牌。"})
+		s.renderAccountPage(w, r, http.StatusBadRequest, "auth_message", accountPageData{Title: "重置密码", Error: "缺少重置令牌。"})
 		return
 	}
-	s.renderAccountPage(w, http.StatusOK, "reset", accountPageData{Title: "设置新密码", Token: token, CSRF: s.publicCSRF(w)})
+	s.renderAccountPage(w, r, http.StatusOK, "reset", accountPageData{Title: "设置新密码", Token: token, CSRF: s.publicCSRF(w)})
 }
 
 func (s *Server) resetSubmit(w http.ResponseWriter, r *http.Request) {
 	if !s.verifyPublicCSRF(r, r.PostFormValue("csrf")) {
-		s.renderAccountPage(w, http.StatusForbidden, "reset", accountPageData{Title: "设置新密码", Token: r.PostFormValue("token"), Error: "页面已过期，请重新打开。", CSRF: s.publicCSRF(w)})
+		s.renderAccountPage(w, r, http.StatusForbidden, "reset", accountPageData{Title: "设置新密码", Token: r.PostFormValue("token"), Error: "页面已过期，请重新打开。", CSRF: s.publicCSRF(w)})
 		return
 	}
 	token := strings.TrimSpace(r.PostFormValue("token"))
 	now := s.now().UTC()
 	pending, err := s.st.AccountTokenByHash(r.Context(), "password_reset", hashToken(token), now)
 	if err != nil {
-		s.renderAccountPage(w, http.StatusBadRequest, "auth_message", accountPageData{Title: "重置密码", Error: "重置链接无效或已过期。"})
+		s.renderAccountPage(w, r, http.StatusBadRequest, "auth_message", accountPageData{Title: "重置密码", Error: "重置链接无效或已过期。"})
 		return
 	}
 	user, err := s.st.UserByID(r.Context(), pending.UserID)
@@ -275,7 +284,7 @@ func (s *Server) resetSubmit(w http.ResponseWriter, r *http.Request) {
 		New: password, Attributes: passwordAttributes(user), History: history,
 		ChangedAt: user.PasswordUpdatedAt, Now: s.now().UTC(), Breach: s.breach,
 	}); err != nil {
-		s.renderAccountPage(w, http.StatusBadRequest, "reset", accountPageData{Title: "设置新密码", Token: token, Error: "口令不满足策略：" + err.Error(), CSRF: s.publicCSRF(w)})
+		s.renderAccountPage(w, r, http.StatusBadRequest, "reset", accountPageData{Title: "设置新密码", Token: token, Error: i18n.FromContext(r.Context()).Tf("口令不满足策略：%s", err), CSRF: s.publicCSRF(w)})
 		return
 	}
 	hash, err := auth.HashPassword(password)
@@ -284,7 +293,7 @@ func (s *Server) resetSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, err := s.st.ConsumeAccountToken(r.Context(), "password_reset", hashToken(token), now); err != nil {
-		s.renderAccountPage(w, http.StatusBadRequest, "auth_message", accountPageData{Title: "重置密码", Error: "重置链接已被使用。"})
+		s.renderAccountPage(w, r, http.StatusBadRequest, "auth_message", accountPageData{Title: "重置密码", Error: "重置链接已被使用。"})
 		return
 	}
 	err = s.st.InTx(r.Context(), func(tx *store.Store) error {
@@ -306,5 +315,5 @@ func (s *Server) resetSubmit(w http.ResponseWriter, r *http.Request) {
 		platform.InternalError(w, r, s.log, err)
 		return
 	}
-	s.renderAccountPage(w, http.StatusOK, "auth_message", accountPageData{Title: "密码已更新", Message: "密码已更新，所有旧会话均已下线。可以返回登录。"})
+	s.renderAccountPage(w, r, http.StatusOK, "auth_message", accountPageData{Title: "密码已更新", Message: "密码已更新，所有旧会话均已下线。可以返回登录。"})
 }
