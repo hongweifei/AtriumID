@@ -33,6 +33,8 @@ type pageData struct {
 	CSRF             string
 	MFAChallenge     bool
 	PasskeyAvailable bool
+	UpstreamEnabled  bool
+	UpstreamName     string
 	Secret           string
 	OTPAuthURI       string
 	Message          string
@@ -134,7 +136,16 @@ func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
 		RID:              request.ID.String(),
 		CSRF:             s.setLoginCSRF(w, request.ID.String()),
 		PasskeyAvailable: true,
+		UpstreamEnabled:  s.upstream != nil,
+		UpstreamName:     upstreamName(s),
 	})
+}
+
+func upstreamName(s *Server) string {
+	if s.upstream == nil {
+		return ""
+	}
+	return s.upstream.name
 }
 
 func (s *Server) loginSubmit(w http.ResponseWriter, r *http.Request) {

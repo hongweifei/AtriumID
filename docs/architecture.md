@@ -175,3 +175,8 @@ Token、UserInfo、Revocation 与 Introspection 端点支持跨域请求，但�
 ## 账号生命周期
 
 公开注册由 `ATRIUM_REGISTRATION_TENANT` 指定的租户承载。新账号以 `pending` 状态创建，只有在一次性邮箱验证令牌被消费后才转为 `active` 并进入 Matrix 同步流。密码重置令牌只保存哈希，单次使用，重置成功后撤销该用户的全部会话与刷新令牌。验证与重置邮件通过配置的 SMTP 通道发送。
+
+
+## 外部身份提供者
+
+配置 `ATRIUM_UPSTREAM_ISSUER`、客户端凭据与 `/upstream/callback` 回调地址后，登录页会出现外部账号入口。回调使用授权码与 PKCE，校验 `nonce` 与 ID Token 签名；只有 `email_verified` 为真的邮箱才会自动关联已有本地账号，未验证邮箱只会创建独立账号。外部身份与本地用户的关联存储在 `upstream_identity`。

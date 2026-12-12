@@ -46,6 +46,16 @@ type Config struct {
 	Sync     SyncConfig
 	Alert    AlertConfig
 	SMTP     SMTPConfig
+	Upstream UpstreamConfig
+}
+
+// UpstreamConfig configures one external OIDC identity provider.
+type UpstreamConfig struct {
+	Issuer       string
+	ClientID     string
+	ClientSecret string
+	RedirectURI  string
+	Name         string
 }
 
 // WebAuthnConfig configures the relying party.
