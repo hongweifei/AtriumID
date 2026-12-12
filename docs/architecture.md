@@ -180,3 +180,8 @@ Token、UserInfo、Revocation 与 Introspection 端点支持跨域请求，但�
 ## 外部身份提供者
 
 配置 `ATRIUM_UPSTREAM_ISSUER`、客户端凭据与 `/upstream/callback` 回调地址后，登录页会出现外部账号入口。回调使用授权码与 PKCE，校验 `nonce` 与 ID Token 签名；只有 `email_verified` 为真的邮箱才会自动关联已有本地账号，未验证邮箱只会创建独立账号。外部身份与本地用户的关联存储在 `upstream_identity`。
+
+
+## 租户品牌
+
+租户可以在管理后台“品牌”页面设置品牌名称、品牌色、Logo data URI 与支持邮箱。登录页从当前授权请求所属租户读取这些字段，因此同一部署的不同租户拥有各自的登录品牌；OIDC issuer 仍由部署域名统一提供。品牌色必须是 `#rrggbb`，Logo 只接受 256 KiB 以内的图片 data URI。

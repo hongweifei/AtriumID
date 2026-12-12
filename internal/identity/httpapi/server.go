@@ -205,6 +205,8 @@ func (s *Server) Handler() http.Handler {
 			pr.Get("/spaces", s.consoleSpaces)
 			pr.Post("/spaces", s.consoleCreateSpace)
 			pr.Get("/audit", s.consoleAudit)
+			pr.Get("/branding", s.consoleBranding)
+			pr.Post("/branding", s.consoleBrandingSave)
 			pr.Get("/settings", s.installationPage)
 			pr.Post("/settings", s.installationSave)
 			pr.Post("/settings/rollback", s.installationRollback)

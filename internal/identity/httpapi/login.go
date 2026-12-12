@@ -41,6 +41,10 @@ type pageData struct {
 	Link             string
 	LinkText         string
 	Nonce            string
+	BrandName        string
+	BrandColor       string
+	LogoData         string
+	SupportEmail     string
 }
 
 func nonce() string {
@@ -57,7 +61,7 @@ func (s *Server) render(w http.ResponseWriter, status int, name string, data pag
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Content-Security-Policy",
-		"default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-"+data.Nonce+"'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
+		"default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-"+data.Nonce+"'; connect-src 'self'; img-src 'self' data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.WriteHeader(status)
@@ -138,6 +142,10 @@ func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
 		PasskeyAvailable: true,
 		UpstreamEnabled:  s.upstream != nil,
 		UpstreamName:     upstreamName(s),
+		BrandName:        firstNonEmpty(tenant.BrandName, tenant.Name),
+		BrandColor:       tenant.BrandColor,
+		LogoData:         tenant.LogoData,
+		SupportEmail:     tenant.SupportEmail,
 	})
 }
 

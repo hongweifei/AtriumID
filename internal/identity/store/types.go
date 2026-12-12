@@ -8,12 +8,16 @@ import (
 
 // Tenant is an isolation boundary.
 type Tenant struct {
-	ID        uuid.UUID `json:"id"`
-	Slug      string    `json:"slug"`
-	Name      string    `json:"name"`
-	Status    string    `json:"status"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	ID           uuid.UUID `json:"id"`
+	Slug         string    `json:"slug"`
+	Name         string    `json:"name"`
+	Status       string    `json:"status"`
+	BrandName    string    `json:"brand_name"`
+	BrandColor   string    `json:"brand_color"`
+	LogoData     string    `json:"logo_data"`
+	SupportEmail string    `json:"support_email"`
+	CreatedAt    time.Time `json:"created_at"`
+	UpdatedAt    time.Time `json:"updated_at"`
 }
 
 // OrgUnit is a node of the organisation tree.

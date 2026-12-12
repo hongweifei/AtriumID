@@ -14,7 +14,7 @@ h1 { font-size: 20px; margin: 0 0 4px; }
 p.muted { color: var(--muted); margin: 0 0 20px; }
 label { display: block; font-size: 13px; color: var(--muted); margin: 14px 0 6px; }
 input[type=text], input[type=password] { width: 100%; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: var(--fg); font: inherit; }
-button { margin-top: 18px; width: 100%; padding: 11px 14px; border: 0; border-radius: 8px; background: var(--accent); color: #fff; font: inherit; cursor: pointer; }
+button { margin-top: 18px; width: 100%; background: var(--brand, var(--accent)); padding: 11px 14px; border: 0; border-radius: 8px; background: var(--accent); color: #fff; font: inherit; cursor: pointer; }
 button.secondary { background: transparent; color: var(--accent); border: 1px solid var(--line); }
 code { display: block; word-break: break-all; padding: 10px; border: 1px dashed var(--line); border-radius: 8px; font-size: 13px; }
 .alert { padding: 10px 12px; border-radius: 8px; border: 1px solid #d9534f; color: #d9534f; margin-bottom: 16px; }
@@ -27,11 +27,12 @@ var pages = template.Must(template.New("pages").Funcs(template.FuncMap{}).Parse(
 {{define "head"}}<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{.Title}}</title><style>` + pageCSS + `</style></head>
-<body><main>{{end}}
+<body><main{{if .BrandColor}} style="--brand:{{.BrandColor}}"{{end}}>{{end}}
 {{define "foot"}}</main></body></html>{{end}}
 
 {{define "login"}}{{template "head" .}}
-<h1>登录 {{.TenantName}}</h1>
+{{if .LogoData}}<img src="{{.LogoData}}" alt="{{.BrandName}}" style="max-width:180px;max-height:56px;display:block;margin-bottom:14px">{{end}}
+<h1>登录 {{.BrandName}}</h1>
 <p class="muted">{{.ClientName}}</p>
 {{if .Error}}<div class="alert">{{.Error}}</div>{{end}}
 <form method="post" action="/login">
@@ -49,6 +50,7 @@ var pages = template.Must(template.New("pages").Funcs(template.FuncMap{}).Parse(
 </form>
 <p class="muted"><a href="/forgot-password">忘记密码</a> · <a href="/register">创建账号</a> · <a href="/self-service/">自助服务</a></p>
 {{if .UpstreamEnabled}}<p><a class="button secondary" href="/upstream/login?rid={{.RID}}">使用{{.UpstreamName}}登录</a></p>{{end}}
+{{if .SupportEmail}}<p class="muted">需要帮助：{{.SupportEmail}}</p>{{end}}
 {{if .PasskeyAvailable}}
 <button type="button" class="secondary" id="passkey">使用通行密钥登录</button>
 <script nonce="{{.Nonce}}">

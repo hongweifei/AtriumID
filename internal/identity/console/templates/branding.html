@@ -1,0 +1,15 @@
+{{define "console_branding"}}{{template "console_start" .}}
+<div class="page-head"><div><h1>品牌</h1><p>这些设置只影响当前租户的登录页。</p></div></div>
+<section class="panel">
+  <div class="panel-body">
+    <form method="post" action="/console/branding">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <label class="field"><span>品牌名称</span><input name="brand_name" value="{{.BrandName}}" required maxlength="80" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
+      <label class="field"><span>品牌颜色（#rrggbb）</span><input name="brand_color" value="{{.BrandColor}}" placeholder="#1f5eff" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
+      <label class="field"><span>Logo（data URI，256 KiB 以内）</span><textarea name="logo_data" rows="4" placeholder="data:image/png;base64,..." {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}>{{.LogoData}}</textarea></label>
+      <label class="field"><span>支持邮箱</span><input name="support_email" type="email" value="{{.SupportEmail}}" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
+      {{if .Allow "deployment.settings.write"}}<button class="btn primary" type="submit">保存品牌</button>{{else}}<p class="muted">当前账号没有修改权限。</p>{{end}}
+    </form>
+  </div>
+</section>
+{{template "console_end" .}}{{end}}

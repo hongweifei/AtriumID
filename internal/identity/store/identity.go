@@ -11,11 +11,11 @@ import (
 	"github.com/atrium-platform/atrium/internal/identity/policy"
 )
 
-const tenantColumns = `id, slug, name, status, created_at, updated_at`
+const tenantColumns = `id, slug, name, status, brand_name, brand_color, logo_data, support_email, created_at, updated_at`
 
 func scanTenant(row pgx.Row) (*Tenant, error) {
 	var t Tenant
-	if err := row.Scan(&t.ID, &t.Slug, &t.Name, &t.Status, &t.CreatedAt, &t.UpdatedAt); err != nil {
+	if err := row.Scan(&t.ID, &t.Slug, &t.Name, &t.Status, &t.BrandName, &t.BrandColor, &t.LogoData, &t.SupportEmail, &t.CreatedAt, &t.UpdatedAt); err != nil {
 		return nil, notFound(err)
 	}
 	return &t, nil
@@ -35,6 +35,21 @@ func (s *Store) CreateTenant(ctx context.Context, t *Tenant) error {
 // TenantBySlug resolves a tenant slug.
 func (s *Store) TenantBySlug(ctx context.Context, slug string) (*Tenant, error) {
 	return scanTenant(s.q().QueryRow(ctx, `SELECT `+tenantColumns+` FROM app_tenant WHERE slug = $1`, slug))
+}
+
+// UpdateTenantBranding stores the tenant-specific login branding.
+func (s *Store) UpdateTenantBranding(ctx context.Context, id uuid.UUID, brandName, brandColor, logoData, supportEmail string, at time.Time) error {
+	tag, err := s.q().Exec(ctx, `
+		UPDATE app_tenant SET brand_name = $2, brand_color = $3, logo_data = $4,
+			support_email = $5, updated_at = $6 WHERE id = $1`,
+		id, brandName, brandColor, logoData, supportEmail, at)
+	if err != nil {
+		return fmt.Errorf("store: update tenant branding: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 // TenantByID resolves a tenant.
