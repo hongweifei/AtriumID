@@ -34,6 +34,7 @@ atrium/
   internal/identity/oidc        签名密钥环、令牌签发与校验
   internal/identity/policy      授权、多因素与加密策略决策
   internal/identity/store       PostgreSQL 数据访问
+  internal/identity/upstream     GitHub、QQ、微信与通用 OIDC 登录
   internal/platform             日志、HTTP 中间件、问题响应
   internal/platform/mail        交易邮件与告警邮件投递
   internal/platform/audit       审计哈希链
