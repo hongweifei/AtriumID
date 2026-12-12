@@ -184,4 +184,4 @@ Token、UserInfo、Revocation 与 Introspection 端点支持跨域请求，但�
 
 ## 租户品牌
 
-租户可以在管理后台“品牌”页面设置品牌名称、品牌色、Logo 图片与支持邮箱。登录页从当前授权请求所属租户读取这些字段，因此同一部署的不同租户拥有各自的登录品牌；OIDC issuer 仍由部署域名统一提供。品牌色必须是 `#rrggbb`，Logo 由管理页面上传，支持 PNG、JPEG、WebP 与 GIF，大小上限 256 KiB，存储为 data URI。
+租户可以在管理后台“品牌”页面设置品牌名称、品牌色、Logo 图片与支持邮箱。登录页从当前授权请求所属租户读取这些字段，因此同一部署的不同租户拥有各自的登录品牌；OIDC issuer 仍由部署域名统一提供。品牌色必须是 `#rrggbb`，Logo 由管理页面上传，支持 PNG、JPEG、WebP 与 GIF；服务端按最长边 512 像素自动缩放并压缩，最终存储为不超过 256 KiB 的 data URI。

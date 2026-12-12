@@ -7,7 +7,7 @@
       <label class="field"><span>品牌名称</span><input name="brand_name" value="{{.BrandName}}" required maxlength="80" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
       <label class="field"><span>品牌颜色（#rrggbb）</span><input name="brand_color" value="{{.BrandColor}}" placeholder="#1f5eff" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
       {{if .LogoData}}<div class="mt-sm"><span class="muted">当前 Logo</span><div><img src="{{.LogoData}}" alt="当前 Logo" style="max-width:180px;max-height:56px;display:block;margin-top:8px"></div></div>{{end}}
-      <label class="field"><span>上传 Logo（PNG、JPEG、WebP 或 GIF，256 KiB 以内）</span><input type="file" name="logo" accept="image/png,image/jpeg,image/webp,image/gif" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
+      <label class="field"><span>上传 Logo（支持 PNG、JPEG、WebP、GIF，自动缩放压缩）</span><input type="file" name="logo" accept="image/png,image/jpeg,image/webp,image/gif" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
       {{if .LogoData}}<label class="inline"><input type="checkbox" name="remove_logo"> 移除当前 Logo</label>{{end}}
       <label class="field"><span>支持邮箱</span><input name="support_email" type="email" value="{{.SupportEmail}}" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
       {{if .Allow "deployment.settings.write"}}<button class="btn primary" type="submit">保存品牌</button>{{else}}<p class="muted">当前账号没有修改权限。</p>{{end}}

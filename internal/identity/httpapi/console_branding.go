@@ -38,7 +38,7 @@ func (s *Server) consoleBranding(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) consoleBrandingSave(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	if err := r.ParseMultipartForm(1 << 20); err != nil {
+	if err := r.ParseMultipartForm(maxLogoUploadBytes); err != nil {
 		platform.WriteProblem(w, r, http.StatusBadRequest, "invalid_request", "无法读取上传文件")
 		return
 	}
@@ -54,23 +54,25 @@ func (s *Server) consoleBrandingSave(w http.ResponseWriter, r *http.Request) {
 	}
 	if file, header, err := r.FormFile("logo"); err == nil {
 		defer file.Close()
-		if header.Size > 256*1024 {
-			s.consoleForbidden(w, r, "Logo 不能超过 256 KiB")
+		if header.Size > maxLogoUploadBytes {
+			s.consoleForbidden(w, r, "Logo 上传文件不能超过 10 MiB")
 			return
 		}
-		raw, err := io.ReadAll(io.LimitReader(file, 256*1024+1))
+		raw, err := io.ReadAll(io.LimitReader(file, maxLogoUploadBytes+1))
 		if err != nil {
 			platform.InternalError(w, r, s.log, err)
 			return
 		}
-		contentType := http.DetectContentType(raw)
-		switch contentType {
-		case "image/png", "image/jpeg", "image/webp", "image/gif":
-		default:
-			s.consoleForbidden(w, r, "Logo 只支持 PNG、JPEG、WebP 或 GIF")
+		normalized, contentType, err := normalizeLogo(raw)
+		if err != nil {
+			if err == errLogoTooLarge {
+				s.consoleForbidden(w, r, "Logo 压缩后仍超过 256 KiB")
+				return
+			}
+			s.consoleForbidden(w, r, "Logo 不是支持的图片文件")
 			return
 		}
-		logoData = "data:" + contentType + ";base64," + base64.StdEncoding.EncodeToString(raw)
+		logoData = "data:" + contentType + ";base64," + base64.StdEncoding.EncodeToString(normalized)
 	} else if err != http.ErrMissingFile {
 		platform.WriteProblem(w, r, http.StatusBadRequest, "invalid_request", "无法读取上传文件")
 		return
