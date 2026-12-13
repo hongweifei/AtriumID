@@ -294,7 +294,7 @@ func (s *Store) CreateUser(ctx context.Context, u *User) error {
 		u.ID, u.PasswordHash, u.PasswordUpdatedAt); err != nil {
 		return fmt.Errorf("store: initial password history: %w", err)
 	}
-	return nil
+	return s.ensurePlatformIdentity(ctx, u, u.CreatedAt)
 }
 
 // UserByID resolves an account.
@@ -347,8 +347,14 @@ func (s *Store) LocalePreferences(ctx context.Context, tenantID, userID uuid.UUI
 	return userLocale, tenantLocale, nil
 }
 
-// UpdateUserProfile rewrites display name and email.
+// UpdateUserProfile rewrites display name and email. The platform directory follows the
+// email only when the new address is unambiguous, so a shared person identity never
+// silently discards another tenant account's canonical email.
 func (s *Store) UpdateUserProfile(ctx context.Context, id uuid.UUID, displayName, email string, at time.Time) error {
+	var previous string
+	if err := s.q().QueryRow(ctx, `SELECT email FROM app_user WHERE id = $1`, id).Scan(&previous); err != nil {
+		return notFound(err)
+	}
 	tag, err := s.q().Exec(ctx,
 		`UPDATE app_user SET display_name = $2, email = $3, updated_at = $4 WHERE id = $1`,
 		id, displayName, email, at)
@@ -358,7 +364,10 @@ func (s *Store) UpdateUserProfile(ctx context.Context, id uuid.UUID, displayName
 	if tag.RowsAffected() == 0 {
 		return ErrNotFound
 	}
-	return nil
+	if NormalizeEmail(previous) == NormalizeEmail(email) {
+		return nil
+	}
+	return s.syncPlatformIdentityEmail(ctx, id, email, at)
 }
 
 // SetUserStatus transitions the lifecycle state and stamps the matching timestamp.

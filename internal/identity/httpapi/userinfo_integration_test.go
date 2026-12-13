@@ -134,6 +134,13 @@ func TestUserinfoClaimsGatingAndTenantBinding(t *testing.T) {
 			t.Fatalf("always mode omitted %q: %s", name, recorder.Body.String())
 		}
 	}
+	identity, err := st.PlatformIdentityForUser(ctx, tenants[0].ID, users[0].ID)
+	if err != nil || identity == nil {
+		t.Fatalf("platform identity: %v", err)
+	}
+	if got := string(body["platform_id"]); got != `"`+identity.ID.String()+`"` {
+		t.Fatalf("userinfo platform_id = %s", got)
+	}
 
 	recorder, body = call(config.AuthorizationClaimsScope, users[0].ID, tenants[0].ID, "", "openid profile")
 	if recorder.Code != http.StatusOK {

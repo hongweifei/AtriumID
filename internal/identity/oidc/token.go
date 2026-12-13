@@ -24,20 +24,21 @@ var (
 
 // AccessClaims is the access token payload.
 type AccessClaims struct {
-	Issuer    string   `json:"iss"`
-	Subject   string   `json:"sub"`
-	Audience  []string `json:"aud"`
-	Expiry    int64    `json:"exp"`
-	IssuedAt  int64    `json:"iat"`
-	NotBefore int64    `json:"nbf,omitempty"`
-	JTI       string   `json:"jti"`
-	SessionID string   `json:"sid,omitempty"`
-	TenantID  string   `json:"tenant_id"`
-	ClientID  string   `json:"client_id"`
-	Scope     string   `json:"scope"`
-	AMR       []string `json:"amr,omitempty"`
-	ACR       string   `json:"acr,omitempty"`
-	E2EE      string   `json:"e2ee,omitempty"`
+	Issuer     string   `json:"iss"`
+	Subject    string   `json:"sub"`
+	Audience   []string `json:"aud"`
+	Expiry     int64    `json:"exp"`
+	IssuedAt   int64    `json:"iat"`
+	NotBefore  int64    `json:"nbf,omitempty"`
+	JTI        string   `json:"jti"`
+	SessionID  string   `json:"sid,omitempty"`
+	TenantID   string   `json:"tenant_id"`
+	PlatformID string   `json:"platform_id"`
+	ClientID   string   `json:"client_id"`
+	Scope      string   `json:"scope"`
+	AMR        []string `json:"amr,omitempty"`
+	ACR        string   `json:"acr,omitempty"`
+	E2EE       string   `json:"e2ee,omitempty"`
 }
 
 // AuthorizationClaims is the downstream authorisation view of an authenticated
@@ -95,6 +96,7 @@ type IDClaims struct {
 	EmailVerified     bool     `json:"email_verified,omitempty"`
 	SessionID         string   `json:"sid,omitempty"`
 	TenantID          string   `json:"tenant_id,omitempty"`
+	PlatformID        string   `json:"platform_id,omitempty"`
 	// The authorisation view is optional per issuance policy. A nil pointer omits
 	// the claim; a pointer to an empty slice emits [] so that always-mode output
 	// keeps a stable array shape.
