@@ -1,0 +1,283 @@
+//go:build integration
+
+package httpapi
+
+import (
+	"context"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	consoleui "github.com/atrium-platform/atrium/internal/identity/console"
+	"github.com/atrium-platform/atrium/internal/identity/ratelimit"
+	"github.com/atrium-platform/atrium/internal/identity/store"
+	"github.com/atrium-platform/atrium/internal/platform/config"
+	"github.com/atrium-platform/atrium/internal/platform/i18n"
+)
+
+func consolePlatformServer(t *testing.T, st *store.Store) *Server {
+	t.Helper()
+	bundle, err := i18n.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	renderer, err := consoleui.New(bundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &Server{
+		st:        st,
+		log:       slog.New(slog.DiscardHandler),
+		now:       time.Now,
+		cookieKey: []byte("console-platform-integration-key"),
+		console:   renderer,
+		limiter:   ratelimit.New(st),
+		metrics:   newRequestMetrics(),
+		cfg: &config.Config{
+			InsecureHTTP: true,
+			Session:      config.SessionConfig{IdleTTL: time.Hour, AbsoluteTTL: 24 * time.Hour},
+		},
+		i18n: i18n.Handler{Bundle: bundle, Default: "zh-CN", CookieName: i18n.CookieName},
+	}
+}
+
+func consolePlatformSession(t *testing.T, st *store.Store, user *store.User, now time.Time) *store.Session {
+	t.Helper()
+	session := &store.Session{
+		ID: uuid.New(), TenantID: user.TenantID, UserID: user.ID, ClientID: "console",
+		AuthTime: now, AMR: []string{"pwd"}, ACR: "urn:atrium:acr:password",
+		SourceIP: "192.0.2.10", CreatedAt: now, LastSeenAt: now,
+		IdleExpiresAt: now.Add(time.Hour), AbsoluteExpiresAt: now.Add(24 * time.Hour),
+	}
+	if err := st.CreateSession(context.Background(), session); err != nil {
+		t.Fatalf("session: %v", err)
+	}
+	return session
+}
+
+func consolePlatformRequest(server *Server, session *store.Session, method, target string, form url.Values) *http.Request {
+	var request *http.Request
+	if form != nil {
+		request = httptest.NewRequest(method, target, strings.NewReader(form.Encode()))
+		request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	} else {
+		request = httptest.NewRequest(method, target, nil)
+	}
+	request.Header.Set("Accept-Language", "en-US")
+	request.AddCookie(&http.Cookie{Name: sessionCookieName, Value: server.signedValue(session.ID.String())})
+	return request
+}
+
+func consolePlatformServe(server *Server, request *http.Request) *httptest.ResponseRecorder {
+	recorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(recorder, request)
+	return recorder
+}
+
+func consolePlatformForm(server *Server, session *store.Session, values map[string]string) url.Values {
+	form := url.Values{"csrf": {server.consoleCSRF(session.ID)}}
+	for key, value := range values {
+		form.Set(key, value)
+	}
+	return form
+}
+
+func TestConsolePlatformIdentityRoutes(t *testing.T) {
+	st := openClaimsStore(t)
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	suffix := uuid.NewString()[:8]
+	sourceTenant := &store.Tenant{ID: uuid.New(), Slug: "console-src-" + suffix, Name: "Source tenant", Status: "active", CreatedAt: now, UpdatedAt: now}
+	targetTenant := &store.Tenant{ID: uuid.New(), Slug: "console-dst-" + suffix, Name: "Target tenant", Status: "active", CreatedAt: now, UpdatedAt: now}
+	for _, tenant := range []*store.Tenant{sourceTenant, targetTenant} {
+		if err := st.CreateTenant(ctx, tenant); err != nil {
+			t.Fatalf("tenant: %v", err)
+		}
+	}
+	platformAdmin := platformCreateUser(t, st, sourceTenant.ID, "console-admin-"+suffix+"@example.test", now)
+	tenantAdmin := platformCreateUser(t, st, sourceTenant.ID, "console-tenant-"+suffix+"@example.test", now)
+	second := platformCreateUser(t, st, sourceTenant.ID, "console-second-"+suffix+"@example.test", now)
+	member := platformCreateUser(t, st, targetTenant.ID, "console-member-"+suffix+"@example.test", now)
+	other := platformCreateUser(t, st, targetTenant.ID, "console-other-"+suffix+"@example.test", now)
+	platformBindRole(t, st, sourceTenant.ID, platformAdmin.ID, "platform.admin", now)
+	platformBindRole(t, st, sourceTenant.ID, tenantAdmin.ID, "tenant.admin", now)
+
+	server := consolePlatformServer(t, st)
+	platformSession := consolePlatformSession(t, st, platformAdmin, now)
+	tenantSession := consolePlatformSession(t, st, tenantAdmin, now)
+
+	sourceIdentity, err := st.PlatformIdentityForUser(ctx, sourceTenant.ID, second.ID)
+	if err != nil {
+		t.Fatalf("source identity: %v", err)
+	}
+	targetIdentity, err := st.PlatformIdentityForUser(ctx, sourceTenant.ID, platformAdmin.ID)
+	if err != nil {
+		t.Fatalf("target identity: %v", err)
+	}
+	otherIdentity, err := st.PlatformIdentityForUser(ctx, targetTenant.ID, other.ID)
+	if err != nil {
+		t.Fatalf("other identity: %v", err)
+	}
+	// Account creation auto-links the normalised email; the console test starts from an
+	// unlinked account so the explicit link path can be exercised.
+	memberIdentity, err := st.PlatformIdentityForUser(ctx, targetTenant.ID, member.ID)
+	if err != nil {
+		t.Fatalf("member identity: %v", err)
+	}
+	if _, err := st.UnlinkPlatformIdentityMember(ctx, memberIdentity.ID, targetTenant.ID, member.ID); err != nil {
+		t.Fatalf("unlink auto membership: %v", err)
+	}
+
+	// A tenant administrator never enumerates the platform directory and gets no nav item.
+	recorder := consolePlatformServe(server, consolePlatformRequest(server, tenantSession, http.MethodGet, "/console/platform/identities", nil))
+	if recorder.Code != http.StatusForbidden || !strings.Contains(recorder.Body.String(), "Missing permission platform.identity.read") {
+		t.Fatalf("tenant administrator list status = %d: %s", recorder.Code, recorder.Body.String())
+	}
+	recorder = consolePlatformServe(server, consolePlatformRequest(server, tenantSession, http.MethodGet, "/console/platform/identities/"+sourceIdentity.ID.String(), nil))
+	if recorder.Code != http.StatusForbidden {
+		t.Fatalf("tenant administrator detail status = %d", recorder.Code)
+	}
+
+	// The platform administrator sees the nav item and the directory.
+	recorder = consolePlatformServe(server, consolePlatformRequest(server, platformSession, http.MethodGet, "/console/platform/identities?q="+url.QueryEscape(suffix), nil))
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("platform administrator list status = %d: %s", recorder.Code, recorder.Body.String())
+	}
+	body := recorder.Body.String()
+	if !strings.Contains(body, "Platform identities") || !strings.Contains(body, second.Email) ||
+		!strings.Contains(body, "/console/platform/identities/"+sourceIdentity.ID.String()) {
+		t.Fatalf("list page missing directory data: %s", body)
+	}
+
+	// Detail renders the membership table.
+	recorder = consolePlatformServe(server, consolePlatformRequest(server, platformSession, http.MethodGet, "/console/platform/identities/"+targetIdentity.ID.String(), nil))
+	if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), platformAdmin.Email) {
+		t.Fatalf("detail status = %d: %s", recorder.Code, recorder.Body.String())
+	}
+
+	// Linking requires the CSRF token.
+	linkForm := consolePlatformForm(server, platformSession, map[string]string{
+		"tenant_slug": targetTenant.Slug, "username": member.Username, "link_source": "manual",
+	})
+	recorder = consolePlatformServe(server, consolePlatformRequest(server, platformSession, http.MethodPost,
+		"/console/platform/identities/"+targetIdentity.ID.String()+"/memberships", linkForm))
+	if recorder.Code != http.StatusFound {
+		t.Fatalf("link status = %d: %s", recorder.Code, recorder.Body.String())
+	}
+	if _, err := st.PlatformIdentityMembership(ctx, targetIdentity.ID, targetTenant.ID, member.ID); err != nil {
+		t.Fatalf("link not persisted: %v", err)
+	}
+
+	// Re-linking the same account is idempotent and stays a redirect.
+	recorder = consolePlatformServe(server, consolePlatformRequest(server, platformSession, http.MethodPost,
+		"/console/platform/identities/"+targetIdentity.ID.String()+"/memberships", linkForm))
+	if recorder.Code != http.StatusFound {
+		t.Fatalf("idempotent link status = %d: %s", recorder.Code, recorder.Body.String())
+	}
+
+	// An account already linked elsewhere is a conflict, not a silent move.
+	conflictForm := consolePlatformForm(server, platformSession, map[string]string{
+		"tenant_slug": targetTenant.Slug, "username": member.Username,
+	})
+	recorder = consolePlatformServe(server, consolePlatformRequest(server, platformSession, http.MethodPost,
+		"/console/platform/identities/"+otherIdentity.ID.String()+"/memberships", conflictForm))
+	if recorder.Code != http.StatusConflict || !strings.Contains(recorder.Body.String(), "already linked to another platform identity") {
+		t.Fatalf("conflict status = %d: %s", recorder.Code, recorder.Body.String())
+	}
+
+	// Missing CSRF is refused before any write.
+	recorder = consolePlatformServe(server, consolePlatformRequest(server, platformSession, http.MethodPost,
+		"/console/platform/identities/"+targetIdentity.ID.String()+"/memberships",
+		url.Values{"tenant_slug": {targetTenant.Slug}, "username": {member.Username}}))
+	if recorder.Code != http.StatusForbidden || !strings.Contains(recorder.Body.String(), "Form validation failed") {
+		t.Fatalf("csrf status = %d: %s", recorder.Code, recorder.Body.String())
+	}
+
+	// Unlinking removes the membership and refuses an absent one.
+	unlinkTarget := "/console/platform/identities/" + targetIdentity.ID.String() +
+		"/memberships/" + targetTenant.ID.String() + "/" + member.ID.String() + "/delete"
+	recorder = consolePlatformServe(server, consolePlatformRequest(server, platformSession, http.MethodPost, unlinkTarget, consolePlatformForm(server, platformSession, nil)))
+	if recorder.Code != http.StatusFound {
+		t.Fatalf("unlink status = %d: %s", recorder.Code, recorder.Body.String())
+	}
+	if _, err := st.PlatformIdentityMembership(ctx, targetIdentity.ID, targetTenant.ID, member.ID); err == nil {
+		t.Fatal("membership still present after unlink")
+	}
+	recorder = consolePlatformServe(server, consolePlatformRequest(server, platformSession, http.MethodPost, unlinkTarget, consolePlatformForm(server, platformSession, nil)))
+	if recorder.Code != http.StatusNotFound || !strings.Contains(recorder.Body.String(), "Membership not found") {
+		t.Fatalf("missing membership status = %d: %s", recorder.Code, recorder.Body.String())
+	}
+
+	// Status switches are audited through the shared helper.
+	statusTarget := "/console/platform/identities/" + targetIdentity.ID.String() + "/status"
+	recorder = consolePlatformServe(server, consolePlatformRequest(server, platformSession, http.MethodPost, statusTarget,
+		consolePlatformForm(server, platformSession, map[string]string{"status": "suspended"})))
+	if recorder.Code != http.StatusFound {
+		t.Fatalf("suspend status = %d: %s", recorder.Code, recorder.Body.String())
+	}
+	suspended, err := st.PlatformIdentityByID(ctx, targetIdentity.ID)
+	if err != nil || suspended.Status != "suspended" {
+		t.Fatalf("identity after suspend = %+v, %v", suspended, err)
+	}
+	recorder = consolePlatformServe(server, consolePlatformRequest(server, platformSession, http.MethodPost, statusTarget,
+		consolePlatformForm(server, platformSession, map[string]string{"status": "active"})))
+	if recorder.Code != http.StatusFound {
+		t.Fatalf("activate status = %d: %s", recorder.Code, recorder.Body.String())
+	}
+	recorder = consolePlatformServe(server, consolePlatformRequest(server, platformSession, http.MethodPost, statusTarget,
+		consolePlatformForm(server, platformSession, map[string]string{"status": "merged"})))
+	if recorder.Code != http.StatusBadRequest {
+		t.Fatalf("invalid status = %d: %s", recorder.Code, recorder.Body.String())
+	}
+
+	// Merging the source into the target moves memberships and marks the source merged.
+	recorder = consolePlatformServe(server, consolePlatformRequest(server, platformSession, http.MethodPost,
+		"/console/platform/identities/"+sourceIdentity.ID.String()+"/merge",
+		consolePlatformForm(server, platformSession, map[string]string{"target_id": targetIdentity.ID.String()})))
+	if recorder.Code != http.StatusFound {
+		t.Fatalf("merge status = %d: %s", recorder.Code, recorder.Body.String())
+	}
+	mergedSource, err := st.PlatformIdentityByID(ctx, sourceIdentity.ID)
+	if err != nil || mergedSource.Status != "merged" || mergedSource.MergedInto == nil || *mergedSource.MergedInto != targetIdentity.ID {
+		t.Fatalf("source after merge = %+v, %v", mergedSource, err)
+	}
+	recorder = consolePlatformServe(server, consolePlatformRequest(server, platformSession, http.MethodGet,
+		"/console/platform/identities/"+sourceIdentity.ID.String(), nil))
+	if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), "Merged into") {
+		t.Fatalf("merged detail status = %d: %s", recorder.Code, recorder.Body.String())
+	}
+
+	// Merging the source again into the same target is idempotent; another target is refused.
+	recorder = consolePlatformServe(server, consolePlatformRequest(server, platformSession, http.MethodPost,
+		"/console/platform/identities/"+sourceIdentity.ID.String()+"/merge",
+		consolePlatformForm(server, platformSession, map[string]string{"target_id": targetIdentity.ID.String()})))
+	if recorder.Code != http.StatusFound {
+		t.Fatalf("idempotent merge status = %d: %s", recorder.Code, recorder.Body.String())
+	}
+	recorder = consolePlatformServe(server, consolePlatformRequest(server, platformSession, http.MethodPost,
+		"/console/platform/identities/"+sourceIdentity.ID.String()+"/merge",
+		consolePlatformForm(server, platformSession, map[string]string{"target_id": otherIdentity.ID.String()})))
+	if recorder.Code != http.StatusConflict || !strings.Contains(recorder.Body.String(), "merged into another target") {
+		t.Fatalf("divergent merge status = %d: %s", recorder.Code, recorder.Body.String())
+	}
+
+	// The console writes platform audit entries attributed to the signed-in operator with
+	// no tenant scope.
+	entries, err := st.QueryAudit(ctx, store.AuditFilter{ActionPrefix: "platform.identity.member.linked", TargetID: targetIdentity.ID.String(), Limit: 50})
+	if err != nil {
+		t.Fatalf("audit: %v", err)
+	}
+	if len(entries) == 0 {
+		t.Fatal("console link wrote no audit entry")
+	}
+	last := entries[len(entries)-1]
+	if last.ActorType != "user" || last.ActorID != platformAdmin.ID.String() || last.TenantID != nil {
+		t.Fatalf("audit actor = %s/%s tenant=%v", last.ActorType, last.ActorID, last.TenantID)
+	}
+}

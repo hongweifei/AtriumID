@@ -39,7 +39,7 @@ graph LR
   ID -->|Webhook 告警| Alert[告警通道]
 ```
 
-管理控制台由 identityd 直接渲染，与服务端共用会话与权限判定，不引入独立前端构建链。页面模板、样式与脚本位于 `internal/identity/console`，通过 `embed` 打包进服务二进制；控制台代码只负责展示，权限与业务判断留在服务端。Windows 与 Linux 都支持原生服务部署：Linux 使用 systemd 单元，Windows 使用服务管理器。服务首次启动时缺少配置，由 identityd 自身在回环 8090 提供安装向导，完成后同一进程转入账号服务器；PostgreSQL 与 Matrix homeserver 独立部署：
+管理控制台由 identityd 直接渲染，与服务端共用会话与权限判定，不引入独立前端构建链。页面模板、样式与脚本位于 `internal/identity/console`，通过 `embed` 打包进服务二进制；控制台代码只负责展示，权限与业务判断留在服务端。跨租户平台身份目录在“平台身份”（`/console/platform/identities`）页展示，复用管理 API 的目录与成员关系操作。Windows 与 Linux 都支持原生服务部署：Linux 使用 systemd 单元，Windows 使用服务管理器。服务首次启动时缺少配置，由 identityd 自身在回环 8090 提供安装向导，完成后同一进程转入账号服务器；PostgreSQL 与 Matrix homeserver 独立部署：
 
 ```mermaid
 graph LR

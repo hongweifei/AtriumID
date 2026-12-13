@@ -81,6 +81,7 @@ func (s *Server) consoleNav() []navEntry {
 		{Key: "installation", Href: "/console/settings", Label: "安装配置"},
 		{Key: "spaces", Href: "/console/spaces", Label: "空间"},
 		{Key: "audit", Href: "/console/audit", Label: "审计"},
+		{Key: "platform", Href: "/console/platform/identities", Label: "平台身份"},
 	}
 }
 
@@ -105,6 +106,7 @@ func (s *Server) newConsoleView(ctx context.Context, title, active string) conso
 		"installation": "deployment.settings.read",
 		"spaces":       "collab.space.manage",
 		"audit":        "audit.read",
+		"platform":     "platform.identity.read",
 	}
 	for _, entry := range s.consoleNav() {
 		entry.Label = localizer.T(entry.Label)
@@ -165,7 +167,8 @@ func (s *Server) consoleSession(next http.Handler) http.Handler {
 			return
 		}
 		if !permissions.Has("identity.user.read") && !permissions.Has("platform.tenant.manage") &&
-			!permissions.Has("identity.role.read") && !permissions.Has("archive.legal_hold.manage") {
+			!permissions.Has("identity.role.read") && !permissions.Has("archive.legal_hold.manage") &&
+			!permissions.Has("platform.identity.read") {
 			localizer := i18n.FromContext(r.Context())
 			s.renderConsole(w, http.StatusForbidden, "console_message", consoleView{
 				Locale: localizer.Locale(), Title: localizer.T("没有控制台权限"),

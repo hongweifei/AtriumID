@@ -1,0 +1,133 @@
+{{define "console_platform_identities"}}{{template "console_start" .}}
+<div class="page-head">
+  <div><h1>{{T "平台身份"}}</h1><p>{{T "跨租户人员目录：一个自然人可关联多个租户账号，账号凭证仍由各租户独立管理。"}}</p></div>
+</div>
+<form class="toolbar" method="get" action="/console/platform/identities">
+  <input name="q" value="{{.Query}}" placeholder="{{T "按邮箱或姓名搜索"}}" aria-label="{{T "搜索平台身份"}}">
+  <select name="status" aria-label="{{T "状态"}}">
+    <option value="" {{if eq .Status ""}}selected{{end}}>{{T "全部状态"}}</option>
+    {{range .StatusOptions}}{{if .}}<option value="{{.}}" {{if eq . $.Status}}selected{{end}}>{{statusName .}}</option>{{end}}{{end}}
+  </select>
+  <button class="btn secondary" type="submit">{{T "搜索"}}</button>
+  {{if or .Query .Status}}<a class="btn ghost" href="{{.ResetHref}}">{{T "清除"}}</a>{{end}}
+</form>
+<section class="panel">
+  <div class="panel-body flush table-wrap">
+    <table>
+      <thead><tr><th>{{T "邮箱"}}</th><th>{{T "姓名"}}</th><th>{{T "状态"}}</th><th>{{T "成员关系"}}</th><th>{{T "最近更新"}}</th></tr></thead>
+      <tbody>
+      {{range .Identities}}<tr>
+        <td><a class="table-link" href="/console/platform/identities/{{.ID}}">{{.PrimaryEmail}}</a></td>
+        <td>{{.DisplayName}}</td>
+        <td><span class="badge {{statusTone .Status}}">{{statusName .Status}}</span></td>
+        <td>{{TN "%d 个" (index $.Counts .ID)}}</td>
+        <td class="muted">{{timefmt .UpdatedAt}}</td>
+      </tr>
+      {{else}}<tr><td colspan="5" class="empty">{{T "没有匹配的平台身份"}}</td></tr>{{end}}
+      </tbody>
+    </table>
+  </div>
+</section>
+{{if .NextHref}}<div class="toolbar"><a class="btn secondary" href="{{.NextHref}}">{{T "下一页"}}</a></div>{{end}}
+{{template "console_end" .}}{{end}}
+
+{{define "console_platform_identity"}}{{template "console_start" .}}
+<div class="page-head">
+  <div>
+    <h1>{{.Identity.DisplayName}}</h1>
+    <p>{{.Identity.PrimaryEmail}} · {{T "创建于"}} {{timefmt .Identity.CreatedAt}}</p>
+  </div>
+  <div class="actions">
+    <a class="btn secondary" href="/console/platform/identities">{{T "返回列表"}}</a>
+    <span class="badge {{statusTone .Identity.Status}}">{{statusName .Identity.Status}}</span>
+  </div>
+</div>
+
+<div class="split">
+  <div>
+    <section class="panel">
+      <div class="panel-head"><h2>{{T "平台身份详情"}}</h2></div>
+      <div class="panel-body">
+        <dl class="dl">
+          <dt>{{T "身份标识"}}</dt><dd class="mono">{{.Identity.ID}}</dd>
+          <dt>{{T "主邮箱"}}</dt><dd>{{.Identity.PrimaryEmail}}</dd>
+          <dt>{{T "显示名称"}}</dt><dd>{{.Identity.DisplayName}}</dd>
+          <dt>{{T "状态"}}</dt><dd><span class="badge {{statusTone .Identity.Status}}">{{statusName .Identity.Status}}</span></dd>
+          {{if .Identity.MergedInto}}<dt>{{T "已合并到"}}</dt><dd>{{if .MergedInto}}<a class="table-link" href="/console/platform/identities/{{.MergedInto.ID}}">{{.MergedInto.PrimaryEmail}}</a>{{else}}<span class="mono">{{.Identity.MergedInto}}</span>{{end}}</dd>{{end}}
+          <dt>{{T "最近更新"}}</dt><dd>{{timefmt .Identity.UpdatedAt}}</dd>
+        </dl>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head"><h2>{{T "成员关系"}}</h2><span class="muted">{{TN "%d 个" (len .Memberships)}}</span></div>
+      <div class="panel-body flush table-wrap">
+        <table>
+          <thead><tr><th>{{T "租户"}}</th><th>{{T "账号"}}</th><th>{{T "邮箱"}}</th><th>{{T "账号状态"}}</th><th>{{T "关联来源"}}</th><th>{{T "关联时间"}}</th><th></th></tr></thead>
+          <tbody>
+          {{range .Memberships}}<tr>
+            <td><code>{{.TenantSlug}}</code> <span class="muted">{{.TenantName}}</span></td>
+            <td>{{.Username}}</td>
+            <td class="muted">{{.Email}}</td>
+            <td><span class="badge {{statusTone .UserStatus}}">{{statusName .UserStatus}}</span></td>
+            <td><code>{{.LinkSource}}</code></td>
+            <td class="muted">{{timefmt .LinkedAt}}</td>
+            <td>{{if $.Allow "platform.identity.manage"}}<form method="post" action="/console/platform/identities/{{$.Identity.ID}}/memberships/{{.TenantID}}/{{.UserID}}/delete" data-confirm="{{T "确认解除此成员关系？账号本身与凭证不受影响。"}}"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="btn danger small" type="submit">{{T "解除关联"}}</button></form>{{end}}</td>
+          </tr>
+          {{else}}<tr><td colspan="7" class="empty">{{T "没有关联的租户账号"}}</td></tr>{{end}}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <div>
+    {{if .Allow "platform.identity.manage"}}
+    <section class="panel">
+      <div class="panel-head"><h2>{{T "关联现有账号"}}</h2></div>
+      <div class="panel-body">
+        {{if .Tenants}}
+        <form method="post" action="/console/platform/identities/{{.Identity.ID}}/memberships">
+          <input type="hidden" name="csrf" value="{{.CSRF}}">
+          <label class="field"><span>{{T "租户"}}</span><select name="tenant_slug" required>{{range .Tenants}}<option value="{{.Slug}}">{{.Slug}} · {{.Name}}</option>{{end}}</select></label>
+          <label class="field"><span>{{T "账号"}}</span><input name="username" required autocomplete="off"></label>
+          <label class="field"><span>{{T "关联来源（可选）"}}</span><input name="link_source" placeholder="manual" autocomplete="off"></label>
+          <button class="btn primary" type="submit">{{T "关联账号"}}</button>
+        </form>
+        {{else}}<p class="muted">{{T "没有可关联的租户"}}</p>{{end}}
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head"><h2>{{T "状态切换"}}</h2></div>
+      <div class="panel-body">
+        {{if eq .Identity.Status "merged"}}
+        <p class="muted">{{T "已合并的平台身份不能切换状态。"}}</p>
+        {{else if eq .Identity.Status "active"}}
+        <form method="post" action="/console/platform/identities/{{.Identity.ID}}/status" data-confirm="{{T "确认暂停此平台身份？暂停后无法签发 platform_id 声明。"}}">
+          <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="status" value="suspended">
+          <button class="btn danger" type="submit">{{T "暂停身份"}}</button>
+        </form>
+        {{else}}
+        <form method="post" action="/console/platform/identities/{{.Identity.ID}}/status">
+          <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="status" value="active">
+          <button class="btn secondary" type="submit">{{T "激活身份"}}</button>
+        </form>
+        {{end}}
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head"><h2>{{T "合并平台身份"}}</h2></div>
+      <div class="panel-body">
+        <form method="post" action="/console/platform/identities/{{.Identity.ID}}/merge" data-confirm="{{T "确认合并？源平台身份将标记为已合并，其成员关系迁移到目标身份，重叠关系以目标为准。"}}">
+          <input type="hidden" name="csrf" value="{{.CSRF}}">
+          <label class="field"><span>{{T "目标平台身份标识"}}</span><input name="target_id" required autocomplete="off" placeholder="00000000-0000-0000-0000-000000000000"></label>
+          <button class="btn danger" type="submit">{{T "合并"}}</button>
+        </form>
+      </div>
+    </section>
+    {{end}}
+  </div>
+</div>
+{{template "console_end" .}}{{end}}
