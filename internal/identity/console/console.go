@@ -248,6 +248,12 @@ func actionName(localizer *i18n.Localizer, value string) string {
 		"matrix.space.provisioned":          "同步空间到 Matrix",
 		"matrix.space.power_levels":         "更新空间权限",
 		"matrix.space.rejected":             "拒绝同步空间",
+		"platform.identity.member.linked":   "关联平台身份成员",
+		"platform.identity.member.unlinked": "解除平台身份成员",
+		"platform.identity.merged":          "合并平台身份",
+		"platform.identity.activated":       "激活平台身份",
+		"platform.identity.suspended":       "暂停平台身份",
+		"platform.identity.exported":        "导出平台身份目录",
 	}
 	if label, ok := labels[value]; ok {
 		return localizer.T(label)

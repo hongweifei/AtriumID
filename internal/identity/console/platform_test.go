@@ -33,12 +33,22 @@ type platformListPage struct {
 	Query         string
 	Status        string
 	StatusOptions []string
+	PrevHref      string
 	NextHref      string
 	ResetHref     string
+	ExportHref    string
+	BulkAction    string
 }
 
 func (p platformListPage) LocaleCode() string           { return p.Locale }
 func (p platformListPage) Allow(permission string) bool { return true }
+
+type platformPreflight struct {
+	Target        *store.PlatformIdentity
+	SourceMembers int
+	Movable       int
+	Conflicts     int
+}
 
 type platformDetailPage struct {
 	Locale      string
@@ -54,6 +64,7 @@ type platformDetailPage struct {
 	MergedInto  *store.PlatformIdentity
 	Memberships []store.PlatformIdentityMember
 	Tenants     []store.Tenant
+	Preflight   *platformPreflight
 }
 
 func (p platformDetailPage) LocaleCode() string           { return p.Locale }
@@ -79,12 +90,15 @@ func TestRenderPlatformIdentityList(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	renderer.Render(recorder, 200, "console_platform_identities", platformListPage{
 		Locale: "en-US", Title: "Platform identities", Active: "platform", CSRF: "token",
-		User:      &store.User{Username: "operator"},
-		Tenant:    &store.Tenant{Name: "Example"},
-		Query:     "alice",
-		Status:    "suspended",
-		ResetHref: "/console/platform/identities",
-		NextHref:  "/console/platform/identities?cursor=next",
+		User:       &store.User{Username: "operator"},
+		Tenant:     &store.Tenant{Name: "Example"},
+		Query:      "alice",
+		Status:     "suspended",
+		ResetHref:  "/console/platform/identities",
+		PrevHref:   "/console/platform/identities?before=prev",
+		NextHref:   "/console/platform/identities?cursor=next",
+		ExportHref: "/console/platform/identities/export.csv?q=alice",
+		BulkAction: "/console/platform/identities?q=alice&status=suspended",
 		Identities: []store.PlatformIdentity{{
 			ID: identityID, PrimaryEmail: "alice@example.test", DisplayName: "Alice",
 			Status: "suspended", CreatedAt: now, UpdatedAt: now,
@@ -92,7 +106,10 @@ func TestRenderPlatformIdentityList(t *testing.T) {
 		Counts: map[uuid.UUID]int{identityID: 2},
 	})
 	body := recorder.Body.String()
-	for _, want := range []string{"Platform identities", "alice@example.test", "Suspended", "2", "Next page"} {
+	for _, want := range []string{
+		"Platform identities", "alice@example.test", "Suspended", "2",
+		"Previous page", "Next page", "Export CSV", "Update selected identities", `name="identity_ids"`,
+	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("list page missing %q: %s", want, body)
 		}
@@ -119,11 +136,16 @@ func TestRenderPlatformIdentityDetail(t *testing.T) {
 			UserStatus: "active", LinkSource: "manual", LinkedAt: now,
 		}},
 		Tenants: []store.Tenant{{ID: uuid.New(), Slug: "example", Name: "Example"}},
+		Preflight: &platformPreflight{
+			Target:        &store.PlatformIdentity{ID: targetID, PrimaryEmail: "target@example.test"},
+			SourceMembers: 3, Movable: 3, Conflicts: 0,
+		},
 	})
 	body := recorder.Body.String()
 	for _, want := range []string{
 		"Platform identity details", "target@example.test", "Merged into",
 		"alice@example.test", "Membership", "Link account", "Merge",
+		"Preview merge impact", "Source memberships", "Movable",
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("detail page missing %q: %s", want, body)
