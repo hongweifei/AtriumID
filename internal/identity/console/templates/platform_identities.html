@@ -1,6 +1,7 @@
 {{define "console_platform_identities"}}{{template "console_start" .}}
 <div class="page-head">
   <div><h1>{{T "平台身份"}}</h1><p>{{T "跨租户人员目录：一个自然人可关联多个租户账号，账号凭证仍由各租户独立管理。"}}</p></div>
+  <div class="actions"><a class="btn secondary" href="{{.ExportHref}}">{{T "导出 CSV"}}</a></div>
 </div>
 <form class="toolbar" method="get" action="/console/platform/identities">
   <input name="q" value="{{.Query}}" placeholder="{{T "按邮箱或姓名搜索"}}" aria-label="{{T "搜索平台身份"}}">
@@ -13,22 +14,36 @@
 </form>
 <section class="panel">
   <div class="panel-body flush table-wrap">
+    {{if .Allow "platform.identity.manage"}}
+    <form method="post" action="{{.BulkAction}}">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <div class="toolbar">
+        <select name="status" aria-label="{{T "批量状态"}}">
+          <option value="suspended">{{statusName "suspended"}}</option>
+          <option value="active">{{statusName "active"}}</option>
+        </select>
+        <button class="btn secondary" type="submit">{{T "更新所选身份"}}</button>
+        <span class="muted">{{T "一次最多 100 个"}}</span>
+      </div>
+    {{end}}
     <table>
-      <thead><tr><th>{{T "邮箱"}}</th><th>{{T "姓名"}}</th><th>{{T "状态"}}</th><th>{{T "成员关系"}}</th><th>{{T "最近更新"}}</th></tr></thead>
+      <thead><tr>{{if .Allow "platform.identity.manage"}}<th></th>{{end}}<th>{{T "邮箱"}}</th><th>{{T "姓名"}}</th><th>{{T "状态"}}</th><th>{{T "成员关系"}}</th><th>{{T "最近更新"}}</th></tr></thead>
       <tbody>
       {{range .Identities}}<tr>
+        {{if $.Allow "platform.identity.manage"}}<td><input type="checkbox" name="identity_ids" value="{{.ID}}" aria-label="{{T "选择平台身份"}}"></td>{{end}}
         <td><a class="table-link" href="/console/platform/identities/{{.ID}}">{{.PrimaryEmail}}</a></td>
         <td>{{.DisplayName}}</td>
         <td><span class="badge {{statusTone .Status}}">{{statusName .Status}}</span></td>
         <td>{{TN "%d 个" (index $.Counts .ID)}}</td>
         <td class="muted">{{timefmt .UpdatedAt}}</td>
       </tr>
-      {{else}}<tr><td colspan="5" class="empty">{{T "没有匹配的平台身份"}}</td></tr>{{end}}
+      {{else}}<tr><td colspan="{{if .Allow "platform.identity.manage"}}6{{else}}5{{end}}" class="empty">{{T "没有匹配的平台身份"}}</td></tr>{{end}}
       </tbody>
     </table>
+    {{if .Allow "platform.identity.manage"}}</form>{{end}}
   </div>
 </section>
-{{if .NextHref}}<div class="toolbar"><a class="btn secondary" href="{{.NextHref}}">{{T "下一页"}}</a></div>{{end}}
+{{if or .PrevHref .NextHref}}<div class="toolbar">{{if .PrevHref}}<a class="btn secondary" href="{{.PrevHref}}">{{T "上一页"}}</a>{{end}}{{if .NextHref}}<a class="btn secondary" href="{{.NextHref}}">{{T "下一页"}}</a>{{end}}</div>{{end}}
 {{template "console_end" .}}{{end}}
 
 {{define "console_platform_identity"}}{{template "console_start" .}}
@@ -120,9 +135,23 @@
     <section class="panel">
       <div class="panel-head"><h2>{{T "合并平台身份"}}</h2></div>
       <div class="panel-body">
+        <form method="get" action="/console/platform/identities/{{.Identity.ID}}">
+          <label class="field"><span>{{T "预览目标身份"}}</span><input name="preview_target" required autocomplete="off" placeholder="00000000-0000-0000-0000-000000000000"></label>
+          <button class="btn secondary" type="submit">{{T "预览合并影响"}}</button>
+        </form>
+        {{if .Preflight}}
+        <dl class="dl mt">
+          <dt>{{T "目标身份"}}</dt><dd><a class="table-link" href="/console/platform/identities/{{.Preflight.Target.ID}}">{{.Preflight.Target.PrimaryEmail}}</a></dd>
+          <dt>{{T "源成员关系"}}</dt><dd>{{TN "%d 个" .Preflight.SourceMembers}}</dd>
+          <dt>{{T "可迁移"}}</dt><dd>{{TN "%d 个" .Preflight.Movable}}</dd>
+          <dt>{{T "冲突"}}</dt><dd>{{TN "%d 个" .Preflight.Conflicts}}</dd>
+        </dl>
+        {{if .Preflight.Conflicts}}<div class="alert">{{T "存在重叠成员关系，最终合并以目标身份为准。"}}</div>{{end}}
+        <p class="muted">{{T "最终合并仍需在下方表单中确认。"}}</p>
+        {{end}}
         <form method="post" action="/console/platform/identities/{{.Identity.ID}}/merge" data-confirm="{{T "确认合并？源平台身份将标记为已合并，其成员关系迁移到目标身份，重叠关系以目标为准。"}}">
           <input type="hidden" name="csrf" value="{{.CSRF}}">
-          <label class="field"><span>{{T "目标平台身份标识"}}</span><input name="target_id" required autocomplete="off" placeholder="00000000-0000-0000-0000-000000000000"></label>
+          <label class="field"><span>{{T "目标平台身份标识"}}</span><input name="target_id" required autocomplete="off" placeholder="00000000-0000-0000-0000-000000000000" {{if .Preflight}}value="{{.Preflight.Target.ID}}"{{end}}></label>
           <button class="btn danger" type="submit">{{T "合并"}}</button>
         </form>
       </div>

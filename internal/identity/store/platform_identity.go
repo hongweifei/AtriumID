@@ -227,6 +227,147 @@ func (s *Store) ListPlatformIdentities(ctx context.Context, query, status string
 	return out, rows.Err()
 }
 
+// ListPlatformIdentitiesBefore pages backwards from a directory identifier. The rows
+// immediately before the cursor are selected newest-first to keep the primary-key order,
+// then reversed so the page still renders ascending. The cursor is exclusive.
+func (s *Store) ListPlatformIdentitiesBefore(ctx context.Context, query, status string, before uuid.UUID, limit int) ([]PlatformIdentity, error) {
+	query = strings.TrimSpace(query)
+	rows, err := s.q().Query(ctx,
+		`SELECT `+platformIdentityColumns+` FROM platform_identity
+		  WHERE ($1 = '' OR strpos(lower(primary_email), lower($1)) > 0
+		                OR strpos(lower(display_name), lower($1)) > 0)
+		    AND ($2 = '' OR status = $2)
+		    AND id < $3
+		  ORDER BY id DESC LIMIT $4`, query, status, before, limit)
+	if err != nil {
+		return nil, fmt.Errorf("store: list platform identities before: %w", err)
+	}
+	defer rows.Close()
+	var out []PlatformIdentity
+	for rows.Next() {
+		identity, err := scanPlatformIdentity(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *identity)
+	}
+	for left, right := 0, len(out)-1; left < right; left, right = left+1, right-1 {
+		out[left], out[right] = out[right], out[left]
+	}
+	return out, rows.Err()
+}
+
+// HasPlatformIdentitiesBefore reports whether the filtered directory contains a row that
+// sorts before identityID, so the console only offers a previous page when one exists.
+func (s *Store) HasPlatformIdentitiesBefore(ctx context.Context, query, status string, identityID uuid.UUID) (bool, error) {
+	query = strings.TrimSpace(query)
+	var exists bool
+	err := s.q().QueryRow(ctx,
+		`SELECT EXISTS (
+		   SELECT 1 FROM platform_identity
+		    WHERE ($1 = '' OR strpos(lower(primary_email), lower($1)) > 0
+		                 OR strpos(lower(display_name), lower($1)) > 0)
+		      AND ($2 = '' OR status = $2)
+		      AND id < $3)`, query, status, identityID).Scan(&exists)
+	if err != nil {
+		return false, fmt.Errorf("store: has platform identities before: %w", err)
+	}
+	return exists, nil
+}
+
+// PlatformIdentityExportRow is one directory row joined to a linked tenant account. The
+// tenant and account halves are absent for a directory entry with no live membership.
+type PlatformIdentityExportRow struct {
+	PlatformIdentityID uuid.UUID
+	PrimaryEmail       string
+	DisplayName        string
+	DirectoryStatus    string
+	TenantID           *uuid.UUID
+	TenantSlug         string
+	TenantName         string
+	UserID             *uuid.UUID
+	Username           string
+	UserEmail          string
+	UserStatus         string
+	LinkSource         string
+	LinkedAt           *time.Time
+}
+
+// ListPlatformIdentityExport loads at most limit directory rows, joined to their linked
+// accounts, in stable identity/tenant/account order. exceeded reports that more rows match
+// than limit so the caller refuses rather than truncates the export silently.
+func (s *Store) ListPlatformIdentityExport(ctx context.Context, query, status string, limit int) ([]PlatformIdentityExportRow, bool, error) {
+	query = strings.TrimSpace(query)
+	rows, err := s.q().Query(ctx,
+		`SELECT i.id, i.primary_email, i.display_name, i.status,
+		        m.tenant_id, COALESCE(t.slug, ''), COALESCE(t.name, ''),
+		        m.user_id, COALESCE(u.username, ''), COALESCE(u.email, ''), COALESCE(u.status, ''),
+		        COALESCE(m.link_source, ''), m.linked_at
+		   FROM platform_identity i
+		   LEFT JOIN platform_identity_member m ON m.platform_identity_id = i.id
+		   LEFT JOIN app_tenant t ON t.id = m.tenant_id
+		   LEFT JOIN app_user u ON u.id = m.user_id
+		  WHERE ($1 = '' OR strpos(lower(i.primary_email), lower($1)) > 0
+		                OR strpos(lower(i.display_name), lower($1)) > 0)
+		    AND ($2 = '' OR i.status = $2)
+		  ORDER BY i.id, m.tenant_id, m.user_id
+		  LIMIT $3`, query, status, limit+1)
+	if err != nil {
+		return nil, false, fmt.Errorf("store: export platform identities: %w", err)
+	}
+	defer rows.Close()
+	var out []PlatformIdentityExportRow
+	for rows.Next() {
+		var row PlatformIdentityExportRow
+		if err := rows.Scan(&row.PlatformIdentityID, &row.PrimaryEmail, &row.DisplayName,
+			&row.DirectoryStatus, &row.TenantID, &row.TenantSlug, &row.TenantName,
+			&row.UserID, &row.Username, &row.UserEmail, &row.UserStatus,
+			&row.LinkSource, &row.LinkedAt); err != nil {
+			return nil, false, err
+		}
+		out = append(out, row)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, false, err
+	}
+	exceeded := len(out) > limit
+	if exceeded {
+		out = out[:limit]
+	}
+	return out, exceeded, nil
+}
+
+// PlatformIdentityMergePreview reports how an explicit merge would move memberships. The
+// directory schema keeps one link per tenant account, so conflicts are expected to be zero
+// today; the count is still reported so the console stays truthful if it ever changes.
+type PlatformIdentityMergePreview struct {
+	SourceMembers int
+	Conflicts     int
+	Movable       int
+}
+
+// PreviewPlatformIdentityMerge counts the source memberships, the subset already linked to
+// the target, and the memberships that would move.
+func (s *Store) PreviewPlatformIdentityMerge(ctx context.Context, sourceID, targetID uuid.UUID) (PlatformIdentityMergePreview, error) {
+	var preview PlatformIdentityMergePreview
+	if err := s.q().QueryRow(ctx,
+		`SELECT count(*) FROM platform_identity_member WHERE platform_identity_id = $1`,
+		sourceID).Scan(&preview.SourceMembers); err != nil {
+		return preview, fmt.Errorf("store: preview merge source memberships: %w", err)
+	}
+	if err := s.q().QueryRow(ctx,
+		`SELECT count(*)
+		   FROM platform_identity_member source
+		   JOIN platform_identity_member target
+		     ON target.tenant_id = source.tenant_id AND target.user_id = source.user_id
+		  WHERE source.platform_identity_id = $1 AND target.platform_identity_id = $2`,
+		sourceID, targetID).Scan(&preview.Conflicts); err != nil {
+		return preview, fmt.Errorf("store: preview merge conflicts: %w", err)
+	}
+	preview.Movable = preview.SourceMembers - preview.Conflicts
+	return preview, nil
+}
+
 // ensurePlatformIdentity links a newly created account to the directory by normalised
 // email. It runs after the account insert, inside the caller's transaction whenever one
 // exists, so an account and its directory link commit or roll back together.

@@ -236,6 +236,8 @@ func (s *Server) Handler() http.Handler {
 			pr.Post("/spaces", s.consoleCreateSpace)
 			pr.Get("/audit", s.consoleAudit)
 			pr.Get("/platform/identities", s.consolePlatformIdentities)
+			pr.Post("/platform/identities", s.consolePlatformIdentitiesStatus)
+			pr.Get("/platform/identities/export.csv", s.consolePlatformIdentitiesExport)
 			pr.Get("/platform/identities/{identityID}", s.consolePlatformIdentity)
 			pr.Post("/platform/identities/{identityID}/memberships", s.consolePlatformIdentityLink)
 			pr.Post("/platform/identities/{identityID}/memberships/{tenantID}/{userID}/delete", s.consolePlatformIdentityUnlink)

@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
 	"log/slog"
 	"net/http"
@@ -8,6 +9,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -97,7 +99,7 @@ func TestConsolePlatformRoutesRefuseTenantAdministrator(t *testing.T) {
 }
 
 func TestConsolePlatformIdentityHrefKeepsFilters(t *testing.T) {
-	href := consolePlatformIdentityHref("alice@example.test", "suspended", "cursor-1")
+	href := consolePlatformIdentityHref("alice@example.test", "suspended", "cursor-1", "")
 	parsed, err := url.Parse(href)
 	if err != nil {
 		t.Fatalf("href parse: %v", err)
@@ -109,8 +111,72 @@ func TestConsolePlatformIdentityHrefKeepsFilters(t *testing.T) {
 	if query.Get("q") != "alice@example.test" || query.Get("status") != "suspended" || query.Get("cursor") != "cursor-1" {
 		t.Fatalf("next page drops filters: %s", href)
 	}
-	if got := consolePlatformIdentityHref("", "", ""); got != "/console/platform/identities" {
+	prev := consolePlatformIdentityHref("alice@example.test", "suspended", "", "before-1")
+	parsed, err = url.Parse(prev)
+	if err != nil {
+		t.Fatalf("prev href parse: %v", err)
+	}
+	query = parsed.Query()
+	if query.Get("q") != "alice@example.test" || query.Get("status") != "suspended" || query.Get("before") != "before-1" || query.Get("cursor") != "" {
+		t.Fatalf("previous page drops filters: %s", prev)
+	}
+	exportHref := consolePlatformIdentityExportHref("alice", "active")
+	parsed, err = url.Parse(exportHref)
+	if err != nil {
+		t.Fatalf("export href parse: %v", err)
+	}
+	if parsed.Path != "/console/platform/identities/export.csv" || parsed.Query().Get("q") != "alice" || parsed.Query().Get("status") != "active" {
+		t.Fatalf("export href = %s", exportHref)
+	}
+	if got := consolePlatformIdentityHref("", "", "", ""); got != "/console/platform/identities" {
 		t.Fatalf("reset href = %q", got)
+	}
+}
+
+func TestPlatformCSVFieldsAndDocument(t *testing.T) {
+	if got := platformCSVField("=HYPERLINK(\"x\")"); got != "'=HYPERLINK(\"x\")" {
+		t.Fatalf("formula field = %q", got)
+	}
+	if got := platformCSVField("  +1"); got != "'  +1" {
+		t.Fatalf("indented formula field = %q", got)
+	}
+	if got := platformCSVField("alice@example.test"); got != "alice@example.test" {
+		t.Fatalf("normal field = %q", got)
+	}
+	linked := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	tenantID := uuid.MustParse("00000000-0000-0000-0000-000000000002")
+	userID := uuid.MustParse("00000000-0000-0000-0000-000000000003")
+	var body bytes.Buffer
+	err := writePlatformIdentityCSV(&body, []store.PlatformIdentityExportRow{{
+		PlatformIdentityID: uuid.MustParse("00000000-0000-0000-0000-000000000001"),
+		PrimaryEmail:       "=cmd@example.test",
+		DisplayName:        `Doe, "Jane"`,
+		DirectoryStatus:    "active",
+		TenantID:           &tenantID,
+		TenantSlug:         "example",
+		TenantName:         "Example",
+		UserID:             &userID,
+		Username:           "jane",
+		UserEmail:          "jane@example.test",
+		UserStatus:         "active",
+		LinkSource:         "manual",
+		LinkedAt:           &linked,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSuffix(body.String(), "\r\n"), "\r\n")
+	if len(lines) != 2 {
+		t.Fatalf("csv lines = %d: %q", len(lines), body.String())
+	}
+	if lines[0] != "platform_id,primary_email,display_name,directory_status,tenant_slug,tenant_name,user_id,username,user_email,user_status,link_source,linked_at" {
+		t.Fatalf("header = %q", lines[0])
+	}
+	if !strings.Contains(lines[1], `,'=cmd@example.test,`) || !strings.Contains(lines[1], `"Doe, ""Jane"""`) {
+		t.Fatalf("row escaping = %q", lines[1])
+	}
+	if !strings.Contains(lines[1], linked.Format(time.RFC3339)) {
+		t.Fatalf("linked_at = %q", lines[1])
 	}
 }
 
