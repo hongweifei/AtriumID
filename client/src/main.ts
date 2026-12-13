@@ -3,7 +3,13 @@ import "./styles.css";
 import { ConfigError, readWindowConfig, type ClientConfig } from "./config";
 import { AuthFlowError, errorMessageKey } from "./errors";
 import { Translator, type Locale } from "./i18n";
-import { completeTokenLogin, resolveSsoLoginUrl, startSessionClient, stopSessionClient } from "./matrix/client";
+import {
+    completeTokenLogin,
+    disposeSessionRefresh,
+    resolveSsoLoginUrl,
+    startSessionClient,
+    stopSessionClient,
+} from "./matrix/client";
 import { logoutClient, SessionVault } from "./matrix/session";
 import { browserStore, type KeyValueStore } from "./storage";
 import { ChatApp } from "./ui/app";
@@ -173,7 +179,7 @@ if (runtime !== null) {
             activeApp?.destroy();
             activeApp = null;
             if (client !== null) {
-                stopSessionClient(client);
+                disposeSessionRefresh(client);
                 await logoutClient(client, vault);
             } else {
                 vault.clear();

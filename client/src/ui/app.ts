@@ -1,5 +1,8 @@
+import { CryptoEvent } from "matrix-js-sdk/lib/crypto-api/index.js";
+import type { RoomMessageEventContent } from "matrix-js-sdk/lib/@types/events.js";
 import {
     ClientEvent,
+    EventType,
     EventTimeline,
     KnownMembership,
     MatrixError,
@@ -14,8 +17,10 @@ import {
 } from "matrix-js-sdk";
 import type { ClientConfig } from "../config";
 import { errorMessageKey } from "../errors";
+import { loadAttachment, MediaDecryptionError, uploadAttachment } from "../matrix/media";
+import { loadSecuritySummary, type SecuritySummary } from "../matrix/security";
 import type { Locale, Translator } from "../i18n";
-import { stopSessionClient } from "../matrix/client";
+import { disposeSessionRefresh } from "../matrix/client";
 import { logoutClient, type SessionVault } from "../matrix/session";
 import { isInvitation, presentTimeline, summarizeRoom, type TimelineItem } from "../matrix/presentation";
 import {
@@ -25,9 +30,11 @@ import {
     sanitizeDisplayName,
     type RoomSummary,
 } from "../presentation";
+import { RoomCreator } from "./create-room";
 import { brandMark, initialMark } from "./branding";
 import { clear, h } from "./dom";
 import { languageSelect } from "./language";
+import { SecurityPanel } from "./security";
 
 export interface ChatAppHandlers {
     onSignedOut: (remoteFailed: boolean) => void;
@@ -66,6 +73,13 @@ export class ChatApp {
     private accountButton: HTMLButtonElement | null = null;
     private accountNameEls: HTMLElement[] = [];
     private accountInitialEls: HTMLElement[] = [];
+    private securityPanel: SecurityPanel | null = null;
+    private securitySummary: SecuritySummary = { backupEnabled: false, unverifiedDevices: 0 };
+    private securityBadgeEl: HTMLElement | null = null;
+    private roomSecurityEl: HTMLElement | null = null;
+    private mediaUrls = new Set<string>();
+    private composerStatusEl: HTMLElement | null = null;
+    private uploading = false;
 
     private readonly onSync = (state: SyncState, _previous: SyncState | null, data?: SyncStateData): void => {
         this.syncState = state;
@@ -122,6 +136,15 @@ export class ChatApp {
         if (room.roomId === this.selectedRoomId) this.renderTimeline("preserve");
     };
 
+    private readonly onVerificationRequest = (request: import("matrix-js-sdk/lib/crypto-api/index.js").VerificationRequest): void => {
+        this.securityPanel?.handleIncoming(request);
+        this.renderSecurityBadge();
+    };
+
+    private readonly onSecurityDevicesUpdated = (): void => {
+        void this.refreshSecuritySummary();
+    };
+
     private readonly onDocumentClick = (event: MouseEvent): void => {
         if (!this.accountMenuOpen) return;
         const target = event.target;
@@ -154,11 +177,18 @@ export class ChatApp {
         this.client.on(RoomEvent.MyMembership, this.onRoomUpdate);
         this.client.on(RoomEvent.Redaction, this.onRedaction);
         this.client.on(MatrixEventEvent.Decrypted, this.onDecrypted);
+        this.client.on(CryptoEvent.VerificationRequestReceived, this.onVerificationRequest);
+        this.client.on(CryptoEvent.DevicesUpdated, this.onSecurityDevicesUpdated);
+        this.client.on(CryptoEvent.KeyBackupStatus, this.onSecurityDevicesUpdated);
         document.addEventListener("click", this.onDocumentClick);
         document.addEventListener("keydown", this.onDocumentKeydown);
+        this.securityPanel = new SecurityPanel(this.client, this.t, () => {
+            void this.refreshSecuritySummary();
+        });
         this.ensureSelection();
         this.renderAll();
         void this.loadDisplayName();
+        void this.refreshSecuritySummary();
     }
 
     public destroy(): void {
@@ -169,6 +199,11 @@ export class ChatApp {
         this.client.off(RoomEvent.MyMembership, this.onRoomUpdate);
         this.client.off(RoomEvent.Redaction, this.onRedaction);
         this.client.off(MatrixEventEvent.Decrypted, this.onDecrypted);
+        this.client.off(CryptoEvent.VerificationRequestReceived, this.onVerificationRequest);
+        this.client.off(CryptoEvent.DevicesUpdated, this.onSecurityDevicesUpdated);
+        this.client.off(CryptoEvent.KeyBackupStatus, this.onSecurityDevicesUpdated);
+        this.securityPanel?.close();
+        this.revokeMedia();
         document.removeEventListener("click", this.onDocumentClick);
         document.removeEventListener("keydown", this.onDocumentKeydown);
     }
@@ -241,6 +276,13 @@ export class ChatApp {
             this.renderRoomList();
         });
 
+        const createRoom = h("button", {
+            type: "button",
+            className: "secondary-button small new-room-button",
+            text: this.t.t("rooms.new"),
+        });
+        createRoom.addEventListener("click", () => this.openRoomCreator());
+
         return h("aside", { className: "sidebar", "aria-label": this.t.t("rooms.title") }, [
             h("header", { className: "brand-header" }, [
                 brandMark(this.config),
@@ -250,6 +292,7 @@ export class ChatApp {
                 ]),
             ]),
             h("div", { className: "search-wrap" }, [search]),
+            h("div", { className: "sidebar-actions" }, [createRoom]),
             this.roomListEl,
             this.accountEl,
         ]);
@@ -263,6 +306,18 @@ export class ChatApp {
         const language = languageSelect(this.t, "language-select menu-language", (locale) => {
             this.changeLocale(locale);
         });
+        this.securityBadgeEl = h("span", {
+            className: "badge badge-unread security-badge",
+            "aria-label": this.t.t("security.incoming"),
+            hidden: !this.securityPanel?.hasIncoming,
+            text: "!",
+        });
+        const security = h("button", {
+            type: "button",
+            className: "menu-action security-action",
+        }, [h("span", { text: this.t.t("security.button") }), this.securityBadgeEl]);
+        security.addEventListener("click", () => this.openSecurity());
+
         const logout = h("button", {
             type: "button",
             className: "menu-action",
@@ -282,6 +337,7 @@ export class ChatApp {
                 h("span", { className: "menu-label", text: this.t.t("language.label") }),
                 language,
             ]),
+            security,
             logout,
         ]);
     }
@@ -303,6 +359,65 @@ export class ChatApp {
             const first = this.accountMenuEl?.querySelector<HTMLElement>(".menu-language select");
             first?.focus();
         }
+    }
+
+    private async refreshSecuritySummary(): Promise<void> {
+        try {
+            this.securitySummary = await loadSecuritySummary(this.client);
+        } catch {
+            this.securitySummary = { backupEnabled: false, unverifiedDevices: 0 };
+        }
+        this.renderSecurityBadge();
+        this.renderRoomSecurity();
+    }
+
+    private renderSecurityBadge(): void {
+        if (this.securityBadgeEl === null) return;
+        this.securityBadgeEl.hidden = !(this.securityPanel?.hasIncoming ?? false);
+    }
+
+    private renderRoomSecurity(): void {
+        if (this.roomSecurityEl === null) return;
+        clear(this.roomSecurityEl);
+        if (!this.securitySummary.backupEnabled) {
+            this.roomSecurityEl.append(
+                h("p", { className: "security-warning", text: this.t.t("security.roomNoBackup") }),
+            );
+        }
+        if (this.securitySummary.unverifiedDevices > 0) {
+            this.roomSecurityEl.append(
+                h("p", { className: "security-warning", text: this.t.t("security.roomUnverified") }),
+            );
+        }
+    }
+
+    private openSecurity(): void {
+        this.setAccountMenuOpen(false);
+        if (this.securityPanel === null) {
+            this.securityPanel = new SecurityPanel(this.client, this.t, () => {
+                void this.refreshSecuritySummary();
+            });
+        }
+        void this.securityPanel.open();
+    }
+
+    private openRoomCreator(): void {
+        this.setAccountMenuOpen(false);
+        new RoomCreator(this.client, this.t, (roomId) => {
+            if (roomId !== null) {
+                this.selectedRoomId = roomId;
+                this.view = "room";
+                this.setStatus(this.t.t("rooms.created"), "info");
+            }
+            this.root.dataset.view = this.view;
+            this.renderRoomList();
+            this.renderConversation("bottom");
+        }).open();
+    }
+
+    private revokeMedia(): void {
+        for (const url of this.mediaUrls) URL.revokeObjectURL(url);
+        this.mediaUrls.clear();
     }
 
     private changeLocale(locale: Locale): void {
@@ -499,6 +614,9 @@ export class ChatApp {
 
         if (summary.encrypted) {
             section.append(h("p", { className: "encryption-notice", text: this.t.t("room.encryptedNotice") }));
+            this.roomSecurityEl = h("div", { className: "room-security" });
+            section.append(this.roomSecurityEl);
+            this.renderRoomSecurity();
         }
 
         if (invite) {
@@ -567,10 +685,34 @@ export class ChatApp {
             disabled: blocked || this.sending,
         }, [this.sending ? this.t.t("composer.sending") : this.t.t("composer.send")]);
 
+        const fileInput = h("input", {
+            type: "file",
+            className: "file-input",
+            "aria-label": this.t.t("media.attach"),
+            hidden: true,
+        }) as HTMLInputElement;
+        const attach = h("button", {
+            type: "button",
+            className: "secondary-button attach-button",
+            "aria-label": this.t.t("media.attach"),
+            title: this.t.t("media.attach"),
+            disabled: blocked || this.uploading,
+        }, [this.t.t("media.attach")]);
+        attach.addEventListener("click", () => fileInput.click());
+        fileInput.addEventListener("change", () => {
+            const file = fileInput.files?.[0];
+            if (file === undefined) return;
+            void this.sendAttachment(room, file, fileInput, attach);
+        });
+        this.composerStatusEl = h("p", { className: "composer-status", role: "status" });
+
         const form = h("form", { className: "composer" }, [
             textarea,
+            fileInput,
+            attach,
             send,
             h("p", { className: "composer-hint", text: this.t.t("composer.hint") }),
+            this.composerStatusEl,
         ]);
         textarea.addEventListener("keydown", (event) => {
             if (event.key === "Enter" && !event.shiftKey) {
@@ -620,6 +762,39 @@ export class ChatApp {
         }
     }
 
+    private async sendAttachment(
+        room: Room,
+        file: File,
+        input: HTMLInputElement,
+        button: HTMLButtonElement,
+    ): Promise<void> {
+        if (this.uploading) return;
+        if (room.hasEncryptionStateEvent() && this.client.getCrypto() === undefined) {
+            this.setComposerStatus(this.t.t("error.encryptionUnavailable"), "error");
+            return;
+        }
+        this.uploading = true;
+        button.disabled = true;
+        this.setComposerStatus(this.t.t("media.uploading"), "info");
+        try {
+            const content = await uploadAttachment(this.client, file, room.hasEncryptionStateEvent());
+            await this.client.sendEvent(room.roomId, EventType.RoomMessage, content as RoomMessageEventContent);
+            this.setComposerStatus(this.t.t("media.sent"), "info");
+        } catch (error) {
+            this.setComposerStatus(this.t.t(errorMessageKey(error)), "error");
+        } finally {
+            this.uploading = false;
+            input.value = "";
+            if (button.isConnected) button.disabled = false;
+        }
+    }
+
+    private setComposerStatus(message: string, tone: "info" | "error"): void {
+        if (this.composerStatusEl === null) return;
+        this.composerStatusEl.textContent = message;
+        this.composerStatusEl.className = `composer-status ${tone}`;
+    }
+
     private async respondToInvite(room: Room, accept: boolean): Promise<void> {
         if (this.invitePending !== null) return;
         this.invitePending = room.roomId;
@@ -651,6 +826,7 @@ export class ChatApp {
         const previousTop = timeline.scrollTop;
         const previousHeight = timeline.scrollHeight;
 
+        this.revokeMedia();
         clear(timeline);
         const canPaginate = room.getLiveTimeline().getPaginationToken(EventTimeline.BACKWARDS) !== null;
         if (canPaginate || this.loadingOlder) {
@@ -684,24 +860,89 @@ export class ChatApp {
 
     private renderMessage(item: TimelineItem): HTMLElement {
         const meta = item.kind === "undecryptable" || item.kind === "decrypting" || item.kind === "redacted" || item.kind === "unsupported";
+        const children: HTMLElement[] = [
+            h("header", { className: "message-head" }, [
+                h("span", { className: "message-sender", text: item.sender }),
+                h("time", {
+                    className: "message-time",
+                    datetime: new Date(item.timestamp).toISOString(),
+                    text: item.time,
+                }),
+            ]),
+        ];
+        if (item.attachment === undefined) {
+            children.push(h("p", { className: "message-body", dir: "auto", text: item.body }));
+        } else {
+            const host = h("div", { className: `attachment attachment-${item.attachment.kind}` });
+            const loading = h("p", { className: "attachment-status", role: "status", text: this.t.t("media.loading") });
+            host.append(loading, h("p", { className: "attachment-name", text: item.attachment.filename }));
+            children.push(host);
+            window.setTimeout(() => {
+                void this.loadAttachmentInto(host, item.attachment!);
+            }, 0);
+        }
         return h(
             "article",
             {
                 className: `message kind-${item.kind}${item.own ? " own" : ""}${meta ? " meta" : ""}`,
                 "data-event-id": item.id,
             },
-            [
-                h("header", { className: "message-head" }, [
-                    h("span", { className: "message-sender", text: item.sender }),
-                    h("time", {
-                        className: "message-time",
-                        datetime: new Date(item.timestamp).toISOString(),
-                        text: item.time,
-                    }),
-                ]),
-                h("p", { className: "message-body", dir: "auto", text: item.body }),
-            ],
+            children,
         );
+    }
+
+    private async loadAttachmentInto(host: HTMLElement, attachment: NonNullable<TimelineItem["attachment"]>): Promise<void> {
+        try {
+            const { blob, mimetype } = await loadAttachment(this.client, attachment);
+            const url = URL.createObjectURL(blob);
+            this.mediaUrls.add(url);
+            if (!host.isConnected) {
+                URL.revokeObjectURL(url);
+                this.mediaUrls.delete(url);
+                return;
+            }
+            clear(host);
+            if (attachment.kind === "image") {
+                host.append(
+                    h("img", {
+                        className: "attachment-image",
+                        src: url,
+                        alt: this.t.t("media.imageAlt", { name: attachment.filename }),
+                        loading: "lazy",
+                    }),
+                );
+            } else if (attachment.kind === "audio") {
+                host.append(
+                    h("audio", {
+                        className: "attachment-audio",
+                        controls: true,
+                        src: url,
+                        "aria-label": this.t.t("media.audio"),
+                        preload: "metadata",
+                    }),
+                );
+            } else {
+                host.append(
+                    h("a", {
+                        className: "attachment-download",
+                        href: url,
+                        download: attachment.filename,
+                        text: `${this.t.t("media.download")} · ${attachment.filename}`,
+                    }),
+                );
+            }
+            host.append(h("p", { className: "attachment-meta", text: mimetype }));
+        } catch (error) {
+            if (!host.isConnected) return;
+            clear(host);
+            host.append(
+                h("p", {
+                    className: "attachment-status security-error",
+                    role: "alert",
+                    text: this.t.t(error instanceof MediaDecryptionError ? "media.decryptFailed" : "media.loadFailed"),
+                }),
+            );
+        }
     }
 
     private async loadOlder(room: Room): Promise<void> {
@@ -747,7 +988,7 @@ export class ChatApp {
 
     private async handleLogout(): Promise<void> {
         this.setStatus(this.t.t("account.loggingOut"));
-        stopSessionClient(this.client);
+        disposeSessionRefresh(this.client);
         const outcome = await logoutClient(this.client, this.vault);
         this.destroy();
         this.handlers.onSignedOut(outcome.remoteFailed);

@@ -68,18 +68,29 @@ describe("logoutClient", () => {
         };
     }
 
-    it("stops syncing, logs out, clears crypto and session state", async () => {
+    it("logs out remotely first, then clears crypto and session state, then stops", async () => {
         const vault = new SessionVault(new MemoryStore());
         vault.save(SESSION);
-        const client = fakeClient();
+        const order: string[] = [];
+        const client = fakeClient({
+            logout: vi.fn().mockImplementation(async () => {
+                order.push("logout");
+            }),
+            clearStores: vi.fn().mockImplementation(async () => {
+                order.push("clearStores");
+            }),
+            stopClient: vi.fn().mockImplementation(() => {
+                order.push("stopClient");
+            }),
+        });
 
         const outcome = await logoutClient(client, vault);
 
         expect(outcome.remoteFailed).toBe(false);
         expect(vault.load()).toBeNull();
-        expect(client.stopClient).toHaveBeenCalledOnce();
         expect(client.logout).toHaveBeenCalledWith(true);
         expect(client.clearStores).toHaveBeenCalledWith({ cryptoDatabasePrefix: CRYPTO_DATABASE_PREFIX });
+        expect(order).toEqual(["logout", "clearStores", "stopClient"]);
     });
 
     it("still clears all local state when server logout and store clearing fail", async () => {

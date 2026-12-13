@@ -68,11 +68,6 @@ export interface LogoutOutcome {
 export async function logoutClient(client: SessionClient, vault: SessionVault): Promise<LogoutOutcome> {
     let remoteFailed = false;
     try {
-        client.stopClient();
-    } catch {
-        remoteFailed = true;
-    }
-    try {
         await client.logout(true);
     } catch {
         remoteFailed = true;
@@ -83,5 +78,10 @@ export async function logoutClient(client: SessionClient, vault: SessionVault): 
         remoteFailed = true;
     }
     vault.clear();
+    try {
+        client.stopClient();
+    } catch {
+        remoteFailed = true;
+    }
     return { remoteFailed };
 }

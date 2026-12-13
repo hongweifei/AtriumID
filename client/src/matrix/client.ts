@@ -81,6 +81,8 @@ export async function startSessionClient(
             useIndexedDB: true,
             cryptoDatabasePrefix: CRYPTO_DATABASE_PREFIX,
         });
+        const crypto = client.getCrypto();
+        if (crypto !== undefined) crypto.globalBlacklistUnverifiedDevices = true;
         await client.startClient({
             initialSyncLimit: 40,
             lazyLoadMembers: true,
@@ -96,9 +98,13 @@ export async function startSessionClient(
 
 const refreshDisposers = new WeakMap<MatrixClient, () => void>();
 
-export function stopSessionClient(client: MatrixClient): void {
+export function disposeSessionRefresh(client: MatrixClient): void {
     refreshDisposers.get(client)?.();
     refreshDisposers.delete(client);
+}
+
+export function stopSessionClient(client: MatrixClient): void {
+    disposeSessionRefresh(client);
     client.stopClient();
 }
 

@@ -7,6 +7,7 @@ import {
     type MessageKind,
     type RoomSummary,
 } from "../presentation";
+import { presentAttachment, type AttachmentPresentation } from "../security";
 
 export function summarizeRoom(room: Room, t: Translator): RoomSummary {
     const membership = room.getMyMembership();
@@ -38,6 +39,7 @@ export interface TimelineItem {
     body: string;
     kind: TimelineItemKind;
     own: boolean;
+    attachment?: AttachmentPresentation;
 }
 
 function senderName(room: Room, event: MatrixEvent, fallback: string): string {
@@ -75,7 +77,22 @@ export function presentTimeline(room: Room, myUserId: string | null, t: Translat
             items.push({ ...base, kind: "decrypting", body: t.t("room.messageDecrypting") });
             return;
         }
-        const presented = presentMessageContent(event.getContent(), t.t("room.messageUnsupported"));
+        const content = event.getContent();
+        const attachment = presentAttachment(content, t.t("media.attachment"));
+        if (attachment !== null) {
+            if (attachment.kind === "video") {
+                items.push({ ...base, kind: "unsupported", body: t.t("media.unsupported") });
+            } else {
+                items.push({
+                    ...base,
+                    kind: "text",
+                    body: attachment.filename,
+                    attachment,
+                });
+            }
+            return;
+        }
+        const presented = presentMessageContent(content, t.t("room.messageUnsupported"));
         items.push({ ...base, kind: presented.kind, body: presented.body });
     });
     return items;
