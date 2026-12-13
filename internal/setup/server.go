@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
+	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -23,21 +24,25 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/atrium-platform/atrium/internal/platform"
 	"github.com/atrium-platform/atrium/internal/platform/i18n"
 )
 
 // Options configures the local installation interface.
 type Options struct {
-	DeployDir   string
-	BundleDir   string
-	Target      string
-	Setup       *SetupOptions
-	Addr        string
-	Expose      bool
-	AccessToken string
-	NoOpen      bool
-	Version     string
-	Log         *slog.Logger
+	DeployDir       string
+	BundleDir       string
+	Target          string
+	Setup           *SetupOptions
+	Addr            string
+	Expose          bool
+	AccessToken     string
+	TLSCertFile     string
+	TLSKeyFile      string
+	TLSReverseProxy bool
+	NoOpen          bool
+	Version         string
+	Log             *slog.Logger
 }
 
 // Server serves the installation interface on the loopback interface.
@@ -61,12 +66,13 @@ func New(options Options) (*Server, error) {
 	if options.Addr == "" {
 		options.Addr = "127.0.0.1:8090"
 	}
-	if options.Expose {
-		if len(options.AccessToken) < 16 {
-			return nil, errors.New("远程安装界面需要至少 16 位的访问令牌")
-		}
-	} else if err := requireLoopback(options.Addr); err != nil {
+	if err := validateExposeSecurity(options); err != nil {
 		return nil, err
+	}
+	if !options.Expose {
+		if err := requireLoopback(options.Addr); err != nil {
+			return nil, err
+		}
 	}
 	if options.BundleDir != "" {
 		absolute, err := filepath.Abs(options.BundleDir)
@@ -110,6 +116,12 @@ func New(options Options) (*Server, error) {
 // Handler exposes the HTTP surface for tests and embedding.
 func (s *Server) Handler() http.Handler { return s.handler }
 
+// secure reports whether browsers reach the installer over TLS, directly or via a
+// reverse proxy that the operator explicitly acknowledged.
+func (s *Server) secure() bool {
+	return s.options.TLSCertFile != "" || s.options.TLSReverseProxy
+}
+
 // Token returns the per-run request token handed to the interface.
 func (s *Server) Token() string { return s.token }
 
@@ -119,10 +131,14 @@ func (s *Server) Run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	url := "http://" + listener.Addr().String() + "/"
+	scheme := "http"
+	if s.secure() {
+		scheme = "https"
+	}
+	url := scheme + "://" + listener.Addr().String() + "/"
 	if s.options.Expose {
 		_, port, _ := net.SplitHostPort(listener.Addr().String())
-		url = "http://<服务器地址>:" + port + "/?token=" + s.options.AccessToken
+		url = scheme + "://<服务器地址>:" + port + "/?token=" + s.options.AccessToken
 	}
 	s.options.Log.Info("安装界面已启动", "url", url, "target", s.target, "work_dir", s.runner.WorkDir())
 	fmt.Fprintf(os.Stderr, "\n部署控制台：%s\n按 Ctrl+C 结束。\n\n", url)
@@ -137,7 +153,11 @@ func (s *Server) Run(ctx context.Context) error {
 		IdleTimeout:       120 * time.Second,
 	}
 	done := make(chan error, 1)
-	go func() { done <- httpServer.Serve(listener) }()
+	if s.options.TLSCertFile != "" {
+		go func() { done <- httpServer.ServeTLS(listener, s.options.TLSCertFile, s.options.TLSKeyFile) }()
+	} else {
+		go func() { done <- httpServer.Serve(listener) }()
+	}
 	select {
 	case err := <-done:
 		return err
@@ -159,7 +179,7 @@ func (s *Server) Run(ctx context.Context) error {
 
 func (s *Server) routes() http.Handler {
 	router := chi.NewRouter()
-	router.Use(s.locale.Middleware)
+	router.Use(platform.SecurityHeaders(s.secure()), s.locale.Middleware)
 	router.Get("/", s.page)
 	router.Get("/style.css", s.stylesheet)
 	router.Get("/app.js", s.script)
@@ -190,7 +210,7 @@ func (s *Server) accessGate(next http.Handler) http.Handler {
 		if subtle.ConstantTimeCompare([]byte(r.URL.Query().Get("token")), []byte(s.options.AccessToken)) == 1 {
 			http.SetCookie(w, &http.Cookie{
 				Name: setupAccessCookie, Value: s.options.AccessToken, Path: "/",
-				HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: 4 * 60 * 60,
+				HttpOnly: true, Secure: s.secure(), SameSite: http.SameSiteLaxMode, MaxAge: 4 * 60 * 60,
 			})
 			redirect := r.URL.Path
 			if redirect == "" {
@@ -539,6 +559,29 @@ func writeJSON(w http.ResponseWriter, status int, payload any) {
 
 func writeError(w http.ResponseWriter, status int, message string) {
 	writeJSON(w, status, map[string]string{"error": message})
+}
+
+// validateExposeSecurity refuses to expose the installer unless TLS is configured
+// directly or a TLS-terminating reverse proxy is explicitly acknowledged.
+func validateExposeSecurity(options Options) error {
+	if (options.TLSCertFile == "") != (options.TLSKeyFile == "") {
+		return errors.New("安装界面 TLS 需要同时提供证书与私钥")
+	}
+	if options.TLSCertFile != "" {
+		if _, err := tls.LoadX509KeyPair(options.TLSCertFile, options.TLSKeyFile); err != nil {
+			return fmt.Errorf("安装界面 TLS 证书无效：%w", err)
+		}
+	}
+	if !options.Expose {
+		return nil
+	}
+	if len(options.AccessToken) < 16 {
+		return errors.New("远程安装界面需要至少 16 位的访问令牌")
+	}
+	if options.TLSCertFile == "" && !options.TLSReverseProxy {
+		return errors.New("远程安装界面必须启用 TLS，或显式确认由 TLS 反向代理终止")
+	}
+	return nil
 }
 
 func requireLoopback(addr string) error {

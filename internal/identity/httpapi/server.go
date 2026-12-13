@@ -159,8 +159,9 @@ func (s *Server) scheduleRestart() {
 
 // Handler builds the router.
 func (s *Server) Handler() http.Handler {
+	https := s.cfg != nil && s.cfg.Issuer != nil && s.cfg.Issuer.Scheme == "https"
 	r := chi.NewRouter()
-	r.Use(platform.RequestID, platform.Recover(s.log), s.metrics.middleware, s.i18n.Middleware, platform.AccessLog(s.log), s.cors)
+	r.Use(platform.RequestID, platform.SecurityHeaders(https), platform.Recover(s.log), s.metrics.middleware, s.i18n.Middleware, platform.AccessLog(s.log), s.cors)
 	r.Get("/healthz", s.health)
 	r.Get("/metrics", s.metricsEndpoint)
 	r.Get("/.well-known/openid-configuration", s.discovery)
@@ -271,6 +272,7 @@ func (s *Server) Handler() http.Handler {
 		r.Get("/audit", s.adminAudit)
 		r.Get("/audit/verify", s.adminAuditVerify)
 		r.Post("/audit/ingest", s.adminAuditIngest)
+		r.Post("/signing-keys/reload", s.adminReloadSigningKeys)
 	})
 
 	r.Route("/self-service", func(r chi.Router) {

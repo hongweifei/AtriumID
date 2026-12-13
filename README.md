@@ -67,7 +67,7 @@ cd deploy
 ./first-run.sh
 ```
 
-首次安装写入命名卷 `atrium-data`；完成后浏览器使用 `https://<域名>/console/`。需要显式配置或已有环境文件时，继续使用 `./up.sh` 与 `./gui.sh`。
+首次安装写入命名卷 `atrium-data`；远程安装端口必须配置 TLS 证书或显式确认由 TLS 反向代理终止，否则 `identityd` 会拒绝启动远程安装界面。完成后浏览器使用 `https://<域名>/console/`。需要显式配置或已有环境文件时，继续使用 `./up.sh` 与 `./gui.sh`。
 
 Linux 原生服务部署：执行 `make build-linux`，把 `dist/atrium-linux-amd64` 复制到服务器，以 root 运行 `install-service.sh`，浏览器打开 `http://127.0.0.1:8090` 完成首次安装。详见 `deploy/linux.md`。
 

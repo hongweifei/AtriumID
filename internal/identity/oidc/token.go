@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	jose "github.com/go-jose/go-jose/v4"
@@ -59,6 +60,7 @@ type IDClaims struct {
 
 // Issuer signs and verifies tokens with a rotating keyring.
 type Issuer struct {
+	mu       sync.RWMutex
 	keys     *Keyring
 	issuer   string
 	audience string
@@ -75,14 +77,37 @@ func NewIssuer(keys *Keyring, issuer, audience string, leeway time.Duration) *Is
 func (i *Issuer) IssuerURL() string { return i.issuer }
 
 // Keyring exposes the signing keys for discovery documents.
-func (i *Issuer) Keyring() *Keyring { return i.keys }
+func (i *Issuer) Keyring() *Keyring {
+	i.mu.RLock()
+	defer i.mu.RUnlock()
+	return i.keys
+}
+
+// Reload reads the key directory again, merges it with the keys already loaded so
+// existing tokens keep verifying, and optionally activates the named key.
+func (i *Issuer) Reload(dir, activeKid string) (*Keyring, error) {
+	disk, err := LoadKeyring(dir)
+	if err != nil {
+		return nil, err
+	}
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	merged := i.keys.Merge(disk)
+	if activeKid != "" {
+		if err := merged.SetActive(activeKid); err != nil {
+			return nil, err
+		}
+	}
+	i.keys = merged
+	return merged, nil
+}
 
 func (i *Issuer) sign(claims any) (string, error) {
 	payload, err := json.Marshal(claims)
 	if err != nil {
 		return "", fmt.Errorf("oidc: marshal claims: %w", err)
 	}
-	key := i.keys.Active()
+	key := i.Keyring().Active()
 	signer, err := jose.NewSigner(
 		jose.SigningKey{Algorithm: key.Alg, Key: key.Private},
 		(&jose.SignerOptions{}).WithType("JWT").WithHeader("kid", key.Kid))
@@ -117,7 +142,7 @@ func (i *Issuer) payload(raw string) ([]byte, error) {
 		return nil, ErrTokenMalformed
 	}
 	kid := object.Signatures[0].Header.KeyID
-	key, ok := i.keys.Lookup(kid)
+	key, ok := i.Keyring().Lookup(kid)
 	if !ok {
 		return nil, fmt.Errorf("%w: unknown kid %q", ErrTokenSignature, kid)
 	}

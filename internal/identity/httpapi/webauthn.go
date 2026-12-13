@@ -11,6 +11,7 @@ import (
 
 	"github.com/atrium-platform/atrium/internal/domain/events"
 	"github.com/atrium-platform/atrium/internal/identity/auth"
+	"github.com/atrium-platform/atrium/internal/identity/detect"
 	"github.com/atrium-platform/atrium/internal/identity/policy"
 	"github.com/atrium-platform/atrium/internal/identity/store"
 	"github.com/atrium-platform/atrium/internal/platform"
@@ -49,7 +50,12 @@ func toWebAuthnUser(user *store.User, credentials []store.WebAuthnCredential) au
 // A passkey that did not assert user verification records only hwk and must not bypass
 // a tenant or role requirement, while a verified passkey records hwk and mfa.
 func passkeyMeetsMFA(decision policy.Decision, amr []string) bool {
-	return !decision.Required || amrSatisfiesMFA(amr)
+	return mfaPolicySatisfied(decision, amr)
+}
+
+// passkeyLoginContext maps the device observation into policy trigger inputs.
+func passkeyLoginContext(device detect.DeviceObservation) policy.LoginContext {
+	return policy.LoginContext{NewDevice: device.NewDevice, UnusualLocation: device.UnusualLocation}
 }
 
 // loginCSRFValid accepts the login cookie bound to the authorisation request.
@@ -174,7 +180,15 @@ func (s *Server) webauthnLoginFinish(w http.ResponseWriter, r *http.Request) {
 		amr = append(amr, "mfa")
 		acr = acrMFA
 	}
-	decision, err := s.mfaDecision(ctx, user.TenantID, user.ID, policy.LoginContext{})
+	device, err := s.detect.RecordSuccess(ctx, detect.Observation{
+		TenantID: user.TenantID, UserID: user.ID, Username: user.Username,
+		IP: s.clientIP(r), Country: s.country(r), DeviceID: s.deviceID(w, r), UserAgent: r.UserAgent(),
+	})
+	if err != nil {
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	decision, err := s.mfaDecision(ctx, user.TenantID, user.ID, passkeyLoginContext(device))
 	if err != nil {
 		platform.InternalError(w, r, s.log, err)
 		return

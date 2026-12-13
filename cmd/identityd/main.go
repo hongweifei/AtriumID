@@ -190,6 +190,9 @@ func firstRun(ctx context.Context, envPath string) error {
 	}
 	expose := host != "" && host != "127.0.0.1" && host != "::1" && host != "localhost"
 	accessToken := os.Getenv("ATRIUM_SETUP_TOKEN")
+	tlsCert := os.Getenv("ATRIUM_SETUP_TLS_CERT_FILE")
+	tlsKey := os.Getenv("ATRIUM_SETUP_TLS_KEY_FILE")
+	proxyAck := strings.EqualFold(os.Getenv("ATRIUM_SETUP_TLS_REVERSE_PROXY"), "true") || os.Getenv("ATRIUM_SETUP_TLS_REVERSE_PROXY") == "1"
 	if expose && accessToken == "" {
 		buffer := make([]byte, 16)
 		if _, err := rand.Read(buffer); err != nil {
@@ -199,12 +202,15 @@ func firstRun(ctx context.Context, envPath string) error {
 		slog.Warn("远程安装界面已启用，访问令牌如下", "token", accessToken)
 	}
 	wizard, err := setup.New(setup.Options{
-		Setup:       &setup.SetupOptions{EnvFile: envPath, DataDir: dataDir, BundleDir: bundleDir},
-		Addr:        addr,
-		Expose:      expose,
-		AccessToken: accessToken,
-		Version:     "first-run",
-		Log:         slog.Default(),
+		Setup:           &setup.SetupOptions{EnvFile: envPath, DataDir: dataDir, BundleDir: bundleDir},
+		Addr:            addr,
+		Expose:          expose,
+		AccessToken:     accessToken,
+		TLSCertFile:     tlsCert,
+		TLSKeyFile:      tlsKey,
+		TLSReverseProxy: proxyAck,
+		Version:         "first-run",
+		Log:             slog.Default(),
 	})
 	if err != nil {
 		return err

@@ -147,6 +147,38 @@ func loadKey(path string) (*SigningKey, error) {
 	return &SigningKey{Kid: webKey.KeyID, Alg: alg, Private: signer, Public: webKey}, nil
 }
 
+// Merge combines keys from another keyring, keeping every key from both for
+// verification. The current active key stays active when it still exists.
+func (k *Keyring) Merge(other *Keyring) *Keyring {
+	byKid := make(map[string]*SigningKey, len(k.keys)+len(other.keys))
+	for _, key := range k.keys {
+		byKid[key.Kid] = key
+	}
+	for _, key := range other.keys {
+		byKid[key.Kid] = key
+	}
+	keys := make([]*SigningKey, 0, len(byKid))
+	for _, key := range byKid {
+		keys = append(keys, key)
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		if keys[i].NotBefore.Equal(keys[j].NotBefore) {
+			return keys[i].Kid < keys[j].Kid
+		}
+		return keys[i].NotBefore.After(keys[j].NotBefore)
+	})
+	active := keys[0]
+	if k.active != nil {
+		for _, key := range keys {
+			if key.Kid == k.active.Kid {
+				active = key
+				break
+			}
+		}
+	}
+	return &Keyring{keys: keys, active: active}
+}
+
 // SetActive selects the signing key by identifier.
 func (k *Keyring) SetActive(kid string) error {
 	for _, key := range k.keys {

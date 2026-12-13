@@ -178,13 +178,14 @@ func (s *Server) consoleSession(next http.Handler) http.Handler {
 	})
 }
 
-// consoleMutationsAllowed blocks privileged writes until the session satisfies the tenant MFA policy.
+// consoleMutationsAllowed blocks privileged writes until the session satisfies the tenant
+// MFA policy, including the sensitive-operation trigger.
 func (s *Server) consoleMutationsAllowed(ctx context.Context, state *consoleContext) bool {
-	decision, err := s.mfaDecision(ctx, state.Tenant.ID, state.User.ID, policy.LoginContext{})
-	if err != nil || !decision.Required {
-		return err == nil
+	decision, err := s.mfaDecision(ctx, state.Tenant.ID, state.User.ID, policy.LoginContext{SensitiveOperation: true})
+	if err != nil {
+		return false
 	}
-	return amrSatisfiesMFA(state.Session.AMR)
+	return mfaPolicySatisfied(decision, state.Session.AMR)
 }
 
 func (s *Server) consoleLoginPage(w http.ResponseWriter, r *http.Request) {

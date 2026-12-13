@@ -175,6 +175,11 @@ func amrSatisfiesMFA(amr []string) bool {
 	return factor && verified
 }
 
+// mfaPolicySatisfied reports whether the session AMR is strong enough for a decision.
+func mfaPolicySatisfied(decision policy.Decision, amr []string) bool {
+	return !decision.Required || amrSatisfiesMFA(amr)
+}
+
 // mfaDecision evaluates policy for a user.
 func (s *Server) mfaDecision(ctx context.Context, tenantID, userID uuid.UUID, loginCtx policy.LoginContext) (policy.Decision, error) {
 	tenantRequirement, roleRequirements, triggers, err := s.st.MFARequirements(ctx, tenantID)
