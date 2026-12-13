@@ -9,6 +9,7 @@ import (
 type metrics struct {
 	registry    *prometheus.Registry
 	events      *prometheus.CounterVec
+	deadLetters *prometheus.CounterVec
 	failures    prometheus.Counter
 	backlog     prometheus.Gauge
 	lastSuccess prometheus.Gauge
@@ -24,6 +25,10 @@ func newMetrics() *metrics {
 			Name:      "events_total",
 			Help:      "变更事件处理计数，按类型与结果分组。",
 		}, []string{"kind", "result"}),
+		deadLetters: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: "atrium", Subsystem: "sync", Name: "dead_letters_total",
+			Help: "写入死信表的变更事件处理失败计数，按事件类型与处理器分组。",
+		}, []string{"kind", "handler"}),
 		failures: prometheus.NewCounter(prometheus.CounterOpts{
 			Namespace: "atrium", Subsystem: "sync", Name: "failures_total",
 			Help: "变更事件处理失败计数。",
@@ -37,7 +42,7 @@ func newMetrics() *metrics {
 			Help: "最近一次成功处理变更事件的 Unix 时间戳。",
 		}),
 	}
-	registry.MustRegister(m.events, m.failures, m.backlog, m.lastSuccess)
+	registry.MustRegister(m.events, m.deadLetters, m.failures, m.backlog, m.lastSuccess)
 	return m
 }
 

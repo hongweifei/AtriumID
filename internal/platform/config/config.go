@@ -16,28 +16,30 @@ import (
 
 // Config is the complete runtime configuration of a service process.
 type Config struct {
-	Environment           string
-	HTTPAddr              string
-	Issuer                *url.URL
-	DatabaseURL           string
-	TLSCertFile           string
-	TLSKeyFile            string
-	InsecureHTTP          bool
-	SigningKeyDir         string
-	ActiveSigningKid      string
-	FieldKey              string
-	AdminTokenHash        []byte
-	LogLevel              string
-	LogFile               string
-	DefaultLocale         string
-	EnvFile               string
-	TrustedProxies        []netip.Prefix
-	CORSOrigins           []string
-	ArchivePurgeAfter     time.Duration
-	RegistrationTenant    string
-	AuditRetention        time.Duration
-	LoginFailureThreshold int
-	LoginLockDuration     time.Duration
+	Environment             string
+	HTTPAddr                string
+	Issuer                  *url.URL
+	DatabaseURL             string
+	TLSCertFile             string
+	TLSKeyFile              string
+	InsecureHTTP            bool
+	SigningKeyDir           string
+	ActiveSigningKid        string
+	FieldKey                string
+	AdminTokenHash          []byte
+	MetricsTokenHash        []byte
+	LogLevel                string
+	LogFile                 string
+	DefaultLocale           string
+	EnvFile                 string
+	TrustedProxies          []netip.Prefix
+	CORSOrigins             []string
+	ArchivePurgeAfter       time.Duration
+	ArchiveMessageRetention time.Duration
+	RegistrationTenant      string
+	AuditRetention          time.Duration
+	LoginFailureThreshold   int
+	LoginLockDuration       time.Duration
 
 	WebAuthn  WebAuthnConfig
 	Session   SessionConfig
@@ -139,6 +141,7 @@ type SyncConfig struct {
 	ConsumerName string
 	Batch        int
 	PollInterval time.Duration
+	EventTimeout time.Duration
 }
 
 // SMTPConfig carries the security alert mail channel.
@@ -302,6 +305,11 @@ func Load() (*Config, error) {
 	if cfg.AdminTokenHash, err = hex.DecodeString(adminHash); err != nil || len(cfg.AdminTokenHash) != sha256.Size {
 		return nil, errors.New("config: ATRIUM_ADMIN_TOKEN_SHA256 must be a hex encoded sha256 digest")
 	}
+	if metricsHash := env("ATRIUM_METRICS_TOKEN_SHA256"); metricsHash != "" {
+		if cfg.MetricsTokenHash, err = hex.DecodeString(metricsHash); err != nil || len(cfg.MetricsTokenHash) != sha256.Size {
+			return nil, errors.New("config: ATRIUM_METRICS_TOKEN_SHA256 must be a hex encoded sha256 digest")
+		}
+	}
 	if cfg.TrustedProxies, err = parsePrefixes(env("ATRIUM_TRUSTED_PROXIES")); err != nil {
 		return nil, err
 	}
@@ -453,8 +461,20 @@ func Load() (*Config, error) {
 	if cfg.Sync.PollInterval, err = envDuration("ATRIUM_SYNC_POLL_INTERVAL", 2*time.Second); err != nil {
 		return nil, err
 	}
+	if cfg.Sync.EventTimeout, err = envDuration("ATRIUM_SYNC_EVENT_TIMEOUT", 30*time.Second); err != nil {
+		return nil, err
+	}
+	if cfg.Sync.EventTimeout <= 0 {
+		return nil, errors.New("config: ATRIUM_SYNC_EVENT_TIMEOUT must be positive")
+	}
 	if cfg.ArchivePurgeAfter, err = envDuration("ATRIUM_ARCHIVE_PURGE_AFTER", 90*24*time.Hour); err != nil {
 		return nil, err
+	}
+	if cfg.ArchiveMessageRetention, err = envDuration("ATRIUM_ARCHIVE_MESSAGE_RETENTION", 0); err != nil {
+		return nil, err
+	}
+	if cfg.ArchiveMessageRetention < 0 {
+		return nil, errors.New("config: ATRIUM_ARCHIVE_MESSAGE_RETENTION must not be negative")
 	}
 	if cfg.AuditRetention, err = envDuration("ATRIUM_AUDIT_RETENTION", 365*24*time.Hour); err != nil {
 		return nil, err
@@ -533,6 +553,12 @@ func LoadSync() (*SyncServiceConfig, error) {
 	}
 	if cfg.Sync.PollInterval, err = envDuration("ATRIUM_SYNC_POLL_INTERVAL", 2*time.Second); err != nil {
 		return nil, err
+	}
+	if cfg.Sync.EventTimeout, err = envDuration("ATRIUM_SYNC_EVENT_TIMEOUT", 30*time.Second); err != nil {
+		return nil, err
+	}
+	if cfg.Sync.EventTimeout <= 0 {
+		return nil, errors.New("config: ATRIUM_SYNC_EVENT_TIMEOUT must be positive")
 	}
 	if cfg.Matrix.HomeserverURL == "" || cfg.Matrix.ASToken == "" || cfg.Matrix.HSToken == "" {
 		return nil, errors.New("config: matrix homeserver URL, as token and hs token are required")

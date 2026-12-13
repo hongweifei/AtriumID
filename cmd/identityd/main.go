@@ -125,7 +125,7 @@ func run(ctx context.Context) error {
 		WriteTimeout:      30 * time.Second,
 		IdleTimeout:       120 * time.Second,
 	}
-	go janitor(ctx, log, st, 5*time.Minute, cfg.AuditRetention, cfg.RateLimit.Window)
+	go janitor(ctx, log, st, 5*time.Minute, cfg)
 	serverErr := make(chan error, 1)
 	go func() {
 		var serveErr error
@@ -246,8 +246,9 @@ func defaultEnvFile() string {
 	return "/etc/atrium/atrium.env"
 }
 
-// janitor expires abandoned credentials and anonymises archived accounts whose purge deadline passed.
-func janitor(ctx context.Context, log *slog.Logger, st *store.Store, interval, auditRetention, rateLimitWindow time.Duration) {
+// janitor expires abandoned credentials, prunes retained archive messages and anonymises
+// archived accounts whose purge deadline passed.
+func janitor(ctx context.Context, log *slog.Logger, st *store.Store, interval time.Duration, cfg *config.Config) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
@@ -257,13 +258,22 @@ func janitor(ctx context.Context, log *slog.Logger, st *store.Store, interval, a
 		case <-ticker.C:
 		}
 		now := time.Now().UTC()
-		if auditRetention > 0 {
+		if auditRetention := cfg.AuditRetention; auditRetention > 0 {
 			pruned, err := st.PruneAudit(ctx, now.Add(-auditRetention))
 			switch {
 			case err != nil:
 				log.ErrorContext(ctx, "prune audit log", "error", err)
 			case pruned.Count > 0:
 				log.InfoContext(ctx, "pruned audit log", "records", pruned.Count, "cutoff_seq", pruned.CutoffSeq)
+			}
+		}
+		if cutoff, enabled := store.ArchiveCutoff(now, cfg.ArchiveMessageRetention); enabled {
+			removed, err := st.PurgeArchiveMessages(ctx, cutoff, 500)
+			switch {
+			case err != nil:
+				log.ErrorContext(ctx, "prune archive messages", "error", err)
+			case removed > 0:
+				log.InfoContext(ctx, "pruned archive messages", "records", removed, "cutoff", cutoff)
 			}
 		}
 		if _, err := st.DeleteExpiredAuthRequests(ctx, now); err != nil {
@@ -275,7 +285,7 @@ func janitor(ctx context.Context, log *slog.Logger, st *store.Store, interval, a
 		if err := st.PurgeDetectionState(ctx, now, now.Add(-180*24*time.Hour)); err != nil {
 			log.ErrorContext(ctx, "purge detection state", "error", err)
 		}
-		rateLimitRetention := 2 * rateLimitWindow
+		rateLimitRetention := 2 * cfg.RateLimit.Window
 		if rateLimitRetention <= 0 {
 			rateLimitRetention = time.Hour
 		}
