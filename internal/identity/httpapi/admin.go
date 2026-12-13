@@ -1910,7 +1910,12 @@ func (s *Server) adminReplayDeadLetters(w http.ResponseWriter, r *http.Request) 
 		platform.WriteProblem(w, r, http.StatusBadRequest, "invalid_request", err.Error())
 		return
 	}
-	ids, err := normalizeDeadLetterIDs(request.IDs)
+	limit := s.cfg.Sync.ReplayBatchLimit
+	if len(request.IDs) > limit {
+		platform.WriteProblemf(w, r, http.StatusBadRequest, "invalid_request", "一次最多重放 %d 条死信", limit)
+		return
+	}
+	ids, err := normalizeDeadLetterIDs(request.IDs, limit)
 	if err != nil {
 		platform.WriteProblem(w, r, http.StatusBadRequest, "invalid_request", err.Error())
 		return
@@ -1918,12 +1923,14 @@ func (s *Server) adminReplayDeadLetters(w http.ResponseWriter, r *http.Request) 
 	s.replayDeadLetters(w, r, ids)
 }
 
-func normalizeDeadLetterIDs(ids []int64) ([]int64, error) {
+// normalizeDeadLetterIDs rejects duplicate IDs rather than silently deduplicating them so
+// the operator sees an explicit all-or-nothing validation failure.
+func normalizeDeadLetterIDs(ids []int64, limit int) ([]int64, error) {
 	if len(ids) == 0 {
 		return nil, errors.New("ids 不能为空")
 	}
-	if len(ids) > 100 {
-		return nil, errors.New("一次最多重放 100 条死信")
+	if len(ids) > limit {
+		return nil, fmt.Errorf("一次最多重放 %d 条死信", limit)
 	}
 	seen := make(map[int64]bool, len(ids))
 	out := make([]int64, 0, len(ids))

@@ -156,12 +156,25 @@ type MatrixConfig struct {
 	RequestTimeout  time.Duration
 }
 
-// SyncConfig tunes the change stream consumer.
+// SyncConfig tunes the change stream consumer and dead-letter replay.
 type SyncConfig struct {
-	ConsumerName string
-	Batch        int
-	PollInterval time.Duration
-	EventTimeout time.Duration
+	ConsumerName     string
+	Batch            int
+	PollInterval     time.Duration
+	EventTimeout     time.Duration
+	ReplayBatchLimit int
+}
+
+const (
+	defaultSyncReplayBatchLimit = 100
+	maxSyncReplayBatchLimit     = 1000
+)
+
+func validateSyncReplayBatchLimit(limit int) error {
+	if limit < 1 || limit > maxSyncReplayBatchLimit {
+		return fmt.Errorf("config: ATRIUM_SYNC_REPLAY_BATCH_LIMIT must be between 1 and %d", maxSyncReplayBatchLimit)
+	}
+	return nil
 }
 
 // SMTPConfig carries the security alert mail channel.
@@ -576,6 +589,12 @@ func Load() (*Config, error) {
 	if cfg.Sync.EventTimeout <= 0 {
 		return nil, errors.New("config: ATRIUM_SYNC_EVENT_TIMEOUT must be positive")
 	}
+	if cfg.Sync.ReplayBatchLimit, err = envInt("ATRIUM_SYNC_REPLAY_BATCH_LIMIT", defaultSyncReplayBatchLimit); err != nil {
+		return nil, err
+	}
+	if err := validateSyncReplayBatchLimit(cfg.Sync.ReplayBatchLimit); err != nil {
+		return nil, err
+	}
 	if cfg.ArchivePurgeAfter, err = envDuration("ATRIUM_ARCHIVE_PURGE_AFTER", 90*24*time.Hour); err != nil {
 		return nil, err
 	}
@@ -693,6 +712,12 @@ func LoadSync() (*SyncServiceConfig, error) {
 	}
 	if cfg.Sync.EventTimeout <= 0 {
 		return nil, errors.New("config: ATRIUM_SYNC_EVENT_TIMEOUT must be positive")
+	}
+	if cfg.Sync.ReplayBatchLimit, err = envInt("ATRIUM_SYNC_REPLAY_BATCH_LIMIT", defaultSyncReplayBatchLimit); err != nil {
+		return nil, err
+	}
+	if err := validateSyncReplayBatchLimit(cfg.Sync.ReplayBatchLimit); err != nil {
+		return nil, err
 	}
 	if cfg.Matrix.HomeserverURL == "" || cfg.Matrix.ASToken == "" || cfg.Matrix.HSToken == "" {
 		return nil, errors.New("config: matrix homeserver URL, as token and hs token are required")

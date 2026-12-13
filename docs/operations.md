@@ -193,7 +193,7 @@ curl -H "Authorization: Bearer $ATRIUM_METRICS_TOKEN" https://id.example.com/met
 死信查询为 `GET /admin/v1/sync/dead-letters?after=<id>&limit=100`（服务凭据可加 `tenant_id`，租户管理员按自身租户过滤），返回 `dead_letters` 与 `next_cursor`。运维确认根因后可以重放或清除：
 
 - `POST /admin/v1/sync/dead-letters/{id}/replay` 把同步消费游标回退到该事件之前（如果游标已经更早则保持不动），删除死信行并写入审计。`syncsd` 下一次拉取会重新处理该事件及之后的事件；已应用事件依靠 `matrix_applied_event` 保持幂等，不会重复产生副作用。
-- `POST /admin/v1/sync/dead-letters/replay` 接受 `{"ids":[...]}`，一次回退到所选事件的最小序号，按事件序号顺序删除并逐条审计。任一条不存在、删除失败或审计失败都会回滚整个请求；单次最多 100 条，重复标识直接拒绝。
+- `POST /admin/v1/sync/dead-letters/replay` 接受 `{"ids":[...]}`，一次回退到所选事件的最小序号，按事件序号顺序删除并逐条审计。任一条不存在、删除失败或审计失败都会回滚整个请求。单次上限由 `ATRIUM_SYNC_REPLAY_BATCH_LIMIT` 配置（默认 100，范围 1..1000）；超过上限或包含重复标识时返回本地化 400 并整体拒绝，不会静默去重或部分执行。
 - `DELETE /admin/v1/sync/dead-letters/{id}` 只清除记录，不回退游标；用于确认事件已经成功或决定永久忽略。
 - 重放与清除都需要服务凭据或 `sync.dead_letter.manage` 权限，租户管理员只能操作本租户。
 
