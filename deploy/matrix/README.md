@@ -36,7 +36,8 @@ cd deploy/matrix
 
 - 品牌落地页：`https://<matrix 域名>/`
 - Web 客户端：`https://<matrix 域名>/app/`
-- MAS：`https://<matrix 域名>/login`、`/account`
+- 账号自助服务：`https://<站点域名>/self-service/`
+- MAS 上游页面：`https://<matrix 域名>/login`、`/account`、`/consent/*`、`/device/*`
 - Synapse：`https://<matrix 域名>/_matrix/client/versions`
 - OIDC 上游：`https://<站点域名>/.well-known/openid-configuration`
 
@@ -53,12 +54,12 @@ cd deploy/matrix
 | `ATRIUM_BRAND_PRIMARY_COLOR` | 落地页与 Web 客户端主色，`#RRGGBB`，默认 `#2563eb` |
 | `ATRIUM_CLIENT_HOMESERVER_URL` | 可选；Web 客户端访问的 homeserver 地址。留空时使用页面同源地址，适合经 Caddy 反向代理的默认部署 |
 
-原生 MAS 支持的品牌项是 `service_name`、`logo_uri`、`policy_uri`、`tos_uri`、`imprint`，不支持自定义配色或隐藏协议词汇。Atrium 不覆盖 MAS 模板，因此 MAS 登录、账号与会话页面仍会出现 Matrix 术语。`/` 是 Atrium 生成的静态品牌落地页，`/app/` 是品牌化 Web 客户端；其余路径保持协议原生。
+原生 MAS 支持的品牌项是 `service_name`、`logo_uri`、`policy_uri`、`tos_uri`、`imprint`，不支持自定义配色或隐藏协议词汇。Atrium 未自定义 MAS 模板，因此 MAS 登录、账号与会话页面仍会出现 Matrix 术语。`/` 是 Atrium 生成的静态品牌落地页，其中“账号管理”链接直接指向账号服务器的 `/self-service/`，不再指向 MAS 的 `/account`；`/app/` 是品牌化 Web 客户端；其余路径保持协议原生。
 
 仍然保留 Matrix 原生语义的界面：
 
 - `/_matrix/client/*` 与 `/_matrix/*` 客户端 API、`/_matrix/client/versions` 与所有 Matrix 客户端/机器人。
-- MAS 的 `/login`、`/account`、设备验证、SSO 回调与 `/upstream/*`；页面文案来自 MAS 默认模板，会显示 “Matrix” 与 “Matrix ID”。`/app/` 自身不展示这些词汇，但组织账号登录流程会短暂经过 MAS 原生页面。
+- MAS 的 `/login`、`/logout`、`/refresh`、`/account`、`/account/*`、`/consent/*`、`/device/*`、`/upstream/*` 与 `/assets/*` 由 Caddy 的 `@mas` 匹配转发给 MAS；这些是上游产品页面，Atrium 未自定义模板，文案来自镜像内置默认模板，会显示 “Matrix” 与 “Matrix ID”。其中 `/consent/<grant_id>` 与 `/device/<device_code_id>` 分别支撑 MAS 同意与设备码流程，现已显式代理到 MAS，不再落到 Synapse。Atrium 页面中唯一指向 MAS `/account` 的入口是落地页“账号管理”，现已改为账号服务器 `/self-service/`；MAS `/account` 仍可通过直链访问。`/app/` 自身不展示这些词汇，组织账号登录流程仍会短暂经过 MAS 原生页面。
 - OIDC discovery/JWKS 中的 `matrix_authentication_service` 声明、`urn:matrix:*` 授权类型与 Matrix 客户端使用说明。
 - Matrix 用户标识 `@localpart:server`、房间别名、端到端加密与设备验证流程；这些是协议契约，不能靠品牌层隐藏。
 - Synapse 联邦与 `/_synapse/*` 管理端点（仅回环暴露的部分仍按原样）。
@@ -72,7 +73,7 @@ cd deploy/matrix
 - 登录：客户端读取 `/_matrix/client/v3/login` 的登录方式，发起 `m.login.sso` 并回到 `/app/?loginToken=…`，随后以 `m.login.token` 换取会话；支持刷新令牌、刷新页面恢复会话以及调用 MAS 兼容登出端点。
 - 会话：按邀请、空间与普通会话分组并支持搜索，显示未读与邀请标记；时间线展示发送者、时间与消息，可加载更早消息，支持 Enter 发送、Shift+Enter 换行。
 - 安全：账号菜单“安全”展示设备验证状态、发起/接受 SAS emoji 与数字验证；可输入恢复密钥调用官方 key backup 恢复 API，缺少备份时可创建恢复密钥并启用备份，密钥只展示一次并支持复制/下载。加密房间会提示未验证设备与未备份状态，不会把密文当明文，也不会向未验证设备自动发送密钥。
-- 附件与邀请：支持加密/未加密的图片、文件、音频与视频附件（认证媒体下载、官方附件加解密、上传失败就地提示）；视频使用浏览器原生播放器，无法解码时明确提示不支持；邀请可接受或拒绝；“新建会话”支持名称、组织账号邀请与私密加密房间。附件上限 200 MiB，`client_max_body_size` 为 `201m`，Synapse `max_upload_size` 为 `209715200`，重新运行 `setup.sh` 后生效。Caddy 不设请求体上限，由 nginx/Synapse 约束。
+- 附件与邀请：支持加密/未加密的图片、文件、音频与视频附件（认证媒体下载、官方附件加解密、上传失败就地提示）；视频使用浏览器原生播放器，无法解码时明确提示不支持；邀请可接受或拒绝；“新建会话”支持名称、组织账号邀请与私密加密房间。附件上限与三层请求体限制见下节。
 - 加密：初始化 matrix-js-sdk Rust crypto 与 IndexedDB 持久化，加密房间显示明确标识；解密失败显示提示，加密未就绪时阻止发送，不会降级为明文。
 - 运行时配置：nginx 在 `http://client:8080` 提供静态资源，Caddy 以 `handle_path /app/*` 转发；`setup.sh` 将 `ATRIUM_BRAND_*` 渲染为 `data/client/config.js` 并只读挂载到 `/usr/share/nginx/html/config.js`。客户端读取 `window.ATRIUM_CLIENT_CONFIG`，支持 `brandName`、`logoUri`、`primaryColor`、`privacyUri`、`termsUri` 与可选 `homeserverUrl`；配置缺失或无效时显示可操作错误页。配置中不含任何令牌或客户端密钥。
 - 可访问性：键盘焦点样式、语义化地标与标签、状态播报；提供简体中文与英文，按浏览器语言初始化并记住手动切换。CSP 禁止内联脚本（仅允许加载 `/app/config.js`），WASM 使用 `'wasm-unsafe-eval'` 而非 JavaScript `eval`。
@@ -80,8 +81,30 @@ cd deploy/matrix
 限制：
 
 - 安全面板依赖 MAS/Synapse 提供交叉签名与 key backup；首次登录的未验证设备无法自行完成验证，需在已登录设备上进入“安全”接受/发起 SAS。真实跨设备验证与备份恢复未在离线环境执行。
-- MAS 的登录选择、同意与账号页面由 MAS 默认模板渲染，其中仍会出现协议术语；若需完全隐藏，需要维护自定义 MAS 模板。
+- MAS 的登录与账号页面由上游镜像的默认模板渲染，其中仍会出现协议术语；Atrium 未自定义 MAS 模板，若需完全隐藏，需要维护与 MAS 版本匹配的自定义模板。
 - 视频依赖浏览器解码能力；不支持的编码显示“不支持此视频格式”。媒体下载整体保存为 Blob，大视频会占用较多内存；媒体下载依赖 Synapse 认证媒体端点，旧版服务器或未启用认证媒体时会显示加载错误。
+
+## 请求体上限与媒体上传
+
+Matrix 媒体上传（`/_matrix/*`）经 Caddy 直接转发到 Synapse，不经过 `client` 容器的 nginx。相关限制共有三层：
+
+| 层级 | 配置位置 | 值 | 实际作用范围 |
+|---|---|---|---|
+| Caddy（`matrix-proxy`） | `data/Caddyfile` 中站点块的 `request_body { max_size 201MiB }` | 201 MiB（210763776 字节） | 整个 `https://<matrix 域名>` 站点的请求体硬上限，`Content-Length` 超限时在转发前直接返回 413 |
+| nginx（`client`，仅静态站点） | `client/nginx.conf` 的 `client_max_body_size 201m` | 201 MiB（210763776 字节） | 只约束发往 `client:8080` 的 `/app/*` 请求；媒体上传不经过该容器，因此该值不参与 Matrix 媒体上传判定 |
+| Synapse | `data/synapse/homeserver.yaml` 的 `max_upload_size` | 209715200 字节（200 MiB） | 真正的 Matrix 媒体上传上限；超过时 Synapse 返回 `M_TOO_LARGE` |
+
+实际决定 Matrix 媒体上传大小的是 **Synapse 的 `max_upload_size`**。Caddy 与 nginx 的 201 MiB 都略高于 200 MiB，只作为代理层保护，并留出请求头/协议开销余量，避免代理层先于 Synapse 拒绝客户端允许的 200 MiB 文件。
+
+注意 Caddy `request_body` 的 `max_size` 由 go-humanize 解析，`MB` 是十进制（1 MB = 1000000 字节），`MiB` 才是二进制。写成 `201MB` 会得到 201000000 字节，反而低于 Synapse 的 209715200，导致客户端允许的 200 MiB 文件被 Caddy 以 413 拒绝；因此这里使用 `201MiB`。该指令要求 Caddy 2.10.0 或更高版本，并在 2.10 中标记为实验性；`compose.yaml` 使用 `caddy:2-alpine`，升级或更换镜像前应确认版本支持。
+
+修改 `max_upload_size` 后，必须重新运行 `setup.sh` 重新生成 `homeserver.yaml`，并重建或重启 Synapse 容器后才会生效：
+
+```bash
+docker compose --env-file matrix.env -f compose.yaml up -d --force-recreate synapse
+```
+
+只重启 `matrix-proxy` 或只改客户端显示上限不会改变服务端上传限制。Caddy 配置变更则需要重建 `matrix-proxy` 容器；修改 `client/nginx.conf` 需要重新构建 `client` 镜像。
 
 ## 生产要求
 

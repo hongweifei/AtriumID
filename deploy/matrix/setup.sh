@@ -269,6 +269,7 @@ chmod 644 "$DIR/data/client/config.js"
 
 BRAND_NAME_HTML="$(html_escape "$BRAND_NAME")"
 MATRIX_SERVER_HTML="$(html_escape "$MATRIX_SERVER")"
+ACCOUNT_ISSUER_HTML="$(html_escape "$ACCOUNT_ISSUER")"
 BRAND_LOGO_HTML=""
 if [ -n "$BRAND_LOGO_URI" ]; then
   BRAND_LOGO_HTML="<img class=\"logo\" src=\"$(html_escape "$BRAND_LOGO_URI")\" alt=\"\">"
@@ -307,7 +308,7 @@ ${BRAND_LOGO_HTML}
 <h1>${BRAND_NAME_HTML}</h1>
 <p>组织通信门户</p>
 <a class="button" href="https://${MATRIX_SERVER_HTML}/app/">登录</a>
-<a class="button secondary" href="https://${MATRIX_SERVER_HTML}/account">账号管理</a>
+<a class="button secondary" href="${ACCOUNT_ISSUER_HTML}/self-service/">账号管理</a>
 ${BRAND_FOOTER}
 </main>
 </body>
@@ -321,6 +322,9 @@ cat > "$DIR/data/Caddyfile" <<CADDY
 }
 https://$MATRIX_SERVER {
     tls /etc/caddy/tls/tls.crt /etc/caddy/tls/tls.key
+    request_body {
+        max_size 201MiB
+    }
     redir /app /app/ 308
     handle_path /app/* {
         reverse_proxy client:8080
@@ -331,7 +335,7 @@ https://$MATRIX_SERVER {
         rewrite * /landing.html
         file_server
     }
-    @mas path /login /logout /refresh /account /account/* /upstream/* /assets/*
+    @mas path /login /logout /refresh /account /account/* /consent/* /device/* /upstream/* /assets/*
     handle @mas {
         reverse_proxy mas:8080
     }
