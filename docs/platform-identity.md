@@ -1,0 +1,451 @@
+# 平台身份（Platform Identity）
+
+本文档定义 Atrium **平台级身份契约**：全局 `platform_identity`、租户账号成员关系、平台管理 API，以及 OIDC 中稳定的 `platform_id` 声明。它是开发者与集成方的契约来源；OpenAPI 见 [`openapi/platform-identity.yaml`](openapi/platform-identity.yaml)，TypeScript 客户端见 [`../sdk/typescript`](../sdk/typescript)。
+
+> **契约状态**
+>
+> 本文只描述契约与服务端应满足的语义，不代表 Go 实现已完成或已联调。当前基线为 `main@c05f88d`；平台身份的核心实现可能在其他分支推进。若实现中的字段、状态码、合并语义或 claim 与本契约不一致，**集成时必须先对齐本文或修订本文**，不能由客户端静默兼容两套行为。
+
+## 1. 目标与边界
+
+一个自然人在 Atrium 中可能拥有多个租户账号。平台身份解决的是“**这是同一个人**”和“这个人在哪些租户有账号”，不试图把租户账号本身合并掉。
+
+```mermaid
+erDiagram
+  PLATFORM_IDENTITY ||--o{ IDENTITY_MEMBERSHIP : has
+  PLATFORM_IDENTITY {
+    uuid id PK
+    string primary_email
+    string display_name
+    string status
+    uuid merged_into
+    timestamptz created_at
+    timestamptz updated_at
+  }
+  IDENTITY_MEMBERSHIP {
+    uuid tenant_id PK
+    uuid user_id PK
+    uuid identity_id FK
+    string link_source
+    timestamptz linked_at
+  }
+  TENANT ||--o{ IDENTITY_MEMBERSHIP : owns
+  APP_USER ||--o| IDENTITY_MEMBERSHIP : "tenant account"
+```
+
+- `platform_identity` 是**全局**记录，跨租户唯一。
+- `identity_membership` 把全局身份指向某个租户的 `app_user`；唯一键是 `(tenant_id, user_id)`，一个租户账号最多绑定一个平台身份。
+- 租户账号仍是凭证、MFA、会话、角色与租户内权限的权威来源。
+
+### 1.1 统一的内容
+
+- 跨租户稳定的个人标识 `platform_id`。
+- 全局目录状态（`active` / `suspended` / `merged`）。
+- 人员与租户账号的成员关系视图。
+- 显式合并（merge）与合并后的墓碑（tombstone）关联。
+- 平台目录层的 `primary_email`、`display_name`（用于检索与展示，不等同于租户账号资料）。
+
+### 1.2 明确不统一的内容
+
+| 能力 | 归属 |
+| --- | --- |
+| 口令、密码哈希、密码策略 | 租户账号 |
+| TOTP、WebAuthn、恢复码、MFA 策略 | 租户账号 |
+| 登录会话、access/refresh token、refresh token family | 租户账号 |
+| 账号启停、归档、锁定 | 租户账号（`user_status`） |
+| 角色、权限、组、组织单元 | 租户范围 |
+| 用户名、租户内邮箱、locale | 租户账号 |
+| 审计与登录历史 | 租户范围；平台合并操作另有平台审计 |
+| OIDC 客户端、redirect URI、租户策略 | 租户/客户端配置 |
+
+因此：
+
+- 平台身份 `suspended` **不会**删除租户凭证、注销 MFA、撤销会话或使 token 失效。
+- 解除一条 membership 只删除目录关联，**不会**删除或停用租户账号。
+- 合并身份不搬运凭证，也不把两个租户账号变成同一个登录主体。
+
+## 2. 数据模型
+
+### 2.1 PlatformIdentity
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `id` | UUID | 全局平台身份 ID，也是 `platform_id` 声明的值。 |
+| `primary_email` | string | 目录主邮箱，用于检索/展示。 |
+| `display_name` | string | 目录显示名。 |
+| `status` | `active` \| `suspended` \| `merged` | `merged` 由 merge 产生，是终态墓碑。 |
+| `created_at` | RFC 3339 | 创建时间。 |
+| `updated_at` | RFC 3339 | 最后更新时间。 |
+| `merged_into` | UUID \| null | 已合并时指向目标身份。 |
+
+### 2.2 IdentityMembership
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `tenant_id` | UUID | 租户 ID。 |
+| `tenant_slug` | string | 租户 slug。 |
+| `tenant_name` | string | 租户名称。 |
+| `user_id` | UUID | 租户内用户 ID；OIDC `sub` 仍是这个值。 |
+| `username` | string | 租户内用户名。 |
+| `email` | string | 租户账号邮箱。 |
+| `user_status` | string | 租户账号状态（例如 `active`、`disabled`、`archived`），与平台状态独立。 |
+| `link_source` | string \| null | 关联来源，例如 `backfill`、`manual`、`oidc`；客户端应按不透明字符串处理。 |
+| `linked_at` | RFC 3339 | 关联建立时间。 |
+
+字段名与 JSON 一致，均为 snake_case。ID 按不透明字符串处理，不要解析 UUID 版本或从 ID 推断租户。
+
+## 3. 平台管理 API
+
+### 3.1 认证与授权
+
+- Base URL：身份服务部署源，例如 `https://identity.example.com`。
+- 认证：`Authorization: Bearer <platform-admin-or-service-token>`。
+- 权限：
+  - 读取：`platform.identity.read`
+  - 变更：`platform.identity.manage`
+- 这些是**平台级**权限，不是租户管理员权限。租户管理会话或租户服务凭据不能调用本 API。
+- 成功响应为 `application/json`；错误为 RFC 7807 `application/problem+json`。
+- `platform_id`/`identityID` 是全局标识，不代表调用者获得任何租户内权限。
+
+### 3.2 错误格式
+
+```json
+{
+  "type": "https://identity.example.com/problems/membership-exists",
+  "title": "Conflict",
+  "status": 409,
+  "detail": "The tenant account is already linked to this identity.",
+  "code": "membership_exists",
+  "instance": "/platform/v1/identities/11111111-1111-4111-8111-111111111111/memberships"
+}
+```
+
+`type`、`title`、`status` 必有；`detail`、`code`、`instance` 可能省略。客户端应以 HTTP 状态码 + `code` 判断分支，不要把 `detail` 当稳定接口。
+
+常见 `code`：`invalid_request`、`invalid_cursor`、`unauthorized`、`forbidden`、`not_found`、`conflict`、`membership_exists`、`invalid_state`、`rate_limited`、`internal_error`。
+
+### 3.3 列出身份
+
+```sh
+curl -sS "$BASE/platform/v1/identities?query=alice&status=active&limit=50" \
+  -H "Authorization: Bearer $ATRIUM_ADMIN_TOKEN"
+```
+
+```json
+{
+  "identities": [
+    {
+      "id": "11111111-1111-4111-8111-111111111111",
+      "primary_email": "alice@example.com",
+      "display_name": "Alice Chen",
+      "status": "active",
+      "created_at": "2026-01-05T09:30:00Z",
+      "updated_at": "2026-01-12T15:04:11Z",
+      "merged_into": null
+    }
+  ],
+  "next_cursor": null
+}
+```
+
+参数：
+
+- `query`：可选，对 `primary_email`、`display_name` 做大小写不敏感的包含/前缀检索。
+- `status`：可选，`active` / `suspended` / `merged`。
+- `limit`：1..100，默认 50。
+- `cursor`：上一页返回的 `next_cursor`，不透明。
+
+### 3.4 读取单个身份
+
+```sh
+curl -sS "$BASE/platform/v1/identities/$IDENTITY_ID" \
+  -H "Authorization: Bearer $ATRIUM_ADMIN_TOKEN"
+```
+
+已合并来源仍可读取：`status` 为 `merged`，`merged_into` 指向目标。消费者应先跟随 `merged_into` 再使用目标身份。
+
+### 3.5 列出成员关系
+
+```sh
+curl -sS "$BASE/platform/v1/identities/$IDENTITY_ID/memberships" \
+  -H "Authorization: Bearer $ATRIUM_ADMIN_TOKEN"
+```
+
+```json
+{
+  "memberships": [
+    {
+      "tenant_id": "22222222-2222-4222-8222-222222222222",
+      "tenant_slug": "acme",
+      "tenant_name": "Acme Corporation",
+      "user_id": "33333333-3333-4333-8333-333333333333",
+      "username": "alice",
+      "email": "alice@acme.example",
+      "user_status": "active",
+      "link_source": "backfill",
+      "linked_at": "2026-01-06T10:00:00Z"
+    }
+  ]
+}
+```
+
+该集合不分页；一个人的租户数量有限。合并来源的成员关系已重指向目标，因此来源返回空集合，历史合并事实以审计记录为准。
+
+### 3.6 新增成员关系
+
+```sh
+curl -sS -X POST "$BASE/platform/v1/identities/$IDENTITY_ID/memberships" \
+  -H "Authorization: Bearer $ATRIUM_ADMIN_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "tenant_id": "22222222-2222-4222-8222-222222222222",
+    "user_id": "33333333-3333-4333-8333-333333333333",
+    "link_source": "manual"
+  }'
+```
+
+- 账号必须已存在于指定租户；否则 `404 not_found`。
+- `link_source` 可省略；服务端可记录默认来源。
+- 同一账号重复关联返回 `409 membership_exists`。
+- 成功返回 `201` 与完整 membership。
+
+### 3.7 删除成员关系
+
+```sh
+curl -sS -i -X DELETE \
+  "$BASE/platform/v1/identities/$IDENTITY_ID/memberships/$TENANT_ID/$USER_ID" \
+  -H "Authorization: Bearer $ATRIUM_ADMIN_TOKEN"
+# HTTP/1.1 204 No Content
+```
+
+只删除目录关联；租户账号、凭证、MFA、会话均不变。
+
+### 3.8 暂停/恢复目录身份
+
+```sh
+curl -sS -X POST "$BASE/platform/v1/identities/$IDENTITY_ID/status" \
+  -H "Authorization: Bearer $ATRIUM_ADMIN_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"status":"suspended"}'
+```
+
+```json
+{
+  "id": "11111111-1111-4111-8111-111111111111",
+  "primary_email": "alice@example.com",
+  "display_name": "Alice Chen",
+  "status": "suspended",
+  "created_at": "2026-01-05T09:30:00Z",
+  "updated_at": "2026-03-01T12:00:00Z",
+  "merged_into": null
+}
+```
+
+允许 `active`、`suspended`。这是**目录状态**：
+
+- 不删除租户凭证，不解除 MFA，不撤销会话/refresh token。
+- 不修改租户账号 `user_status`。
+- 对已合并墓碑不能恢复为 `active`（`422 invalid_state`）。
+- 重复设置同一状态是幂等的。
+
+若产品需要“暂停后禁止登录”，必须由各租户账号状态/策略或应用侧校验共同完成，不能只依赖本接口。
+
+### 3.9 合并身份
+
+```sh
+curl -sS -X POST "$BASE/platform/v1/identities/merge" \
+  -H "Authorization: Bearer $ATRIUM_ADMIN_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "source_id": "44444444-4444-4444-8444-444444444444",
+    "target_id": "11111111-1111-4111-8111-111111111111"
+  }'
+```
+
+- 成功返回 `200` 与目标身份。
+- 来源标记为 `merged`，`merged_into = target_id`，作为墓碑保留，不能再次作为其他合并的来源。
+- membership 重指向目标；完全相同的重复关联会折叠。
+- 目标处于 `suspended` 时合并仍允许，目标状态保持。
+- `source_id == target_id`、来源已合并到不同目标、目标本身已合并：`422 invalid_state`。
+- 同一合并请求重放且来源已指向该目标：幂等返回目标。
+- 并发状态变化：`409 conflict`。
+- 本契约**没有取消合并接口**；合并前应确认并在审计中记录。
+
+合并不涉及凭证、MFA、会话，也不会删除任何租户账号。
+
+## 4. OIDC 与 `platform_id`
+
+### 4.1 发现与端点
+
+沿用身份服务现有的 OIDC 发现文档：
+
+```sh
+curl -sS "$BASE/.well-known/openid-configuration"
+```
+
+契约要求：
+
+- `authorization_endpoint`、`token_endpoint`、`userinfo_endpoint`、`jwks_uri` 可用。
+- `code_challenge_methods_supported` 包含 `S256`。
+- `claims_supported` 包含 `platform_id`（与 `sub`、`tenant_id`、`email`、`name` 等并列）。
+- 授权码流程只支持 `response_type=code`；公共客户端使用 `token_endpoint_auth_method=none`。
+
+### 4.2 授权码 + PKCE S256 流程
+
+```mermaid
+sequenceDiagram
+  participant U as 用户浏览器
+  participant App as 应用（公共客户端）
+  participant ID as identityd
+  participant DB as PostgreSQL
+
+  App->>App: 生成 code_verifier（43-128 字符）、challenge=S256(verifier)、state、nonce
+  App-->>U: 302 authorization_endpoint?response_type=code&client_id=...&redirect_uri=...&code_challenge=...&code_challenge_method=S256&state=...&nonce=...
+  U->>ID: GET /authorize
+  ID->>DB: 校验客户端、redirect URI、PKCE 参数
+  ID-->>U: 登录 / MFA / 同意
+  ID-->>App: 302 redirect_uri?code=...&state=...
+  App->>App: 校验 state
+  App->>ID: POST /token grant_type=authorization_code code code_verifier client_id redirect_uri
+  ID->>DB: 消费授权码并校验 PKCE S256
+  ID-->>App: access_token id_token refresh_token
+  App->>ID: GET /userinfo Authorization: Bearer access_token
+  ID-->>App: sub platform_id tenant_id email ...
+```
+
+要求：
+
+- `code_verifier` 每次授权新生成，43–128 字符，字符集 `[A-Za-z0-9-._~]`；`code_challenge = BASE64URL(SHA256(verifier))`，`code_challenge_method=S256`。
+- 校验 `state` 防 CSRF；校验 ID token 的 `nonce`、`iss`、`aud`、`exp` 与签名。
+- 授权码一次性使用；刷新令牌轮换，重用触发令牌族撤销。
+- 公共客户端（浏览器、桌面、移动）**不得**持有 client secret，token 请求中不发送 `client_secret`。
+- access token 只通过 `Authorization: Bearer` 发送，不放入查询参数、URL 片段或日志。
+
+TypeScript SDK：
+
+```ts
+import {
+  buildAuthorizationUrl,
+  createPkcePair,
+  exchangeAuthorizationCode,
+  fetchOidcDiscovery,
+  fetchUserInfo,
+} from "@atrium/platform-sdk";
+
+const discovery = await fetchOidcDiscovery(fetch, "https://identity.example.com");
+const pkce = await createPkcePair();
+const state = crypto.randomUUID();
+const nonce = crypto.randomUUID();
+
+location.assign(buildAuthorizationUrl({
+  authorizationEndpoint: discovery.authorization_endpoint,
+  clientId: "atrium-web",
+  redirectUri: `${location.origin}/callback`,
+  codeChallenge: pkce.challenge,
+  state,
+  nonce,
+}));
+
+// 回调后先校验 state
+const tokens = await exchangeAuthorizationCode({
+  fetch,
+  tokenEndpoint: discovery.token_endpoint,
+  clientId: "atrium-web",
+  code,
+  codeVerifier: pkce.verifier,
+  redirectUri: `${location.origin}/callback`,
+});
+const userInfo = await fetchUserInfo(fetch, discovery.userinfo_endpoint, tokens.access_token);
+```
+
+### 4.3 Claims
+
+| Claim | 含义 |
+| --- | --- |
+| `sub` | **租户内用户 ID**。始终代表当前租户账号，不跨租户稳定。 |
+| `platform_id` | 全局平台身份 ID，同一自然人在不同租户登录时相同。 |
+| `tenant_id` | 当前登录所属租户。 |
+| `email`、`email_verified` | 当前租户账号邮箱。 |
+| `name`、`preferred_username` | 当前租户账号资料。 |
+| `roles`、`groups`、`org_units`、`permissions` | 租户内授权视图，永远只在当前租户有效。 |
+
+`platform_id` 是关联标识，不是授权凭据：
+
+- 不能因为两个账号 `platform_id` 相同，就自动授予跨租户数据访问。
+- 应用收到 `platform_id` 后仍以 `sub` + `tenant_id` 做租户内授权。
+- 不要把邮箱当作身份主键；邮箱可变、可重复，跨租户匹配必须依赖显式 membership/merge。
+
+旧 token 可能没有 `platform_id`（平台身份回填前签发）。应用应刷新 token 或重新认证后再做跨租户关联；不要用邮箱回退猜测。
+
+### 4.4 租户选择
+
+**租户/客户端选择仍由应用完成**，平台身份不提供“全局租户切换”端点：
+
+- 应用决定当前要登录哪个租户，并选择该租户绑定的 `client_id`、redirect URI 与策略。
+- 授权请求先确定租户，再完成登录；`platform_id` 是登录结果，不是选择租户的输入。
+- 同一个应用若支持多租户，可在用户已登录一个租户后，用该 `platform_id` 关联其他租户的已有账号；但进入另一租户仍需对该租户的客户端重新发起授权。
+- 应用可按 `platform_id` 建立自己的“最近使用租户”视图，但每个租户的会话与 token 独立，不能把一个租户的 access token 用于另一个租户。
+
+## 5. 分页
+
+- `limit`：整数 1..100，默认 50；越界返回 `400 invalid_request`。
+- `cursor`：不透明字符串；客户端不得解析、拼接、长期持久化或跨查询复用。
+- 响应 `next_cursor` 为 `null` 表示结束；为空数组但游标非空时仍应继续。
+- 非法/过期游标返回 `400 invalid_cursor`，客户端应从头重新遍历。
+- 排序在一次游标遍历内稳定；不同遍历之间可能因新增/合并而变化。需要完整快照时应记录遍历时间并处理重复项。
+
+## 6. 安全与租户管理员隔离
+
+- 平台管理 token 只允许在服务端使用；不得下发浏览器、移动端、桌面端，不得写入 URL、日志、监控标签或错误信息。建议独立服务账号、最小权限、定期轮换，并按环境隔离。
+- `platform.identity.read` 会暴露跨租户的账号、邮箱与租户归属，属于高敏感权限；`platform.identity.manage` 还能改变关联与合并，应只授予平台运维/身份治理角色。
+- 租户管理员（`admin/v1` 会话或租户服务凭据）不能调用 `/platform/v1/**`；平台 API 也不接受“租户范围过滤”来降权。平台与租户管理面是两条独立授权路径。
+- 所有变更应记录平台审计：操作者、目标身份、租户/用户、合并来源与目标、结果。合并与解除关联尤其需要可追溯。
+- 暂停/恢复是目录状态，牢记它**不是**凭证冻结；不要把“已暂停”当成“已禁止登录”的充分条件。
+- 删除 membership 不等于删除账号；不要向用户宣称账号已被删除。
+- 平台 API 不应开放给浏览器跨域调用；CORS 与网络策略应限制在可信服务端。
+- 传输必须 TLS；不要记录 `Authorization`、access/refresh token、授权码或 PKCE verifier。
+
+## 7. 迁移与回填
+
+以下是契约期望的回填语义；具体迁移脚本与 Go 实现由核心平台身份工作完成，并需在集成时核对。
+
+1. **建表与回填**
+   - 为每个已存在的租户账号建立 membership；若尚无对应全局身份，则建立一个平台身份并关联。
+   - 初始回填**不做**基于邮箱的自动跨租户合并；邮箱相同只作为人工复核线索。
+   - `link_source` 记录为 `backfill`。
+   - 回填必须可重复执行；`(tenant_id, user_id)` 唯一约束保证幂等。
+2. **新账号**
+   - 租户内创建账号时同步建立或复用平台身份并写入 membership；复用必须有明确依据（例如创建时显式指定或管理员确认），不能仅凭邮箱。
+3. **重复身份治理**
+   - 运营人员通过平台 API 审核并执行 merge；来源变墓碑，membership 重指向目标。
+   - 合并前确认目标状态与租户归属；合并不可通过本契约撤销。
+4. **Claim 上线**
+   - 回填完成后新签发的 ID token / userinfo 包含 `platform_id`。
+   - 已签发的 access/ID token 不会追溯修改；应用刷新或重新认证后获得新 claim。
+   - 不要把缺少 `platform_id` 的旧 token 判为失效，除非应用明确要求；需要跨租户关联时再触发刷新。
+5. **回滚**
+   - 停止写入平台身份字段，保留表与 membership 以便再次启用。
+   - 关闭 `platform_id` 签发需与依赖方协调；已消费的关联数据不能假设自动消失。
+   - 任何回滚都不应删除租户账号或凭证。
+
+## 8. 限制
+
+- 本契约没有“取消合并”“删除平台身份”“批量合并”端点；合并是单向墓碑。
+- 没有按租户过滤身份列表的查询参数；该 API 面向平台治理，不是租户目录 API。
+- 成员关系集合不分页；若未来出现超大成员集合，需要新增分页契约而不是静默截断。
+- 平台状态不级联到租户账号、凭证、MFA、会话或 token。
+- 不提供自动身份解析（邮箱/手机号匹配）；跨租户关联必须显式建立。
+- 没有 SCIM 或批量导入接口。
+- `primary_email`/`display_name` 的更新与来源优先级尚未在本契约中定义；不要在实现前假设它们会跟随某个租户账号自动同步。
+- Go 服务端实现、迁移、审计落地与端到端测试不在本次契约/SDK 交付范围内。OIDC 发现文档中的 `platform_id` 与 policy 也需要核心实现补齐。
+
+## 9. 集成核对清单
+
+- [ ] OpenAPI 的路径、状态码、响应体与实现一致。
+- [ ] `platform_id` 已加入发现文档 `claims_supported`，并在 ID token 与 userinfo 中签发。
+- [ ] `sub` 仍为租户用户 ID；授权判断仍使用租户范围 roles/permissions。
+- [ ] 平台权限 `platform.identity.read` / `platform.identity.manage` 与租户管理员路径隔离。
+- [ ] merge 的 membership 重指向、墓碑、幂等与并发错误符合本契约。
+- [ ] 回填可重入，且不会仅凭邮箱自动合并。
+- [ ] 审计记录覆盖 add/remove/status/merge。
+- [ ] TypeScript SDK 的响应类型与最终实现一致；如有差异，先更新契约再改 SDK。
