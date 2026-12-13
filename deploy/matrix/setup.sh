@@ -354,7 +354,7 @@ https://$MATRIX_SERVER {
     handle @mas_brand {
         reverse_proxy mas-brand:8080
     }
-    @mas path /login /logout /refresh /account /account/* /consent/* /device/* /link /link/* /register /register/* /recover /recover/* /reauth /error /sso /sso/* /upstream/*
+    @mas path /login /logout /refresh /account /account/* /consent /consent/* /device /device/* /link /link/* /register /register/* /recover /recover/* /reauth /reauth/* /error /error/* /sso /sso/* /upstream /upstream/*
     handle @mas {
         reverse_proxy mas-brand:8080
     }

@@ -145,8 +145,10 @@ func TestBrandScriptServedNoCache(t *testing.T) {
 func TestIsUIPathCoversAllBrandRoutes(t *testing.T) {
 	for _, path := range []string{
 		"/", "/login", "/logout", "/refresh", "/account", "/account/",
-		"/consent/01ARZ", "/device/01ARZ", "/link", "/link/", "/upstream/callback/x",
-		"/register", "/register/steps", "/recover/start", "/reauth", "/error", "/sso",
+		"/consent", "/consent/01ARZ", "/device", "/device/01ARZ",
+		"/link", "/link/", "/upstream", "/upstream/callback/x",
+		"/register", "/register/steps", "/recover", "/recover/start",
+		"/reauth", "/reauth/x", "/error", "/error/x", "/sso", "/sso/x",
 	} {
 		if !isUIPath(path) {
 			t.Fatalf("%s 应当走 HTML 品牌转换", path)

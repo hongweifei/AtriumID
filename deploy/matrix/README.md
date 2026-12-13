@@ -80,7 +80,7 @@ cd deploy/matrix
 
 Caddy 路由：
 
-- `/login`、`/logout`、`/refresh`、`/account`、`/account/*`、`/consent/*`、`/device/*`、`/link`、`/link/*`、`/register`、`/register/*`、`/recover`、`/recover/*`、`/reauth`、`/error`、`/sso`、`/sso/*`、`/upstream/*` → `mas-brand:8080`。
+- `/login`、`/logout`、`/refresh`、`/account`、`/account/*`、`/consent`、`/consent/*`、`/device`、`/device/*`、`/link`、`/link/*`、`/register`、`/register/*`、`/recover`、`/recover/*`、`/reauth`、`/reauth/*`、`/error`、`/error/*`、`/sso`、`/sso/*`、`/upstream`、`/upstream/*` → `mas-brand:8080`。
 - `/_atrium/*`（品牌样式表与 DOM 脚本）→ `mas-brand:8080`。
 - `/assets/*` 与 `/_matrix/client/.../(login|logout|refresh)` → 直连 `mas:8080`；其余 `/_matrix/*` → Synapse。
 - `mas-brand:8080/health` 供 Compose 健康检查；`/_atrium/mas-brand.css` 缓存 5 分钟，`/_atrium/mas-brand.js` 不缓存。
