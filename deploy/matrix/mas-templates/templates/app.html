@@ -1,0 +1,40 @@
+{#
+Copyright 2025, 2026 Element Creations Ltd.
+Copyright 2024, 2025 New Vector Ltd.
+Copyright 2023, 2024 The Matrix.org Foundation C.I.C.
+
+SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
+Please see LICENSE files in the repository root for full details.
+
+Atrium customization: branded shell for the MAS React account app. This is the
+only page that loads the controlled DOM brand script.
+-#}
+
+{# Must be kept in sync with frontend/index.html #}
+{% set _ = translator(lang) %}
+
+<!DOCTYPE html>
+<html lang="{{ lang }}">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title data-static>{{ branding.service_name }}</title>
+    {{ include_asset('src/entrypoints/main.tsx') | indent(4) | safe }}
+    {# Pre-load the locale data for the current language #}
+    {{ include_asset('locales/' ~ lang ~ '.json') | indent(4) | safe }}
+    <link rel="stylesheet" href="/_atrium/mas-brand.css">
+  </head>
+
+  <body class="atrium-account">
+    <div class="atrium-account-brand" aria-label="{{ branding.service_name }}">
+      <span class="atrium-account-logo" role="img" aria-label="{{ branding.service_name }}"></span>
+      <span>{{ branding.service_name }}</span>
+    </div>
+    <div id="root" data-root="{{ app_config.root }}" data-graphql-endpoint="{{ app_config.graphqlEndpoint }}" data-service-name="{{ branding.service_name }}"></div>
+
+    <div id="root-error" class="critical-notice" hidden>
+      {{ _("mas.loading_failed") }}
+    </div>
+    <script src="/_atrium/mas-brand.js" defer></script>
+  </body>
+</html>
