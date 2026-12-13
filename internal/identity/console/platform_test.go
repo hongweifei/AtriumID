@@ -90,10 +90,10 @@ func TestRenderPlatformIdentityList(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	renderer.Render(recorder, 200, "console_platform_identities", platformListPage{
 		Locale: "en-US", Title: "Platform identities", Active: "platform", CSRF: "token",
-		User:      &store.User{Username: "operator"},
-		Tenant:    &store.Tenant{Name: "Example"},
-		Query:     "alice",
-		Status:    "suspended",
+		User:       &store.User{Username: "operator"},
+		Tenant:     &store.Tenant{Name: "Example"},
+		Query:      "alice",
+		Status:     "suspended",
 		ResetHref:  "/console/platform/identities",
 		PrevHref:   "/console/platform/identities?before=prev",
 		NextHref:   "/console/platform/identities?cursor=next",
@@ -136,6 +136,10 @@ func TestRenderPlatformIdentityDetail(t *testing.T) {
 			UserStatus: "active", LinkSource: "manual", LinkedAt: now,
 		}},
 		Tenants: []store.Tenant{{ID: uuid.New(), Slug: "example", Name: "Example"}},
+		Preflight: &platformPreflight{
+			Target:        &store.PlatformIdentity{ID: targetID, PrimaryEmail: "target@example.test"},
+			SourceMembers: 3, Movable: 3, Conflicts: 0,
+		},
 	})
 	body := recorder.Body.String()
 	for _, want := range []string{

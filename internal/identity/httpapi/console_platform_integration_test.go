@@ -301,3 +301,305 @@ func TestConsolePlatformIdentityRoutes(t *testing.T) {
 		t.Fatalf("audit actor = %s/%s tenant=%v", last.ActorType, last.ActorID, last.TenantID)
 	}
 }
+
+func consolePlatformHrefWith(body, param string) string {
+	pattern := regexp.MustCompile(`href="([^"]*[?&]` + regexp.QuoteMeta(param) + `=[^"]*)"`)
+	match := pattern.FindStringSubmatch(body)
+	if len(match) != 2 {
+		return ""
+	}
+	return strings.ReplaceAll(match[1], "&amp;", "&")
+}
+
+func consolePlatformNewTenant(t *testing.T, st *store.Store, prefix string, now time.Time) *store.Tenant {
+	t.Helper()
+	tenant := &store.Tenant{
+		ID: uuid.New(), Slug: prefix + "-" + uuid.NewString()[:8], Name: "Console " + prefix,
+		Status: "active", CreatedAt: now, UpdatedAt: now,
+	}
+	if err := st.CreateTenant(context.Background(), tenant); err != nil {
+		t.Fatalf("tenant: %v", err)
+	}
+	return tenant
+}
+
+func TestConsolePlatformIdentityPaging(t *testing.T) {
+	st := openClaimsStore(t)
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	tenant := consolePlatformNewTenant(t, st, "paging", now)
+	admin := platformCreateUser(t, st, tenant.ID, "paging-admin-"+uuid.NewString()[:8]+"@example.test", now)
+	platformBindRole(t, st, tenant.ID, admin.ID, "platform.admin", now)
+	server := consolePlatformServer(t, st)
+	session := consolePlatformSession(t, st, admin, now)
+
+	pagePrefix := "page-" + uuid.NewString()[:8]
+	firstEmail := ""
+	for index := 0; index < 55; index++ {
+		user := platformCreateUser(t, st, tenant.ID, pagePrefix+"-"+uuid.NewString()[:8]+"@example.test", now)
+		if index == 0 {
+			firstEmail = user.Email
+		}
+	}
+
+	listPath := "/console/platform/identities?q=" + url.QueryEscape(pagePrefix)
+	recorder := consolePlatformServe(server, consolePlatformRequest(server, session, http.MethodGet, listPath, nil))
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("page 1 status = %d: %s", recorder.Code, recorder.Body.String())
+	}
+	body := recorder.Body.String()
+	if got := strings.Count(body, `class="table-link" href="/console/platform/identities/`); got != 50 {
+		t.Fatalf("page 1 rows = %d", got)
+	}
+	if strings.Contains(body, ">Previous page<") {
+		t.Fatalf("first page renders a previous link: %s", body)
+	}
+	nextURL := consolePlatformHrefWith(body, "cursor")
+	if nextURL == "" || !strings.Contains(nextURL, "q="+url.QueryEscape(pagePrefix)) {
+		t.Fatalf("next link = %q", nextURL)
+	}
+
+	recorder = consolePlatformServe(server, consolePlatformRequest(server, session, http.MethodGet, nextURL, nil))
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("page 2 status = %d: %s", recorder.Code, recorder.Body.String())
+	}
+	body = recorder.Body.String()
+	if got := strings.Count(body, `class="table-link" href="/console/platform/identities/`); got != 5 {
+		t.Fatalf("page 2 rows = %d", got)
+	}
+	if strings.Contains(body, ">Next page<") {
+		t.Fatalf("last page renders a next link: %s", body)
+	}
+	prevURL := consolePlatformHrefWith(body, "before")
+	if prevURL == "" || !strings.Contains(prevURL, "q="+url.QueryEscape(pagePrefix)) {
+		t.Fatalf("previous link = %q", prevURL)
+	}
+
+	recorder = consolePlatformServe(server, consolePlatformRequest(server, session, http.MethodGet, prevURL, nil))
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("previous page status = %d: %s", recorder.Code, recorder.Body.String())
+	}
+	body = recorder.Body.String()
+	if got := strings.Count(body, `class="table-link" href="/console/platform/identities/`); got != 50 {
+		t.Fatalf("previous page rows = %d", got)
+	}
+	if firstEmail != "" && !strings.Contains(body, firstEmail) {
+		t.Fatalf("previous page lost the first directory row: %s", body)
+	}
+
+	// An empty page (handcrafted cursor past the end) renders neither pager link.
+	emptyURL := listPath + "&cursor=ffffffff-ffff-ffff-ffff-ffffffffffff"
+	recorder = consolePlatformServe(server, consolePlatformRequest(server, session, http.MethodGet, emptyURL, nil))
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("empty page status = %d: %s", recorder.Code, recorder.Body.String())
+	}
+	body = recorder.Body.String()
+	if !strings.Contains(body, "No matching platform identities") ||
+		strings.Contains(body, ">Previous page<") || strings.Contains(body, ">Next page<") {
+		t.Fatalf("empty page pager = %s", body)
+	}
+
+	// The two cursors are mutually exclusive.
+	recorder = consolePlatformServe(server, consolePlatformRequest(server, session, http.MethodGet,
+		listPath+"&cursor=ffffffff-ffff-ffff-ffff-ffffffffffff&before=00000000-0000-0000-0000-000000000001", nil))
+	if recorder.Code != http.StatusBadRequest {
+		t.Fatalf("dual cursor status = %d: %s", recorder.Code, recorder.Body.String())
+	}
+}
+
+func TestConsolePlatformBulkStatusAndCSVExport(t *testing.T) {
+	st := openClaimsStore(t)
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	tenant := consolePlatformNewTenant(t, st, "bulk", now)
+	admin := platformCreateUser(t, st, tenant.ID, "bulk-admin-"+uuid.NewString()[:8]+"@example.test", now)
+	tenantAdmin := platformCreateUser(t, st, tenant.ID, "bulk-tenant-"+uuid.NewString()[:8]+"@example.test", now)
+	platformBindRole(t, st, tenant.ID, admin.ID, "platform.admin", now)
+	platformBindRole(t, st, tenant.ID, tenantAdmin.ID, "tenant.admin", now)
+	prefix := "bulk-" + uuid.NewString()[:8]
+	users := make([]*store.User, 3)
+	for index := range users {
+		users[index] = platformCreateUser(t, st, tenant.ID, prefix+"-"+uuid.NewString()[:8]+"@example.test", now)
+	}
+	server := consolePlatformServer(t, st)
+	session := consolePlatformSession(t, st, admin, now)
+	tenantSession := consolePlatformSession(t, st, tenantAdmin, now)
+
+	// The list carries the bulk form and checkboxes for managers.
+	recorder := consolePlatformServe(server, consolePlatformRequest(server, session, http.MethodGet,
+		"/console/platform/identities?q="+url.QueryEscape(prefix), nil))
+	body := recorder.Body.String()
+	if recorder.Code != http.StatusOK || !strings.Contains(body, `name="identity_ids"`) ||
+		!strings.Contains(body, "Update selected identities") {
+		t.Fatalf("bulk form missing: %d %s", recorder.Code, body)
+	}
+
+	bulk := func(values []string, status string) *httptest.ResponseRecorder {
+		form := consolePlatformForm(server, session, map[string]string{"status": status})
+		for _, value := range values {
+			form.Add("identity_ids", value)
+		}
+		return consolePlatformServe(server, consolePlatformRequest(server, session, http.MethodPost,
+			"/console/platform/identities", form))
+	}
+
+	// Empty and oversized selections are refused.
+	if recorder := bulk(nil, "suspended"); recorder.Code != http.StatusBadRequest ||
+		!strings.Contains(recorder.Body.String(), "Select at least one platform identity") {
+		t.Fatalf("empty bulk status = %d: %s", recorder.Code, recorder.Body.String())
+	}
+	oversized := make([]string, consolePlatformBulkLimit+1)
+	for index := range oversized {
+		oversized[index] = uuid.NewString()
+	}
+	if recorder := bulk(oversized, "suspended"); recorder.Code != http.StatusBadRequest ||
+		!strings.Contains(recorder.Body.String(), "at most 100") {
+		t.Fatalf("oversized bulk status = %d: %s", recorder.Code, recorder.Body.String())
+	}
+
+	identityIDs := make([]string, len(users))
+	for index, user := range users {
+		identity, err := st.PlatformIdentityForUser(ctx, tenant.ID, user.ID)
+		if err != nil {
+			t.Fatalf("setup identity for %s: %v", user.Username, err)
+		}
+		identityIDs[index] = identity.ID.String()
+	}
+
+	// A bounded selection changes both rows in one request.
+	recorder = bulk(identityIDs[:2], "suspended")
+	if recorder.Code != http.StatusFound {
+		t.Fatalf("bulk suspend status = %d: %s", recorder.Code, recorder.Body.String())
+	}
+	for _, user := range users[:2] {
+		identity, err := st.PlatformIdentityForUser(ctx, tenant.ID, user.ID)
+		if err != nil || identity.Status != "suspended" {
+			t.Fatalf("identity after bulk = %+v, %v", identity, err)
+		}
+	}
+
+	// A merged selection is skipped rather than mutated.
+	secondIdentity, err := st.PlatformIdentityForUser(ctx, tenant.ID, users[1].ID)
+	if err != nil {
+		t.Fatalf("second identity: %v", err)
+	}
+	thirdIdentity, err := st.PlatformIdentityForUser(ctx, tenant.ID, users[2].ID)
+	if err != nil {
+		t.Fatalf("third identity: %v", err)
+	}
+	if _, err := st.MergePlatformIdentities(ctx, secondIdentity.ID, thirdIdentity.ID, now); err != nil {
+		t.Fatalf("setup merge: %v", err)
+	}
+	recorder = bulk([]string{secondIdentity.ID.String(), thirdIdentity.ID.String()}, "suspended")
+	if recorder.Code != http.StatusFound {
+		t.Fatalf("merged bulk status = %d: %s", recorder.Code, recorder.Body.String())
+	}
+	location, err := url.Parse(recorder.Header().Get("Location"))
+	if err != nil {
+		t.Fatalf("bulk location: %v", err)
+	}
+	if notice := location.Query().Get("notice"); !strings.Contains(notice, "skipped 1") {
+		t.Fatalf("bulk notice = %q", notice)
+	}
+	thirdAfter, err := st.PlatformIdentityByID(ctx, thirdIdentity.ID)
+	if err != nil || thirdAfter.Status != "suspended" {
+		t.Fatalf("surviving identity after bulk = %+v, %v", thirdAfter, err)
+	}
+
+	// Export is permission-gated.
+	exportPath := "/console/platform/identities/export.csv?q=" + url.QueryEscape(prefix)
+	recorder = consolePlatformServe(server, consolePlatformRequest(server, tenantSession, http.MethodGet, exportPath, nil))
+	if recorder.Code != http.StatusForbidden {
+		t.Fatalf("tenant export status = %d", recorder.Code)
+	}
+	recorder = consolePlatformServe(server, consolePlatformRequest(server, session, http.MethodGet, exportPath, nil))
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("export status = %d: %s", recorder.Code, recorder.Body.String())
+	}
+	csvBody := recorder.Body.Bytes()
+	if !strings.HasPrefix(string(csvBody), "\xEF\xBB\xBF") {
+		t.Fatal("export is missing the UTF-8 BOM")
+	}
+	if got := recorder.Header().Get("Content-Type"); !strings.HasPrefix(got, "text/csv") {
+		t.Fatalf("content type = %q", got)
+	}
+	if got := recorder.Header().Get("Content-Disposition"); !strings.Contains(got, "attachment") || !strings.Contains(got, ".csv") {
+		t.Fatalf("content disposition = %q", got)
+	}
+	if got := recorder.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("cache control = %q", got)
+	}
+	lines := strings.Split(strings.TrimSuffix(string(csvBody), "\r\n"), "\r\n")
+	// Three directory rows produce four links: the merged row exports empty tenant columns.
+	if len(lines) != 5 {
+		t.Fatalf("export lines = %d: %q", len(lines), string(csvBody))
+	}
+	if lines[0] != "\xEF\xBB\xBF"+strings.Join(platformIdentityCSVHeader, ",") {
+		t.Fatalf("export header = %q", lines[0])
+	}
+
+	// The export writes a directory-level audit entry with no tenant scope.
+	entries, err := st.QueryAudit(ctx, store.AuditFilter{ActionPrefix: "platform.identity.exported", Limit: 20})
+	if err != nil {
+		t.Fatalf("export audit: %v", err)
+	}
+	if len(entries) == 0 {
+		t.Fatal("export wrote no audit entry")
+	}
+	last := entries[len(entries)-1]
+	if last.ActorType != "user" || last.ActorID != admin.ID.String() || last.TenantID != nil {
+		t.Fatalf("export audit actor = %s/%s tenant=%v", last.ActorType, last.ActorID, last.TenantID)
+	}
+
+	// The store refuses to truncate silently above the caller's bound.
+	rows, exceeded, err := st.ListPlatformIdentityExport(ctx, prefix, "", 2)
+	if err != nil {
+		t.Fatalf("bounded export: %v", err)
+	}
+	if !exceeded || len(rows) != 2 {
+		t.Fatalf("bounded export = %d rows, exceeded=%v", len(rows), exceeded)
+	}
+}
+
+func TestConsolePlatformMergePreflight(t *testing.T) {
+	st := openClaimsStore(t)
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	tenant := consolePlatformNewTenant(t, st, "preflight", now)
+	admin := platformCreateUser(t, st, tenant.ID, "preflight-admin-"+uuid.NewString()[:8]+"@example.test", now)
+	source := platformCreateUser(t, st, tenant.ID, "preflight-src-"+uuid.NewString()[:8]+"@example.test", now)
+	target := platformCreateUser(t, st, tenant.ID, "preflight-dst-"+uuid.NewString()[:8]+"@example.test", now)
+	platformBindRole(t, st, tenant.ID, admin.ID, "platform.admin", now)
+	server := consolePlatformServer(t, st)
+	session := consolePlatformSession(t, st, admin, now)
+
+	sourceIdentity, err := st.PlatformIdentityForUser(ctx, tenant.ID, source.ID)
+	if err != nil {
+		t.Fatalf("source identity: %v", err)
+	}
+	targetIdentity, err := st.PlatformIdentityForUser(ctx, tenant.ID, target.ID)
+	if err != nil {
+		t.Fatalf("target identity: %v", err)
+	}
+	detailPath := "/console/platform/identities/" + sourceIdentity.ID.String()
+	recorder := consolePlatformServe(server, consolePlatformRequest(server, session, http.MethodGet,
+		detailPath+"?preview_target="+targetIdentity.ID.String(), nil))
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("preflight status = %d: %s", recorder.Code, recorder.Body.String())
+	}
+	body := recorder.Body.String()
+	for _, want := range []string{"Preview merge impact", "Target identity", target.Email, "Source memberships", "Movable", "Conflicts"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("preflight page missing %q", want)
+		}
+	}
+	afterPreview, err := st.PlatformIdentityByID(ctx, sourceIdentity.ID)
+	if err != nil || afterPreview.Status != "active" {
+		t.Fatalf("preflight mutated the source: %+v, %v", afterPreview, err)
+	}
+	// An unmerged source still requires the explicit merge form.
+	recorder = consolePlatformServe(server, consolePlatformRequest(server, session, http.MethodGet,
+		detailPath+"?preview_target="+sourceIdentity.ID.String(), nil))
+	if recorder.Code != http.StatusBadRequest {
+		t.Fatalf("self preflight status = %d", recorder.Code)
+	}
+}
