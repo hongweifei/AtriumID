@@ -19,6 +19,7 @@ import (
 
 	"github.com/atrium-platform/atrium/internal/domain/events"
 	"github.com/atrium-platform/atrium/internal/identity/auth"
+	"github.com/atrium-platform/atrium/internal/identity/oidc"
 	"github.com/atrium-platform/atrium/internal/identity/policy"
 	"github.com/atrium-platform/atrium/internal/identity/store"
 	"github.com/atrium-platform/atrium/internal/platform"
@@ -30,6 +31,7 @@ type adminPrincipal struct {
 	Kind     string
 	ID       string
 	TenantID *uuid.UUID
+	Session  *store.Session
 }
 
 type principalKey struct{}
@@ -67,7 +69,62 @@ func (s *Server) authenticateAdmin(r *http.Request) (adminPrincipal, error) {
 	if err != nil {
 		return adminPrincipal{}, errAdminUnauthorized
 	}
-	return adminPrincipal{Kind: "user", ID: claims.Subject, TenantID: &tenantID}, nil
+	ctx := r.Context()
+	revoked, err := s.st.AccessTokenRevoked(ctx, claims.JTI, s.now().UTC())
+	if err != nil || revoked {
+		return adminPrincipal{}, errAdminUnauthorized
+	}
+	session, err := s.adminClaimsSession(ctx, claims)
+	if err != nil {
+		return adminPrincipal{}, errAdminUnauthorized
+	}
+	return adminPrincipal{Kind: "user", ID: claims.Subject, TenantID: &tenantID, Session: session}, nil
+}
+
+var errAdminSessionInvalid = errors.New("server: administrative token session is invalid")
+
+// adminSessionID validates the sid claim without touching the store.
+func adminSessionID(claims *oidc.AccessClaims) (uuid.UUID, error) {
+	if claims == nil || strings.TrimSpace(claims.SessionID) == "" {
+		return uuid.Nil, errAdminSessionInvalid
+	}
+	id, err := uuid.Parse(claims.SessionID)
+	if err != nil {
+		return uuid.Nil, errAdminSessionInvalid
+	}
+	return id, nil
+}
+
+// adminClaimsMatchSession prevents a signed token from naming another user's session.
+func adminClaimsMatchSession(claims *oidc.AccessClaims, session *store.Session) bool {
+	if claims == nil || session == nil {
+		return false
+	}
+	userID, err := uuid.Parse(claims.Subject)
+	if err != nil {
+		return false
+	}
+	tenantID, err := uuid.Parse(claims.TenantID)
+	if err != nil {
+		return false
+	}
+	return session.UserID == userID && session.TenantID == tenantID
+}
+
+// adminClaimsSession resolves a live session bound to the access token.
+func (s *Server) adminClaimsSession(ctx context.Context, claims *oidc.AccessClaims) (*store.Session, error) {
+	sessionID, err := adminSessionID(claims)
+	if err != nil {
+		return nil, err
+	}
+	session, err := s.st.SessionByID(ctx, sessionID)
+	if err != nil || !s.sessionLive(session) {
+		return nil, errAdminSessionInvalid
+	}
+	if !adminClaimsMatchSession(claims, session) {
+		return nil, errAdminSessionInvalid
+	}
+	return session, nil
 }
 
 func (s *Server) adminOnly(next http.Handler) http.Handler {
@@ -77,6 +134,17 @@ func (s *Server) adminOnly(next http.Handler) http.Handler {
 			w.Header().Set("WWW-Authenticate", `Bearer realm="atrium-admin"`)
 			platform.WriteProblem(w, r, http.StatusUnauthorized, "unauthorized", "管理接口需要有效的服务凭据")
 			return
+		}
+		if principal.Kind == "user" {
+			satisfied, err := s.sessionMeetsMFA(r.Context(), principal.Session, *principal.TenantID)
+			if err != nil {
+				platform.InternalError(w, r, s.log, err)
+				return
+			}
+			if !satisfied {
+				platform.WriteProblem(w, r, http.StatusForbidden, "mfa_required", "管理调用要求当前会话完成多因素认证，请重新登录并完成验证")
+				return
+			}
 		}
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), principalKey{}, principal)))
 	})
