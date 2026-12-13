@@ -3,6 +3,7 @@ package httpapi
 import (
 	"testing"
 
+	"github.com/atrium-platform/atrium/internal/identity/detect"
 	"github.com/atrium-platform/atrium/internal/identity/policy"
 )
 
@@ -51,5 +52,41 @@ func TestPasskeyMeetsMFAPolicy(t *testing.T) {
 				t.Fatalf("passkeyMeetsMFA(%v, %v) = %v, want %v", testCase.decision.Reasons, testCase.amr, got, testCase.want)
 			}
 		})
+	}
+}
+
+func TestSensitiveOperationRequiresMFA(t *testing.T) {
+	decision := policy.DecideMFA(policy.RequirementOptional, nil, []policy.Trigger{policy.TriggerSensitiveOp}, policy.LoginContext{SensitiveOperation: true})
+	if !decision.Required {
+		t.Fatal("sensitive operation did not trigger MFA")
+	}
+	if mfaPolicySatisfied(decision, []string{"pwd"}) {
+		t.Fatal("password-only session satisfied sensitive operation")
+	}
+	if !mfaPolicySatisfied(decision, []string{"pwd", "otp", "mfa"}) {
+		t.Fatal("MFA session did not satisfy sensitive operation")
+	}
+	idle := policy.DecideMFA(policy.RequirementOptional, nil, []policy.Trigger{policy.TriggerSensitiveOp}, policy.LoginContext{})
+	if idle.Required {
+		t.Fatal("sensitive trigger fired without a sensitive operation")
+	}
+}
+
+func TestPasskeyLoginContextTriggersMFA(t *testing.T) {
+	triggers := []policy.Trigger{policy.TriggerNewDevice, policy.TriggerGeoAnomaly}
+	cases := []struct {
+		name   string
+		device detect.DeviceObservation
+		want   bool
+	}{
+		{"known device", detect.DeviceObservation{}, false},
+		{"new device", detect.DeviceObservation{NewDevice: true}, true},
+		{"unusual location", detect.DeviceObservation{UnusualLocation: true}, true},
+	}
+	for _, testCase := range cases {
+		decision := policy.DecideMFA(policy.RequirementOptional, nil, triggers, passkeyLoginContext(testCase.device))
+		if decision.Required != testCase.want {
+			t.Fatalf("%s: required = %v, want %v", testCase.name, decision.Required, testCase.want)
+		}
 	}
 }

@@ -19,6 +19,10 @@ services:
       ATRIUM_DATA_DIR: /var/lib/atrium
       ATRIUM_SETUP_ADDR: 0.0.0.0:8090
       ATRIUM_SETUP_TOKEN: ${ATRIUM_SETUP_TOKEN:-}
+      # 远程安装必须提供 TLS 证书，或显式确认由 TLS 反向代理终止
+      ATRIUM_SETUP_TLS_CERT_FILE: ${ATRIUM_SETUP_TLS_CERT_FILE:-}
+      ATRIUM_SETUP_TLS_KEY_FILE: ${ATRIUM_SETUP_TLS_KEY_FILE:-}
+      ATRIUM_SETUP_TLS_REVERSE_PROXY: ${ATRIUM_SETUP_TLS_REVERSE_PROXY:-}
       ATRIUM_DEFAULT_DATABASE_URL: ${ATRIUM_DEFAULT_DATABASE_URL:-}
     env_file:
       - path: ./atrium.env
@@ -30,6 +34,7 @@ services:
       - atrium-data:/var/lib/atrium
       - ./secrets/oidc-keys:/run/secrets/oidc-keys:ro
       - ./secrets/tls:/run/secrets/tls:ro
+      - ./secrets/setup:/run/secrets/setup:ro
     extra_hosts:
       - "host.docker.internal:host-gateway"
     depends_on:

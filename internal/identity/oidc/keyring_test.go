@@ -67,3 +67,47 @@ func TestKeyringRotationKeepsVerification(t *testing.T) {
 		}
 	}
 }
+
+func TestIssuerReloadKeepsOldKeys(t *testing.T) {
+	dir := t.TempDir()
+	base := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
+	writeKey(t, dir, "old.pem", base)
+	keyring, err := LoadKeyring(dir)
+	if err != nil {
+		t.Fatalf("load old: %v", err)
+	}
+	old := keyring.Active()
+	issuer := NewIssuer(keyring, "https://id.example.test", "atrium", time.Minute)
+	token, err := issuer.SignAccess(AccessClaims{
+		Subject: "user", Audience: []string{"atrium"}, Expiry: time.Now().Add(time.Minute).Unix(),
+		NotBefore: time.Now().Unix(), IssuedAt: time.Now().Unix(), JTI: "reload",
+	})
+	if err != nil {
+		t.Fatalf("sign: %v", err)
+	}
+	if err := os.Remove(filepath.Join(dir, "old.pem")); err != nil {
+		t.Fatalf("remove old: %v", err)
+	}
+	writeKey(t, dir, "new.pem", base.Add(time.Hour))
+	rotated, err := LoadKeyring(dir)
+	if err != nil {
+		t.Fatalf("load new: %v", err)
+	}
+	active := rotated.Active()
+	merged, err := issuer.Reload(dir, active.Kid)
+	if err != nil {
+		t.Fatalf("reload: %v", err)
+	}
+	if merged.Active().Kid != active.Kid {
+		t.Fatal("requested key is not active")
+	}
+	if _, ok := merged.Lookup(old.Kid); !ok {
+		t.Fatal("old key was dropped from verification")
+	}
+	if _, err := issuer.VerifyAccess(token); err != nil {
+		t.Fatalf("old token rejected after reload: %v", err)
+	}
+	if got := len(issuer.Keyring().JWKS().Keys); got != 2 {
+		t.Fatalf("jwks keys = %d, want 2", got)
+	}
+}

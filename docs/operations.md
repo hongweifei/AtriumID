@@ -11,11 +11,11 @@
 轮换步骤：
 
 1. 在目录中新增一把密钥文件，时间戳晚于现有全部密钥，例如 `20270101T000000Z-signing.pem`。
-2. 滚动重启账号服务器；新密钥成为签名密钥，旧密钥继续出现在 JWKS 中用于验签。
+2. 以平台服务凭据调用 `POST /admin/v1/signing-keys/reload`，可携带 `{"active_kid":"<新密钥标识>"}` 立即切换签名密钥。接口从磁盘重新读取密钥，并把新密钥并入内存密钥环；旧密钥继续出现在 JWKS 中用于验签，不会因文件删除而立即丢失。未指定 kid 时保持当前活跃密钥。
 3. 等待旧密钥签发的全部令牌自然过期（最长 `ATRIUM_REFRESH_TOKEN_TTL`）。
-4. 从目录移除旧密钥并再次滚动重启。
+4. 删除旧密钥文件并再次调用重载接口，然后滚动重启以释放旧密钥。
 
-`ATRIUM_SIGNING_ACTIVE_KID` 可显式指定签名密钥标识，用于固定活跃密钥或回滚。
+`ATRIUM_SIGNING_ACTIVE_KID` 可显式指定启动时的签名密钥标识，用于固定活跃密钥或回滚。
 
 ### 字段密钥
 
@@ -45,7 +45,9 @@
 
 - 登录、自助注册、找回密码、令牌、内省与撤销接口按来源地址、账号或客户端施加固定窗口速率限制，计数保存在 PostgreSQL 的 `request_rate_limit` 表中，窗口由 `ATRIUM_RATE_LIMIT_WINDOW` 配置，各接口上限见 `.env.example` 的 `ATRIUM_RATE_LIMIT_*`。超限返回 429 与 `Retry-After`；限流存储不可达时请求直接返回 503，不会放行。健康检查与内嵌静态资源不参与限流。
 - 设置 `ATRIUM_PASSWORD_MAX_AGE` 后，超过该期限的本地口令在登录时先完成口令校验，随后被拒绝并提示通过找回密码重置；通行密钥与第三方登录不受口令年龄限制。`ATRIUM_PASSWORD_MAX_AGE=0` 关闭过期检查。
-- 通行密钥只有在断言完成用户验证（UV，AMR 含 `mfa`）时才满足租户的多因素策略；未经 UV 的断言仍可登录，但不能通过需要 MFA 的授权或控制台写入检查。
+- 通行密钥只有在断言完成用户验证（UV，AMR 含 `mfa`）时才满足租户的多因素策略；未经 UV 的断言仍可登录，但不能通过需要 MFA 的授权或控制台写入检查。通行密钥登录同样记录设备与地理位置观测，并参与 `new_device`、`geo_anomaly` 触发。
+- 控制台的权限、用户状态、策略、OIDC 客户端与租户设置等写入在评估租户/角色策略时会同时置位 `sensitive_operation` 触发；命中该触发的会话必须完成用户验证的多因素认证。
+- 账号服务器对 HTTPS 签发者发送 HSTS，并统一发送 `X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY`、`Referrer-Policy: no-referrer` 与保守的 `Permissions-Policy`；页面级 CSP 保持不变。
 
 ## 数据保留
 
