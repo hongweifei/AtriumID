@@ -1,0 +1,812 @@
+openapi: 3.1.0
+info:
+  title: Atrium Platform Identity API
+  version: 1.0.0
+  summary: Cross-tenant person directory for Atrium.
+  description: |
+    Platform-admin contract for the global `platform_identity` directory and its
+    tenant-scoped account memberships.
+
+    A platform identity represents one person across tenants. Tenant accounts
+    keep their own credentials, MFA state, roles, sessions, and status. The
+    directory `status` (active/suspended) is not a tenant credential or session
+    control.
+
+    Authentication is a platform admin or service Bearer token, not a user
+    session. Reads require `platform.identity.read`; mutations require
+    `platform.identity.manage`. Tenant-scoped administrator credentials are
+    rejected.
+
+    Errors use RFC 7807 `application/problem+json`. Pagination uses an opaque
+    cursor; `limit` is 1..100 with a default of 50.
+  contact:
+    name: Atrium platform team
+  license:
+    name: Proprietary
+servers:
+  - url: https://identity.example.com
+    description: Identity service (replace with the deployment origin)
+tags:
+  - name: Identities
+    description: Person-level directory records.
+  - name: Memberships
+    description: Links between a person and tenant-scoped accounts.
+security:
+  - bearerAuth: []
+paths:
+  /platform/v1/identities:
+    get:
+      tags: [Identities]
+      operationId: listPlatformIdentities
+      summary: List platform identities
+      description: |
+        Returns a page of identities ordered consistently for a cursor walk.
+        `query` performs a case-insensitive prefix/substring search over the
+        primary email and display name. The cursor is opaque and may only be
+        replayed against this endpoint.
+      x-required-permission: platform.identity.read
+      parameters:
+        - $ref: '#/components/parameters/Query'
+        - $ref: '#/components/parameters/IdentityStatusFilter'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: One page of identities.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IdentityPage'
+              examples:
+                page:
+                  summary: Two identities with a continuation cursor
+                  value:
+                    identities:
+                      - id: 11111111-1111-4111-8111-111111111111
+                        primary_email: alice@example.com
+                        display_name: Alice Chen
+                        status: active
+                        created_at: '2026-01-05T09:30:00Z'
+                        updated_at: '2026-01-12T15:04:11Z'
+                        merged_into: null
+                      - id: 66666666-6666-4666-8666-666666666666
+                        primary_email: bob@example.com
+                        display_name: Bob Lin
+                        status: suspended
+                        created_at: '2026-01-06T11:02:45Z'
+                        updated_at: '2026-02-01T08:00:00Z'
+                        merged_into: null
+                    next_cursor: eyJpZCI6IjY2NjY2NjY2LTY2NjYtNDY2Ni04NjY2LTY2NjY2NjY2NjY2NiJ9
+                empty:
+                  summary: Last page
+                  value:
+                    identities: []
+                    next_cursor: null
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+  /platform/v1/identities/{identityID}:
+    get:
+      tags: [Identities]
+      operationId: getPlatformIdentity
+      summary: Get one platform identity
+      description: |
+        Returns the identity even when it has been merged (`status: merged`,
+        `merged_into` set). Use the target identity for active memberships.
+      x-required-permission: platform.identity.read
+      parameters:
+        - $ref: '#/components/parameters/IdentityID'
+      responses:
+        '200':
+          description: The identity.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlatformIdentity'
+              examples:
+                active:
+                  $ref: '#/components/examples/PlatformIdentityExample'
+                merged:
+                  summary: A merged source tombstone
+                  value:
+                    id: 44444444-4444-4444-8444-444444444444
+                    primary_email: alice.old@example.com
+                    display_name: Alice Chen (old account)
+                    status: merged
+                    created_at: '2025-11-02T07:10:00Z'
+                    updated_at: '2026-01-10T12:00:00Z'
+                    merged_into: 11111111-1111-4111-8111-111111111111
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+  /platform/v1/identities/{identityID}/memberships:
+    get:
+      tags: [Memberships]
+      operationId: listIdentityMemberships
+      summary: List tenant memberships of an identity
+      description: |
+        Returns every tenant-scoped account currently linked to the identity.
+        On merge, membership links are re-pointed to the target, so a merged
+        source returns an empty collection. Follow `merged_into` to the target
+        for its current memberships; the merge itself is recorded in audit.
+      x-required-permission: platform.identity.read
+      parameters:
+        - $ref: '#/components/parameters/IdentityID'
+      responses:
+        '200':
+          description: Memberships of the identity.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MembershipList'
+              examples:
+                memberships:
+                  summary: The same person in two tenants
+                  value:
+                    memberships:
+                      - tenant_id: 22222222-2222-4222-8222-222222222222
+                        tenant_slug: acme
+                        tenant_name: Acme Corporation
+                        user_id: 33333333-3333-4333-8333-333333333333
+                        username: alice
+                        email: alice@acme.example
+                        user_status: active
+                        link_source: backfill
+                        linked_at: '2026-01-06T10:00:00Z'
+                      - tenant_id: 77777777-7777-4777-8777-777777777777
+                        tenant_slug: gammalab
+                        tenant_name: Gamma Lab
+                        user_id: 88888888-8888-4888-8888-888888888888
+                        username: chen
+                        email: chen@gamma.example
+                        user_status: active
+                        link_source: manual
+                        linked_at: '2026-02-03T09:15:00Z'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+    post:
+      tags: [Memberships]
+      operationId: addIdentityMembership
+      summary: Link a tenant account to an identity
+      description: |
+        Links an existing tenant-scoped account to the identity. The account must
+        already exist in the named tenant. A new link returns `201`. Repeating
+        the link for the same identity and account returns `200` with the
+        existing membership (idempotent). An account already linked to a
+        different identity returns `409 membership_exists`; unlink it or merge
+        the identities first.
+      x-required-permission: platform.identity.manage
+      parameters:
+        - $ref: '#/components/parameters/IdentityID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AddMembershipRequest'
+            examples:
+              manual:
+                summary: Link after an administrator review
+                value:
+                  tenant_id: 22222222-2222-4222-8222-222222222222
+                  user_id: 33333333-3333-4333-8333-333333333333
+                  link_source: manual
+              backfill:
+                summary: Link without an explicit source
+                value:
+                  tenant_id: 77777777-7777-4777-8777-777777777777
+                  user_id: 88888888-8888-4888-8888-888888888888
+      responses:
+        '200':
+          description: |
+            The same account was already linked to this identity. The existing
+            membership is returned unchanged; no duplicate row is created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IdentityMembership'
+              examples:
+                existing:
+                  $ref: '#/components/examples/IdentityMembershipExample'
+        '201':
+          description: The new membership link.
+          headers:
+            Location:
+              description: Canonical path of the membership resource.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IdentityMembership'
+              examples:
+                linked:
+                  $ref: '#/components/examples/IdentityMembershipExample'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+  /platform/v1/identities/{identityID}/memberships/{tenantID}/{userID}:
+    delete:
+      tags: [Memberships]
+      operationId: removeIdentityMembership
+      summary: Unlink a tenant account from an identity
+      description: |
+        Removes only the directory link. The tenant account, its credentials,
+        MFA state, and sessions are not modified.
+      x-required-permission: platform.identity.manage
+      parameters:
+        - $ref: '#/components/parameters/IdentityID'
+        - $ref: '#/components/parameters/TenantID'
+        - $ref: '#/components/parameters/UserID'
+      responses:
+        '204':
+          description: The link was removed.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+  /platform/v1/identities/{identityID}/status:
+    post:
+      tags: [Identities]
+      operationId: setPlatformIdentityStatus
+      summary: Suspend or reactivate a platform identity
+      description: |
+        Changes directory state only. It does not delete tenant credentials,
+        change tenant account status, revoke MFA enrollment, invalidate sessions,
+        or revoke tokens. A merged identity cannot be reactivated.
+      x-required-permission: platform.identity.manage
+      parameters:
+        - $ref: '#/components/parameters/IdentityID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateIdentityStatusRequest'
+            examples:
+              suspend:
+                value:
+                  status: suspended
+              activate:
+                value:
+                  status: active
+      responses:
+        '200':
+          description: The updated identity.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlatformIdentity'
+              examples:
+                suspended:
+                  summary: Directory status changed to suspended
+                  value:
+                    id: 11111111-1111-4111-8111-111111111111
+                    primary_email: alice@example.com
+                    display_name: Alice Chen
+                    status: suspended
+                    created_at: '2026-01-05T09:30:00Z'
+                    updated_at: '2026-03-01T12:00:00Z'
+                    merged_into: null
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+  /platform/v1/identities/merge:
+    post:
+      tags: [Identities]
+      operationId: mergePlatformIdentities
+      summary: Merge a source identity into a target
+      description: |
+        Marks `source_id` as `merged` and records `merged_into: target_id`.
+        Membership links are re-pointed to the target; duplicate identical
+        links are collapsed. The source tombstone keeps its identity metadata
+        for audit and is not reusable. The operation is not reversible through
+        this API. Merging into a suspended target is allowed; the target's
+        status wins. Replaying the same merge (source already merged into this
+        target) returns the target idempotently; self-merge and merging into a
+        different target are rejected.
+      x-required-permission: platform.identity.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MergeIdentitiesRequest'
+            examples:
+              merge:
+                value:
+                  source_id: 44444444-4444-4444-8444-444444444444
+                  target_id: 11111111-1111-4111-8111-111111111111
+      responses:
+        '200':
+          description: The surviving target identity.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlatformIdentity'
+              examples:
+                merged:
+                  $ref: '#/components/examples/PlatformIdentityExample'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        Platform admin or service token. Reads require
+        `platform.identity.read`; mutations require `platform.identity.manage`.
+        The token is sent only in the Authorization header. It is server-side
+        only and must never be exposed to browsers or placed in a URL.
+  parameters:
+    IdentityID:
+      name: identityID
+      in: path
+      required: true
+      description: Global platform identity ID.
+      schema:
+        type: string
+        format: uuid
+    TenantID:
+      name: tenantID
+      in: path
+      required: true
+      description: Tenant ID owning the linked account.
+      schema:
+        type: string
+        format: uuid
+    UserID:
+      name: userID
+      in: path
+      required: true
+      description: Tenant-scoped user ID of the linked account.
+      schema:
+        type: string
+        format: uuid
+    Query:
+      name: query
+      in: query
+      required: false
+      description: Case-insensitive search over primary email and display name.
+      schema:
+        type: string
+        maxLength: 255
+    IdentityStatusFilter:
+      name: status
+      in: query
+      required: false
+      description: Filter by directory status. Omit for all statuses.
+      schema:
+        type: string
+        enum: [active, suspended, merged]
+    Limit:
+      name: limit
+      in: query
+      required: false
+      description: Page size.
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 50
+    Cursor:
+      name: cursor
+      in: query
+      required: false
+      description: |
+        Opaque cursor from a previous response's `next_cursor`. Do not parse or
+        construct cursors. An invalid or expired cursor returns
+        `400 invalid_cursor`.
+      schema:
+        type: string
+  examples:
+    PlatformIdentityExample:
+      summary: An active platform identity
+      value:
+        id: 11111111-1111-4111-8111-111111111111
+        primary_email: alice@example.com
+        display_name: Alice Chen
+        status: active
+        created_at: '2026-01-05T09:30:00Z'
+        updated_at: '2026-01-12T15:04:11Z'
+        merged_into: null
+    IdentityMembershipExample:
+      summary: A linked tenant account
+      value:
+        tenant_id: 22222222-2222-4222-8222-222222222222
+        tenant_slug: acme
+        tenant_name: Acme Corporation
+        user_id: 33333333-3333-4333-8333-333333333333
+        username: alice
+        email: alice@acme.example
+        user_status: active
+        link_source: manual
+        linked_at: '2026-01-06T10:00:00Z'
+    ProblemExample:
+      summary: Membership conflict
+      value:
+        type: https://identity.example.com/problems/membership-exists
+        title: Conflict
+        status: 409
+        detail: The tenant account is already linked to a different platform identity.
+        code: membership_exists
+        instance: /platform/v1/identities/11111111-1111-4111-8111-111111111111/memberships
+  schemas:
+    PlatformIdentity:
+      type: object
+      description: A person-level directory record.
+      required:
+        - id
+        - primary_email
+        - display_name
+        - status
+        - created_at
+        - updated_at
+        - merged_into
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Stable platform identity ID.
+        primary_email:
+          type: string
+          format: email
+          description: Directory primary email.
+        display_name:
+          type: string
+          maxLength: 200
+        status:
+          type: string
+          enum: [active, suspended, merged]
+          description: |
+            `active` and `suspended` are directory states managed by this API.
+            `merged` is a terminal tombstone state produced by merge.
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        merged_into:
+          type: [string, 'null']
+          format: uuid
+          description: Target identity when this record has been merged.
+    IdentityMembership:
+      type: object
+      description: |
+        A tenant-scoped account linked to a platform identity. Credentials, MFA,
+        roles, and sessions remain owned by the tenant account.
+      required:
+        - tenant_id
+        - tenant_slug
+        - tenant_name
+        - user_id
+        - username
+        - email
+        - user_status
+        - link_source
+        - linked_at
+      additionalProperties: false
+      properties:
+        tenant_id:
+          type: string
+          format: uuid
+        tenant_slug:
+          type: string
+        tenant_name:
+          type: string
+        user_id:
+          type: string
+          format: uuid
+          description: Tenant-scoped account ID; this remains the OIDC `sub`.
+        username:
+          type: string
+        email:
+          type: string
+          format: email
+        user_status:
+          type: string
+          description: |
+            Status owned by the tenant account model, for example `active`,
+            `disabled`, or `archived`. It is not the platform identity status.
+        link_source:
+          type: [string, 'null']
+          description: |
+            Origin of the link, for example `backfill`, `manual`, or `oidc`.
+            Free-form so future link producers do not break clients.
+        linked_at:
+          type: string
+          format: date-time
+    IdentityPage:
+      type: object
+      required: [identities, next_cursor]
+      additionalProperties: false
+      properties:
+        identities:
+          type: array
+          items:
+            $ref: '#/components/schemas/PlatformIdentity'
+        next_cursor:
+          type: [string, 'null']
+          description: Pass as `cursor` for the next page; `null` ends the walk.
+    MembershipList:
+      type: object
+      required: [memberships]
+      additionalProperties: false
+      properties:
+        memberships:
+          type: array
+          items:
+            $ref: '#/components/schemas/IdentityMembership'
+    AddMembershipRequest:
+      type: object
+      required: [tenant_id, user_id]
+      additionalProperties: false
+      properties:
+        tenant_id:
+          type: string
+          format: uuid
+        user_id:
+          type: string
+          format: uuid
+          description: Existing tenant-scoped user ID.
+        link_source:
+          type: string
+          maxLength: 64
+          description: Optional origin of the link.
+    UpdateIdentityStatusRequest:
+      type: object
+      required: [status]
+      additionalProperties: false
+      properties:
+        status:
+          type: string
+          enum: [active, suspended]
+          description: |
+            Directory status. Suspension does not touch tenant credentials, MFA,
+            sessions, or tokens.
+    MergeIdentitiesRequest:
+      type: object
+      required: [source_id, target_id]
+      additionalProperties: false
+      properties:
+        source_id:
+          type: string
+          format: uuid
+        target_id:
+          type: string
+          format: uuid
+    Problem:
+      type: object
+      description: RFC 7807 problem document.
+      required: [type, title, status]
+      properties:
+        type:
+          type: string
+          format: uri-reference
+          description: Problem type URI, `about:blank` when generic.
+        title:
+          type: string
+        status:
+          type: integer
+          minimum: 100
+          maximum: 599
+        detail:
+          type: string
+        code:
+          type: string
+          description: |
+            Stable machine-readable code such as `invalid_request`,
+            `unauthorized`, `forbidden`, `not_found`, `conflict`,
+            `membership_exists`, `invalid_state`, `invalid_cursor`, or
+            `rate_limited`. Optional when no specific code applies.
+        instance:
+          type: string
+          format: uri-reference
+  responses:
+    BadRequest:
+      description: Malformed request, invalid page size, or invalid cursor.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          examples:
+            invalidCursor:
+              summary: Cursor cannot be replayed
+              value:
+                type: about:blank
+                title: Bad Request
+                status: 400
+                detail: The pagination cursor is invalid or expired.
+                code: invalid_cursor
+                instance: /platform/v1/identities
+            invalidRequest:
+              summary: Invalid body or parameter
+              value:
+                type: about:blank
+                title: Bad Request
+                status: 400
+                detail: limit must be between 1 and 100.
+                code: invalid_request
+    Unauthorized:
+      description: Missing, malformed, expired, or unknown bearer token.
+      headers:
+        WWW-Authenticate:
+          description: Bearer challenge.
+          schema:
+            type: string
+            example: Bearer
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          examples:
+            unauthorized:
+              value:
+                type: about:blank
+                title: Unauthorized
+                status: 401
+                detail: A valid platform service token is required.
+                code: unauthorized
+    Forbidden:
+      description: |
+        The caller lacks `platform.identity.read`/`platform.identity.manage`, or
+        is a tenant-scoped administrator attempting a platform operation.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          examples:
+            forbidden:
+              value:
+                type: about:blank
+                title: Forbidden
+                status: 403
+                detail: The caller is not permitted to manage platform identities.
+                code: forbidden
+    NotFound:
+      description: The identity, tenant account, or membership link does not exist.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          examples:
+            notFound:
+              value:
+                type: about:blank
+                title: Not Found
+                status: 404
+                detail: The platform identity does not exist.
+                code: not_found
+    Conflict:
+      description: |
+        The tenant account is already linked to a different platform identity,
+        or a concurrent merge changed the state the request was evaluated
+        against.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          examples:
+            membershipExists:
+              $ref: '#/components/examples/ProblemExample'
+    UnprocessableEntity:
+      description: |
+        Semantically invalid operation, such as self-merge, merging a source
+        that was already merged into a different target, or reactivating a
+        merged tombstone.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          examples:
+            invalidState:
+              value:
+                type: about:blank
+                title: Unprocessable Entity
+                status: 422
+                detail: A merged identity cannot be merged into a different target.
+                code: invalid_state
+    TooManyRequests:
+      description: The caller exceeded the platform API rate limit.
+      headers:
+        Retry-After:
+          description: Seconds to wait before retrying.
+          schema:
+            type: integer
+            minimum: 0
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          examples:
+            rateLimited:
+              value:
+                type: about:blank
+                title: Too Many Requests
+                status: 429
+                detail: Retry after the indicated delay.
+                code: rate_limited
+    InternalServerError:
+      description: Unexpected server failure. The request may be retried with backoff.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          examples:
+            internal:
+              value:
+                type: about:blank
+                title: Internal Server Error
+                status: 500
+                detail: The request could not be completed.
+                code: internal_error
