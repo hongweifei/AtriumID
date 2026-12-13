@@ -69,6 +69,11 @@ type SecretsConfig struct {
 	Command           string
 	CommandTimeout    time.Duration
 	StrictPermissions bool
+	VaultAddress      string
+	VaultMount        string
+	VaultPath         string
+	VaultNamespace    string
+	VaultTimeout      time.Duration
 }
 
 // OAuthConfig configures a social OAuth2 provider.
@@ -299,12 +304,31 @@ func newSecretResolver() (*secrets.Resolver, SecretsConfig, error) {
 	if err != nil {
 		return nil, SecretsConfig{}, err
 	}
+	provider := envOr("ATRIUM_SECRETS_PROVIDER", secrets.Env)
+	vaultTimeout := 10 * time.Second
+	if strings.EqualFold(provider, secrets.Vault) {
+		if vaultTimeout, err = envDuration("ATRIUM_VAULT_TIMEOUT", 10*time.Second); err != nil {
+			return nil, SecretsConfig{}, err
+		}
+		if vaultTimeout <= 0 {
+			return nil, SecretsConfig{}, errors.New("config: ATRIUM_VAULT_TIMEOUT must be positive")
+		}
+	}
 	meta := SecretsConfig{
-		Provider:          envOr("ATRIUM_SECRETS_PROVIDER", secrets.Env),
+		Provider:          provider,
 		File:              env("ATRIUM_SECRETS_FILE"),
 		Command:           env("ATRIUM_SECRETS_COMMAND"),
 		CommandTimeout:    timeout,
 		StrictPermissions: strict,
+		VaultAddress:      envOr("ATRIUM_VAULT_ADDRESS", env("VAULT_ADDR")),
+		VaultMount:        envOr("ATRIUM_VAULT_MOUNT", "secret"),
+		VaultPath:         envOr("ATRIUM_VAULT_PATH", "atrium"),
+		VaultNamespace:    envOr("ATRIUM_VAULT_NAMESPACE", env("VAULT_NAMESPACE")),
+		VaultTimeout:      vaultTimeout,
+	}
+	vaultToken := env("ATRIUM_VAULT_TOKEN")
+	if vaultToken == "" {
+		vaultToken = env("VAULT_TOKEN")
 	}
 	resolver, err := secrets.New(secrets.Options{
 		Provider:          meta.Provider,
@@ -312,6 +336,12 @@ func newSecretResolver() (*secrets.Resolver, SecretsConfig, error) {
 		Command:           meta.Command,
 		CommandTimeout:    meta.CommandTimeout,
 		StrictPermissions: meta.StrictPermissions,
+		VaultAddress:      meta.VaultAddress,
+		VaultToken:        vaultToken,
+		VaultMount:        meta.VaultMount,
+		VaultPath:         meta.VaultPath,
+		VaultNamespace:    meta.VaultNamespace,
+		VaultTimeout:      meta.VaultTimeout,
 	})
 	if err != nil {
 		return nil, SecretsConfig{}, fmt.Errorf("config: %w", err)

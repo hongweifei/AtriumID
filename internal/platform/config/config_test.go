@@ -1,6 +1,9 @@
 package config
 
 import (
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -67,5 +70,41 @@ func TestParseOrigins(t *testing.T) {
 	}
 	if _, err := parseOrigins("https://app.example.com/path"); err == nil {
 		t.Fatal("origin with path accepted")
+	}
+}
+
+func TestLoadResolvesSecretsFromVault(t *testing.T) {
+	setMinimalConfigEnv(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/kv/data/team/atrium" || r.Header.Get("X-Vault-Namespace") != "team-a" {
+			t.Errorf("vault request path=%q namespace=%q", r.URL.Path, r.Header.Get("X-Vault-Namespace"))
+		}
+		fmt.Fprint(w, `{"data":{"data":{"ATRIUM_FIELD_KEY":"from-vault","ATRIUM_SMTP_PASSWORD":"vault-mail"}}}`)
+	}))
+	defer server.Close()
+	t.Setenv("ATRIUM_SECRETS_PROVIDER", "vault")
+	t.Setenv("ATRIUM_VAULT_ADDRESS", server.URL)
+	t.Setenv("ATRIUM_VAULT_TOKEN", "test-token")
+	t.Setenv("ATRIUM_VAULT_MOUNT", "kv")
+	t.Setenv("ATRIUM_VAULT_PATH", "team/atrium")
+	t.Setenv("ATRIUM_VAULT_NAMESPACE", "team-a")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.FieldKey != "from-vault" || cfg.SMTP.Password != "vault-mail" {
+		t.Fatalf("field key=%q smtp password=%q", cfg.FieldKey, cfg.SMTP.Password)
+	}
+	if cfg.Secrets.Provider != "vault" || cfg.Secrets.VaultMount != "kv" || cfg.Secrets.VaultPath != "team/atrium" {
+		t.Fatalf("secrets meta = %#v", cfg.Secrets)
+	}
+}
+
+func TestLoadRejectsVaultWithoutAddress(t *testing.T) {
+	setMinimalConfigEnv(t)
+	t.Setenv("ATRIUM_SECRETS_PROVIDER", "vault")
+	t.Setenv("ATRIUM_VAULT_TOKEN", "test-token")
+	if _, err := Load(); err == nil {
+		t.Fatal("vault provider without address accepted")
 	}
 }

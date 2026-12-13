@@ -13,6 +13,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"regexp"
@@ -26,6 +29,7 @@ const (
 	Env     = "env"
 	File    = "file"
 	Command = "command"
+	Vault   = "vault"
 )
 
 // Logical secret names shared with the configuration loader. Providers may emit either
@@ -71,6 +75,18 @@ type Options struct {
 	// StrictPermissions rejects secret files readable or writable by group or others.
 	// It is ignored on Windows.
 	StrictPermissions bool
+	// VaultAddress is the Vault base URL, used by vault.
+	VaultAddress string
+	// VaultToken authenticates to Vault. It is never stored in Resolver or logged.
+	VaultToken string
+	// VaultMount is the KV v2 mount path; defaults to secret.
+	VaultMount string
+	// VaultPath is the KV v2 secret path; defaults to atrium.
+	VaultPath string
+	// VaultNamespace selects a Vault Enterprise namespace.
+	VaultNamespace string
+	// VaultTimeout bounds the Vault request. Defaults to 10s.
+	VaultTimeout time.Duration
 }
 
 // Resolver resolves logical secret names from the environment and, when configured, an
@@ -113,8 +129,14 @@ func New(opts Options) (*Resolver, error) {
 			return nil, err
 		}
 		return &Resolver{provider: provider, overlay: values}, nil
+	case Vault:
+		values, err := readVault(opts)
+		if err != nil {
+			return nil, err
+		}
+		return &Resolver{provider: provider, overlay: values}, nil
 	default:
-		return nil, fmt.Errorf("secrets: unknown provider %q (want env, file or command)", opts.Provider)
+		return nil, fmt.Errorf("secrets: unknown provider %q (want env, file, command or vault)", opts.Provider)
 	}
 }
 
@@ -209,6 +231,147 @@ func runCommand(command string, timeout time.Duration) (map[string]string, error
 	values, err := parsePayload(stdout.Bytes())
 	if err != nil {
 		return nil, fmt.Errorf("secrets: provider command output: %w", err)
+	}
+	return values, nil
+}
+
+// readVault reads one Vault KV v2 secret through the HTTP API and returns its data map.
+// Only the status code is reported on failure: response bodies and the token may contain
+// secrets. Redirects are not followed, so a non-200 answer always fails closed.
+func readVault(opts Options) (map[string]string, error) {
+	address, err := vaultEndpoint(opts)
+	if err != nil {
+		return nil, err
+	}
+	token := strings.TrimSpace(opts.VaultToken)
+	if token == "" {
+		return nil, errors.New("secrets: provider=vault requires ATRIUM_VAULT_TOKEN")
+	}
+	if strings.ContainsAny(token, "\r\n") {
+		return nil, errors.New("secrets: ATRIUM_VAULT_TOKEN contains a newline")
+	}
+	namespace := strings.TrimSpace(opts.VaultNamespace)
+	if strings.ContainsAny(namespace, "\r\n") {
+		return nil, errors.New("secrets: ATRIUM_VAULT_NAMESPACE contains a newline")
+	}
+	timeout := opts.VaultTimeout
+	if timeout <= 0 {
+		timeout = 10 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
+	if err != nil {
+		return nil, fmt.Errorf("secrets: build vault request: %w", err)
+	}
+	request.Header.Set("X-Vault-Token", token)
+	request.Header.Set("Accept", "application/json")
+	request.Header.Set("User-Agent", "atrium")
+	if namespace != "" {
+		request.Header.Set("X-Vault-Namespace", namespace)
+	}
+	client := &http.Client{
+		Timeout: timeout,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	response, err := client.Do(request)
+	if err != nil {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return nil, fmt.Errorf("secrets: vault request timed out after %s", timeout)
+		}
+		return nil, fmt.Errorf("secrets: vault request failed: %w", err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("secrets: vault returned HTTP %d", response.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(response.Body, maxPayloadSize+1))
+	if err != nil {
+		return nil, fmt.Errorf("secrets: read vault response: %w", err)
+	}
+	if len(body) > maxPayloadSize {
+		return nil, fmt.Errorf("secrets: vault response exceeds %d bytes", maxPayloadSize)
+	}
+	var payload struct {
+		Data *struct {
+			Data map[string]json.RawMessage `json:"data"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return nil, errors.New("secrets: invalid vault response")
+	}
+	if payload.Data == nil || payload.Data.Data == nil {
+		return nil, errors.New("secrets: vault response has no data.data object")
+	}
+	decoded := make(map[string]string, len(payload.Data.Data))
+	for name, encoded := range payload.Data.Data {
+		if len(encoded) == 0 || encoded[0] != '"' {
+			return nil, errors.New("secrets: vault response contains a non-string value")
+		}
+		var value string
+		if err := json.Unmarshal(encoded, &value); err != nil {
+			return nil, errors.New("secrets: vault response contains a non-string value")
+		}
+		decoded[name] = value
+	}
+	values, err := normalizeValues(decoded)
+	if err != nil {
+		return nil, fmt.Errorf("secrets: vault response: %w", err)
+	}
+	return values, nil
+}
+
+// vaultEndpoint builds /v1/<mount>/data/<path> on the configured address. Mount and path
+// segments are validated and escaped so a configuration value cannot change the host.
+func vaultEndpoint(opts Options) (string, error) {
+	raw := strings.TrimSpace(opts.VaultAddress)
+	if raw == "" {
+		return "", errors.New("secrets: provider=vault requires ATRIUM_VAULT_ADDRESS")
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+		return "", errors.New("secrets: ATRIUM_VAULT_ADDRESS must be an http(s) URL with a host")
+	}
+	if parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" {
+		return "", errors.New("secrets: ATRIUM_VAULT_ADDRESS must not contain credentials, query or fragment")
+	}
+	mount := strings.Trim(strings.TrimSpace(opts.VaultMount), "/")
+	if mount == "" {
+		mount = "secret"
+	}
+	if strings.Contains(mount, "/") || mount == "." || mount == ".." {
+		return "", errors.New("secrets: ATRIUM_VAULT_MOUNT must be a single path segment")
+	}
+	secretPath := strings.Trim(strings.TrimSpace(opts.VaultPath), "/")
+	if secretPath == "" {
+		secretPath = "atrium"
+	}
+	var escaped []string
+	for _, segment := range strings.Split(secretPath, "/") {
+		if segment == "" || segment == "." || segment == ".." {
+			return "", errors.New("secrets: ATRIUM_VAULT_PATH has an invalid segment")
+		}
+		escaped = append(escaped, url.PathEscape(segment))
+	}
+	base := strings.TrimRight(parsed.Scheme+"://"+parsed.Host+parsed.EscapedPath(), "/")
+	return base + "/v1/" + url.PathEscape(mount) + "/data/" + strings.Join(escaped, "/"), nil
+}
+
+// normalizeValues validates logical names and rejects provider payloads that would silently
+// overwrite another key after normalization.
+func normalizeValues(raw map[string]string) (map[string]string, error) {
+	values := make(map[string]string, len(raw))
+	for name, value := range raw {
+		key := normalizeKey(name)
+		if !keyPattern.MatchString(key) {
+			return nil, errors.New("invalid secret name")
+		}
+		if _, exists := values[key]; exists {
+			return nil, errors.New("duplicate secret name")
+		}
+		values[key] = value
 	}
 	return values, nil
 }
