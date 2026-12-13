@@ -218,6 +218,7 @@ config["matrix_authentication_service"] = {
 }
 config["app_service_config_files"] = ["/data/appservice.yaml"]
 config["enable_registration"] = False
+config["max_upload_size"] = 209715200
 with open(path, "w") as handle:
     yaml.safe_dump(config, handle)
 '

@@ -169,6 +169,30 @@ export function validateCreateRoom(input: CreateRoomInput): CreateRoomValidation
 
 export type AttachmentKind = "image" | "file" | "audio" | "video" | "unsupported";
 
+export type OutgoingMediaKind = "m.image" | "m.file" | "m.audio" | "m.video";
+
+export const MAX_ATTACHMENT_BYTES = 200 * 1024 * 1024;
+export const MAX_ATTACHMENT_LABEL = "200 MiB";
+
+export function mediaKindForMimetype(mimetype: string): OutgoingMediaKind {
+    if (mimetype.startsWith("image/")) return "m.image";
+    if (mimetype.startsWith("audio/")) return "m.audio";
+    if (mimetype.startsWith("video/")) return "m.video";
+    return "m.file";
+}
+
+export function attachmentSizeError(size: number): MessageKey | null {
+    return size > MAX_ATTACHMENT_BYTES ? "media.tooLarge" : null;
+}
+
+export type AttachmentFailureReason = "load" | "decrypt" | "unsupported";
+
+export function attachmentFailureKey(kind: AttachmentKind, reason: AttachmentFailureReason): MessageKey {
+    if (reason === "unsupported") return kind === "video" ? "media.videoUnsupported" : "media.unsupported";
+    if (reason === "decrypt") return "media.decryptFailed";
+    return "media.loadFailed";
+}
+
 export interface AttachmentPresentation {
     kind: AttachmentKind;
     filename: string;

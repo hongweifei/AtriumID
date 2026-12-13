@@ -1,6 +1,7 @@
 import { Attachment, EncryptedAttachment } from "@matrix-org/matrix-sdk-crypto-wasm";
 import type { MatrixClient } from "matrix-js-sdk";
-import type { AttachmentPresentation } from "../security";
+import type { AttachmentPresentation, OutgoingMediaKind } from "../security";
+import { mediaKindForMimetype } from "../security";
 
 function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
     const copy = new Uint8Array(bytes.length);
@@ -16,7 +17,7 @@ export class MediaDecryptionError extends Error {
 }
 
 export interface OutgoingMediaContent {
-    msgtype: "m.image" | "m.file" | "m.audio";
+    msgtype: OutgoingMediaKind;
     body: string;
     filename: string;
     url: string;
@@ -89,13 +90,8 @@ function attachmentMimetype(file: File, kind: OutgoingMediaContent["msgtype"]): 
     if (file.type.length > 0) return file.type;
     if (kind === "m.image") return "image/*";
     if (kind === "m.audio") return "audio/*";
+    if (kind === "m.video") return "video/*";
     return "application/octet-stream";
-}
-
-function messageKind(mimetype: string): OutgoingMediaContent["msgtype"] {
-    if (mimetype.startsWith("image/")) return "m.image";
-    if (mimetype.startsWith("audio/")) return "m.audio";
-    return "m.file";
 }
 
 export async function uploadAttachment(
@@ -103,7 +99,7 @@ export async function uploadAttachment(
     file: File,
     encrypt: boolean,
 ): Promise<OutgoingMediaContent> {
-    const kind = messageKind(attachmentMimetype(file, "m.file"));
+    const kind = mediaKindForMimetype(attachmentMimetype(file, "m.file"));
     if (!encrypt) {
         const upload = await client.uploadContent(file, {
             name: file.name,

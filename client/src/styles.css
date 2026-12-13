@@ -1227,6 +1227,14 @@ select {
     width: min(100%, 24rem);
 }
 
+.attachment-video {
+    display: block;
+    width: min(100%, 40rem);
+    max-height: 28rem;
+    border-radius: 0.5rem;
+    background: #000;
+}
+
 .attachment-download {
     color: var(--primary);
     text-decoration: underline;

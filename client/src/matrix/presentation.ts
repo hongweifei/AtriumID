@@ -80,16 +80,12 @@ export function presentTimeline(room: Room, myUserId: string | null, t: Translat
         const content = event.getContent();
         const attachment = presentAttachment(content, t.t("media.attachment"));
         if (attachment !== null) {
-            if (attachment.kind === "video") {
-                items.push({ ...base, kind: "unsupported", body: t.t("media.unsupported") });
-            } else {
-                items.push({
-                    ...base,
-                    kind: "text",
-                    body: attachment.filename,
-                    attachment,
-                });
-            }
+            items.push({
+                ...base,
+                kind: "text",
+                body: attachment.filename,
+                attachment,
+            });
             return;
         }
         const presented = presentMessageContent(content, t.t("room.messageUnsupported"));

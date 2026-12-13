@@ -34,9 +34,17 @@ npm run build
 ## 邀请、附件与新建会话
 
 - 邀请可直接接受或拒绝；拒绝后邀请从列表移除。
-- `m.image`、`m.audio` 与 `m.file` 通过认证媒体接口下载；加密附件由官方 `EncryptedAttachment` / `Attachment` 解密后渲染，密文不会作为文本显示。音频提供浏览器播放控件，文件提供下载。
-- 发送附件使用文件选择器；加密房间先由官方 `Attachment.encrypt` 加密后上传，失败在输入区就地显示错误。
+- `m.image`、`m.audio`、`m.video` 与 `m.file` 通过认证媒体接口下载；加密附件（含视频）由官方 `EncryptedAttachment` / `Attachment` 解密后渲染，密文不会作为文本显示。图片内联、音频与视频提供浏览器播放控件，文件提供下载。
+- 视频使用 `<video controls playsinline preload="metadata">` 播放；浏览器无法解码或加载格式时会清除播放器并显示“不支持此视频格式”，不会留下损坏播放器。
+- 发送附件使用文件选择器，图片、音频、视频与其他文件都会按 MIME 归类；加密房间先由官方 `Attachment.encrypt` 加密后上传，上传中/成功/失败都在输入区就地显示。发送成功后刷新房间列表与时间线。
+- 附件上限为 **200 MiB**（209715200 字节），超限在读取文件内容或上传前拒绝。媒体下载会完整保留为 Blob，大视频会占用相应内存；当前实现不声称流式播放。
 - “新建会话”支持名称、组织账号邀请与私密房间（创建时启用端到端加密），成功后刷新并打开新会话。
+
+## 部署限制
+
+- nginx `client_max_body_size` 为 `201m`，`setup.sh` 向 Synapse `homeserver.yaml` 写入 `max_upload_size: 209715200`；重新运行 setup 后生效。
+- Caddy 未配置请求体上限，上传大小由 nginx 与 Synapse 共同约束。
+- 浏览器实际可播放的编码取决于内核（常见为 MP4/H.264/AAC 与 WebM/VP8/VP9/Opus）；不支持时显示明确错误。
 
 ## 测试边界
 
