@@ -472,3 +472,77 @@ func TestAuditRetentionKeepsChainVerifiable(t *testing.T) {
 		t.Fatalf("idempotent prune failed: %+v %v", again, err)
 	}
 }
+
+func TestJMLEventIdempotency(t *testing.T) {
+	st := openStore(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	tenant := &store.Tenant{ID: uuid.New(), Slug: "jml-" + uuid.NewString()[:8], Name: "JML", Status: "active", CreatedAt: now, UpdatedAt: now}
+	if err := st.CreateTenant(ctx, tenant); err != nil {
+		t.Fatalf("create tenant: %v", err)
+	}
+	event := &store.JMLEvent{
+		EventID: "event-" + uuid.NewString(), TenantID: tenant.ID, EventType: "joiner",
+		OccurredAt: now, ReceivedAt: now, Payload: []byte(`{"tenant":"jml"}`),
+		Result: []byte(`{"status":"accepted"}`),
+	}
+	if fresh, err := st.RecordJMLEvent(ctx, event); err != nil || !fresh {
+		t.Fatalf("first record = %v, %v", fresh, err)
+	}
+	if fresh, err := st.RecordJMLEvent(ctx, event); err != nil || fresh {
+		t.Fatalf("retry record = %v, %v", fresh, err)
+	}
+	stored, err := st.JMLEventByID(ctx, event.EventID)
+	if err != nil {
+		t.Fatalf("read event: %v", err)
+	}
+	if stored.TenantID != tenant.ID || stored.EventType != "joiner" ||
+		string(stored.Payload) != `{"tenant": "jml"}` && string(stored.Payload) != `{"tenant":"jml"}` ||
+		string(stored.Result) != `{"status":"accepted"}` {
+		t.Fatalf("unexpected stored event: %+v", stored)
+	}
+}
+
+func TestLocalePreferences(t *testing.T) {
+	st := openStore(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	tenant := &store.Tenant{ID: uuid.New(), Slug: "locale-" + uuid.NewString()[:8], Name: "语言", Status: "active", Locale: "en-US", CreatedAt: now, UpdatedAt: now}
+	if err := st.CreateTenant(ctx, tenant); err != nil {
+		t.Fatalf("create tenant: %v", err)
+	}
+	loaded, err := st.TenantByID(ctx, tenant.ID)
+	if err != nil {
+		t.Fatalf("read tenant: %v", err)
+	}
+	if loaded.Locale != "en-US" {
+		t.Fatalf("tenant locale = %q", loaded.Locale)
+	}
+	user := &store.User{
+		ID: uuid.New(), TenantID: tenant.ID, Username: "locale-" + uuid.NewString()[:8],
+		Email: "locale@example.test", DisplayName: "Locale", Status: "active",
+		PasswordHash: "$argon2id$v=19$m=65536,t=3,p=4$c2FsdA$aGFzaA", PasswordUpdatedAt: now,
+		CreatedAt: now, UpdatedAt: now,
+	}
+	if err := st.CreateUser(ctx, user); err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+	userLocale, tenantLocale, err := st.LocalePreferences(ctx, tenant.ID, user.ID)
+	if err != nil || userLocale != "" || tenantLocale != "en-US" {
+		t.Fatalf("preferences = %q, %q, %v", userLocale, tenantLocale, err)
+	}
+	if err := st.UpdateUserLocale(ctx, user.ID, "zh-CN", now); err != nil {
+		t.Fatalf("update locale: %v", err)
+	}
+	userLocale, tenantLocale, err = st.LocalePreferences(ctx, tenant.ID, user.ID)
+	if err != nil || userLocale != "zh-CN" || tenantLocale != "en-US" {
+		t.Fatalf("preferences = %q, %q, %v", userLocale, tenantLocale, err)
+	}
+	if err := st.UpdateUserLocale(ctx, user.ID, "", now); err != nil {
+		t.Fatalf("clear locale: %v", err)
+	}
+	userLocale, _, err = st.LocalePreferences(ctx, tenant.ID, user.ID)
+	if err != nil || userLocale != "" {
+		t.Fatalf("cleared preference = %q, %v", userLocale, err)
+	}
+}

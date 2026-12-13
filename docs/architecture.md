@@ -184,8 +184,34 @@ Token、UserInfo、Revocation 与 Introspection 端点支持跨域请求，但�
 
 ## 租户品牌
 
-租户可以在管理后台“品牌”页面设置品牌名称、品牌色、Logo 图片与支持邮箱。登录页从当前授权请求所属租户读取这些字段，因此同一部署的不同租户拥有各自的登录品牌；OIDC issuer 仍由部署域名统一提供。品牌色必须是 `#rrggbb`，Logo 由管理页面上传，支持 PNG、JPEG、WebP 与 GIF；服务端按最长边 512 像素自动缩放并压缩，最终存储为不超过 256 KiB 的 data URI。
+租户可以在管理后台“品牌”页面设置品牌名称、品牌色、Logo 图片、支持邮箱与默认语言。登录页从当前授权请求所属租户读取这些字段，因此同一部署的不同租户拥有各自的登录品牌；OIDC issuer 仍由部署域名统一提供。品牌色必须是 `#rrggbb`，Logo 由管理页面上传，支持 PNG、JPEG、WebP 与 GIF；服务端按最长边 512 像素自动缩放并压缩，最终存储为不超过 256 KiB 的 data URI。
 
 ## 国际化
 
-界面语言优先读取 `atrium_locale` Cookie，其次匹配浏览器 `Accept-Language`，最后使用 `ATRIUM_DEFAULT_LOCALE`；支持 `zh-CN` 与 `en-US`。管理后台、登录页、自助服务、安装界面与交易邮件共用 `internal/platform/i18n` 的消息目录；模板通过 `T`、`Tf` 与 `TN` 输出本地化文本，API 问题响应在写入时按当前请求语言翻译。语言切换使用 `?lang=` 参数并由中间件写入 Cookie。
+界面语言按以下顺序解析：请求参数 `?lang=`、`atrium_locale` Cookie、已登录账号的语言偏好、租户默认语言、浏览器 `Accept-Language`，最后使用 `ATRIUM_DEFAULT_LOCALE`；支持 `zh-CN` 与 `en-US`。账号在自助服务中设置的语言写入 `app_user.locale`，租户默认语言写入 `app_tenant.locale` 并在管理后台“品牌”页面维护；修改后同时写入 Cookie，未登录页与未设置偏好的账号使用租户默认语言。管理后台、登录页、自助服务、安装界面与交易邮件共用 `internal/platform/i18n` 的消息目录；模板通过 `T`、`Tf` 与 `TN` 输出本地化文本，API 问题响应在写入时按当前请求语言翻译。语言切换使用 `?lang=` 参数并由中间件写入 Cookie。
+
+## JML 入站
+
+HR 或 IdP 通过 `POST /jml/events` 推送结构化的入职（joiner）、转岗（mover）与离职（leaver）事件。该路由只使用 HMAC-SHA256 认证，不要求管理令牌。请求使用 `ATRIUM_JML_SECRET` 计算 HMAC-SHA256：请求头 `X-Atrium-JML-Timestamp` 为 Unix 秒或 RFC3339 时间，`X-Atrium-JML-Signature` 为 `hex(HMAC-SHA256(secret, timestamp + "\n" + body))`；时间戳超出 `ATRIUM_JML_REPLAY_WINDOW`（默认 5 分钟）的请求被拒绝。事件正文为：
+
+```json
+{
+  "event_id": "hr-2026-000123",
+  "event_type": "joiner",
+  "occurred_at": "2026-12-13T08:00:00Z",
+  "tenant": "acme",
+  "user": {
+    "id": "可选，mover/leaver 可按 id、username 或 email 定位",
+    "username": "alice",
+    "email": "alice@acme.test",
+    "display_name": "Alice",
+    "locale": "zh-CN"
+  },
+  "org_units": ["engineering"],
+  "groups": ["staff"],
+  "primary_org_unit": "engineering",
+  "reason": "离职原因"
+}
+```
+
+`event_id`、`event_type`、`occurred_at` 与 `tenant` 必填；joiner 还必须提供 `user.username` 与 `user.email`。joiner 创建 `active` 账号并写入随机初始口令（需通过自助服务重置），mover 以请求中的组织单元与用户组替换现有成员关系，leaver 在同一条事务中禁用账号、撤销会话与刷新令牌。`jml_event` 以 `event_id` 为主键记录处理结果，重试返回 `duplicate` 而不会重复副作用；接受、重复与拒绝事件都写入审计链。

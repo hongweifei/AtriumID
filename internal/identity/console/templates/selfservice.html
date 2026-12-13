@@ -24,6 +24,24 @@
       <div><h1>{{.DisplayName}}</h1><p>{{.Email}} · {{Tf "密码最近更新于 %s" (timefmt .PasswordChanged)}}</p></div>
     </div>
     <div id="status" class="notice hidden" role="status"></div>
+    {{if .Notice}}<div class="notice">{{.Notice}}</div>{{end}}
+
+    <section class="panel">
+      <div class="panel-head"><h2>{{T "界面语言"}}</h2><span class="muted">{{T "账号偏好"}}</span></div>
+      <div class="panel-body">
+        <form method="post" action="/self-service/locale">
+          <input type="hidden" name="csrf" value="{{.CSRF}}">
+          <label class="field"><span>{{T "界面语言"}}</span>
+            <select name="locale">
+              <option value="" {{if not .LocalePreference}}selected{{end}}>{{T "跟随租户默认与浏览器"}}</option>
+              {{range .Locales}}<option value="{{.Code}}" {{if eq .Code $.LocalePreference}}selected{{end}}>{{.Name}}</option>{{end}}
+            </select>
+          </label>
+          <p class="muted-block">{{T "保存后立即生效，并优先于浏览器语言。"}}</p>
+          <button class="btn primary" type="submit">{{T "保存语言"}}</button>
+        </form>
+      </div>
+    </section>
 
     <section class="cards">
       <div class="stat"><div class="stat-label">{{T "动态验证码"}}</div><div class="stat-value">{{if .TOTPEnabled}}{{T "已启用"}}{{else}}{{T "未启用"}}{{end}}</div><div class="stat-note">{{T "TOTP 第二因素"}}</div></div>

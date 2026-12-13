@@ -116,7 +116,7 @@ func New(cfg *config.Config, log *slog.Logger, st *store.Store) (*Server, error)
 	if err != nil {
 		return nil, fmt.Errorf("server: 外部登录：%w", err)
 	}
-	return &Server{
+	srv := &Server{
 		cfg:       cfg,
 		log:       log,
 		st:        st,
@@ -134,7 +134,9 @@ func New(cfg *config.Config, log *slog.Logger, st *store.Store) (*Server, error)
 		mailer:    mailer,
 		upstreams: upstreams,
 		i18n:      i18n.Handler{Bundle: bundle, Default: cfg.DefaultLocale, CookieName: i18n.CookieName},
-	}, nil
+	}
+	srv.i18n.Preferences = srv.localePreferences
+	return srv, nil
 }
 
 // RestartRequested closes when a configuration change requires a process restart.
@@ -182,6 +184,8 @@ func (s *Server) Handler() http.Handler {
 	r.Post("/consent", s.consentSubmit)
 
 	r.Handle("/console/assets/*", s.console.Assets())
+
+	r.Post("/jml/events", s.jmlIngest)
 
 	r.Route("/console", func(cr chi.Router) {
 		cr.Get("/login", s.consoleLoginPage)
@@ -255,6 +259,7 @@ func (s *Server) Handler() http.Handler {
 	r.Route("/self-service", func(r chi.Router) {
 		r.Use(s.sessionOnly)
 		r.Get("/", s.selfServicePage)
+		r.Post("/locale", s.selfServiceLocale)
 		r.Get("/login-history", s.selfServiceLoginHistory)
 		r.Post("/password", s.selfServicePassword)
 		r.Get("/mfa", s.selfServiceMFAStatus)

@@ -11,11 +11,14 @@ import (
 	"github.com/atrium-platform/atrium/internal/identity/policy"
 )
 
-const tenantColumns = `id, slug, name, status, brand_name, brand_color, logo_data, support_email, created_at, updated_at`
+const tenantColumns = `id, slug, name, status, brand_name, brand_color, logo_data, support_email, locale, created_at, updated_at`
+
+// DefaultLocale is the tenant fallback when no explicit preference exists.
+const DefaultLocale = "zh-CN"
 
 func scanTenant(row pgx.Row) (*Tenant, error) {
 	var t Tenant
-	if err := row.Scan(&t.ID, &t.Slug, &t.Name, &t.Status, &t.BrandName, &t.BrandColor, &t.LogoData, &t.SupportEmail, &t.CreatedAt, &t.UpdatedAt); err != nil {
+	if err := row.Scan(&t.ID, &t.Slug, &t.Name, &t.Status, &t.BrandName, &t.BrandColor, &t.LogoData, &t.SupportEmail, &t.Locale, &t.CreatedAt, &t.UpdatedAt); err != nil {
 		return nil, notFound(err)
 	}
 	return &t, nil
@@ -23,9 +26,12 @@ func scanTenant(row pgx.Row) (*Tenant, error) {
 
 // CreateTenant inserts a tenant.
 func (s *Store) CreateTenant(ctx context.Context, t *Tenant) error {
+	if t.Locale == "" {
+		t.Locale = DefaultLocale
+	}
 	_, err := s.q().Exec(ctx,
-		`INSERT INTO app_tenant (id, slug, name, status, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6)`,
-		t.ID, t.Slug, t.Name, t.Status, t.CreatedAt, t.UpdatedAt)
+		`INSERT INTO app_tenant (id, slug, name, status, locale, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+		t.ID, t.Slug, t.Name, t.Status, t.Locale, t.CreatedAt, t.UpdatedAt)
 	if err != nil {
 		return fmt.Errorf("store: create tenant: %w", err)
 	}
@@ -37,12 +43,12 @@ func (s *Store) TenantBySlug(ctx context.Context, slug string) (*Tenant, error) 
 	return scanTenant(s.q().QueryRow(ctx, `SELECT `+tenantColumns+` FROM app_tenant WHERE slug = $1`, slug))
 }
 
-// UpdateTenantBranding stores the tenant-specific login branding.
-func (s *Store) UpdateTenantBranding(ctx context.Context, id uuid.UUID, brandName, brandColor, logoData, supportEmail string, at time.Time) error {
+// UpdateTenantBranding stores the tenant-specific login branding and default language.
+func (s *Store) UpdateTenantBranding(ctx context.Context, id uuid.UUID, brandName, brandColor, logoData, supportEmail, locale string, at time.Time) error {
 	tag, err := s.q().Exec(ctx, `
 		UPDATE app_tenant SET brand_name = $2, brand_color = $3, logo_data = $4,
-			support_email = $5, updated_at = $6 WHERE id = $1`,
-		id, brandName, brandColor, logoData, supportEmail, at)
+			support_email = $5, locale = $6, updated_at = $7 WHERE id = $1`,
+		id, brandName, brandColor, logoData, supportEmail, locale, at)
 	if err != nil {
 		return fmt.Errorf("store: update tenant branding: %w", err)
 	}
@@ -216,6 +222,19 @@ func (s *Store) RemoveGroupMember(ctx context.Context, groupID, userID uuid.UUID
 	return tag.RowsAffected() == 1, nil
 }
 
+// ReplaceGroupMembers implements a mover event: the set becomes exactly ids.
+func (s *Store) ReplaceGroupMembers(ctx context.Context, userID uuid.UUID, ids []uuid.UUID, at time.Time) error {
+	if _, err := s.q().Exec(ctx, `DELETE FROM group_member WHERE user_id = $1`, userID); err != nil {
+		return fmt.Errorf("store: clear group memberships: %w", err)
+	}
+	for _, id := range ids {
+		if _, err := s.AddGroupMember(ctx, id, userID, at); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // GroupsForUser lists membership groups of a user.
 func (s *Store) GroupsForUser(ctx context.Context, userID uuid.UUID) ([]Group, error) {
 	rows, err := s.q().Query(ctx,
@@ -237,26 +256,34 @@ func (s *Store) GroupsForUser(ctx context.Context, userID uuid.UUID) ([]Group, e
 	return out, rows.Err()
 }
 
-const userColumns = `id, tenant_id, username, email, display_name, status, password_hash,
+const userColumns = `id, tenant_id, username, email, display_name, locale, status, password_hash,
 	password_updated_at, failed_attempts, locked_until, created_at, updated_at,
 	disabled_at, archived_at, purge_after`
 
 func scanUser(row pgx.Row) (*User, error) {
 	var u User
-	err := row.Scan(&u.ID, &u.TenantID, &u.Username, &u.Email, &u.DisplayName, &u.Status, &u.PasswordHash,
+	var locale *string
+	err := row.Scan(&u.ID, &u.TenantID, &u.Username, &u.Email, &u.DisplayName, &locale, &u.Status, &u.PasswordHash,
 		&u.PasswordUpdatedAt, &u.FailedAttempts, &u.LockedUntil, &u.CreatedAt, &u.UpdatedAt,
 		&u.DisabledAt, &u.ArchivedAt, &u.PurgeAfter)
 	if err != nil {
 		return nil, notFound(err)
+	}
+	if locale != nil {
+		u.Locale = *locale
 	}
 	return &u, nil
 }
 
 // CreateUser inserts an account.
 func (s *Store) CreateUser(ctx context.Context, u *User) error {
+	var locale *string
+	if u.Locale != "" {
+		locale = &u.Locale
+	}
 	_, err := s.q().Exec(ctx,
-		`INSERT INTO app_user (`+userColumns+`) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
-		u.ID, u.TenantID, u.Username, u.Email, u.DisplayName, u.Status, u.PasswordHash,
+		`INSERT INTO app_user (`+userColumns+`) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
+		u.ID, u.TenantID, u.Username, u.Email, u.DisplayName, locale, u.Status, u.PasswordHash,
 		u.PasswordUpdatedAt, u.FailedAttempts, u.LockedUntil, u.CreatedAt, u.UpdatedAt,
 		u.DisabledAt, u.ArchivedAt, u.PurgeAfter)
 	if err != nil {
@@ -285,6 +312,39 @@ func (s *Store) UserByUsername(ctx context.Context, tenantID uuid.UUID, username
 func (s *Store) UserByEmail(ctx context.Context, tenantID uuid.UUID, email string) (*User, error) {
 	return scanUser(s.q().QueryRow(ctx,
 		`SELECT `+userColumns+` FROM app_user WHERE tenant_id = $1 AND lower(email) = lower($2)`, tenantID, email))
+}
+
+// UpdateUserLocale stores the account language preference; an empty value clears it.
+func (s *Store) UpdateUserLocale(ctx context.Context, id uuid.UUID, locale string, at time.Time) error {
+	var value *string
+	if locale != "" {
+		value = &locale
+	}
+	tag, err := s.q().Exec(ctx,
+		`UPDATE app_user SET locale = $2, updated_at = $3 WHERE id = $1`, id, value, at)
+	if err != nil {
+		return fmt.Errorf("store: update user locale: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// LocalePreferences resolves the signed-in user's language and the tenant fallback in one round trip.
+func (s *Store) LocalePreferences(ctx context.Context, tenantID, userID uuid.UUID) (userLocale, tenantLocale string, err error) {
+	var user *string
+	err = s.q().QueryRow(ctx,
+		`SELECT u.locale, t.locale FROM app_user u
+		   JOIN app_tenant t ON t.id = u.tenant_id
+		  WHERE u.id = $1 AND u.tenant_id = $2`, userID, tenantID).Scan(&user, &tenantLocale)
+	if err != nil {
+		return "", "", notFound(err)
+	}
+	if user != nil {
+		userLocale = *user
+	}
+	return userLocale, tenantLocale, nil
 }
 
 // UpdateUserProfile rewrites display name and email.

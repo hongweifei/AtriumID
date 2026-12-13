@@ -21,6 +21,8 @@ type consoleBrandingData struct {
 	BrandColor   string
 	LogoData     string
 	SupportEmail string
+	TenantLocale string
+	Locales      []i18n.Locale
 }
 
 func (s *Server) consoleBranding(w http.ResponseWriter, r *http.Request) {
@@ -34,6 +36,7 @@ func (s *Server) consoleBranding(w http.ResponseWriter, r *http.Request) {
 	s.renderConsole(w, http.StatusOK, "console_branding", consoleBrandingData{
 		consoleView: view, BrandName: state.Tenant.BrandName, BrandColor: state.Tenant.BrandColor,
 		LogoData: state.Tenant.LogoData, SupportEmail: state.Tenant.SupportEmail,
+		TenantLocale: state.Tenant.Locale, Locales: s.supportedLocales(),
 	})
 }
 
@@ -79,6 +82,11 @@ func (s *Server) consoleBrandingSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	supportEmail := strings.TrimSpace(r.PostFormValue("support_email"))
+	locale := strings.TrimSpace(r.PostFormValue("locale"))
+	if !s.i18n.Bundle.Supports(locale) {
+		s.consoleForbidden(w, r, "默认语言无效")
+		return
+	}
 	if brandName == "" || len(brandName) > 80 {
 		s.consoleForbidden(w, r, "品牌名称不能为空且不能超过 80 个字符")
 		return
@@ -93,7 +101,7 @@ func (s *Server) consoleBrandingSave(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if err := s.st.UpdateTenantBranding(ctx, state.Tenant.ID, brandName, brandColor, logoData, supportEmail, s.now().UTC()); err != nil {
+	if err := s.st.UpdateTenantBranding(ctx, state.Tenant.ID, brandName, brandColor, logoData, supportEmail, locale, s.now().UTC()); err != nil {
 		platform.InternalError(w, r, s.log, err)
 		return
 	}

@@ -639,7 +639,7 @@ func (s *Server) adminListUsers(w http.ResponseWriter, r *http.Request) {
 	for _, user := range users {
 		out = append(out, map[string]any{
 			"id": user.ID, "tenant_id": user.TenantID, "username": user.Username,
-			"email": user.Email, "display_name": user.DisplayName, "status": user.Status,
+			"email": user.Email, "display_name": user.DisplayName, "locale": user.Locale, "status": user.Status,
 			"created_at": user.CreatedAt, "updated_at": user.UpdatedAt,
 			"disabled_at": user.DisabledAt, "archived_at": user.ArchivedAt,
 			"locked_until": user.LockedUntil,
@@ -695,7 +695,7 @@ func (s *Server) adminGetUser(w http.ResponseWriter, r *http.Request) {
 	platform.WriteJSON(w, http.StatusOK, map[string]any{
 		"user": map[string]any{
 			"id": user.ID, "tenant_id": user.TenantID, "username": user.Username, "email": user.Email,
-			"display_name": user.DisplayName, "status": user.Status,
+			"display_name": user.DisplayName, "locale": user.Locale, "status": user.Status,
 			"password_updated_at": user.PasswordUpdatedAt, "created_at": user.CreatedAt,
 			"updated_at": user.UpdatedAt, "disabled_at": user.DisabledAt,
 			"archived_at": user.ArchivedAt, "purge_after": user.PurgeAfter,

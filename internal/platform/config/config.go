@@ -30,6 +30,8 @@ type Config struct {
 	LogLevel              string
 	LogFile               string
 	DefaultLocale         string
+	JMLSecret             string
+	JMLReplayWindow       time.Duration
 	EnvFile               string
 	TrustedProxies        []netip.Prefix
 	CORSOrigins           []string
@@ -250,6 +252,7 @@ func Load() (*Config, error) {
 		LogLevel:         envOr("ATRIUM_LOG_LEVEL", "info"),
 		LogFile:          env("ATRIUM_LOG_FILE"),
 		DefaultLocale:    envOr("ATRIUM_DEFAULT_LOCALE", "zh-CN"),
+		JMLSecret:        env("ATRIUM_JML_SECRET"),
 		EnvFile:          env("ATRIUM_ENV_FILE"),
 	}
 	var err error
@@ -424,6 +427,12 @@ func Load() (*Config, error) {
 	cfg.Alert.WebhookSecret = env("ATRIUM_ALERT_WEBHOOK_SECRET")
 	if cfg.Alert.Timeout, err = envDuration("ATRIUM_ALERT_TIMEOUT", 5*time.Second); err != nil {
 		return nil, err
+	}
+	if cfg.JMLReplayWindow, err = envDuration("ATRIUM_JML_REPLAY_WINDOW", 5*time.Minute); err != nil {
+		return nil, err
+	}
+	if cfg.JMLReplayWindow <= 0 {
+		return nil, errors.New("config: ATRIUM_JML_REPLAY_WINDOW must be positive")
 	}
 	if cfg.Session.IdleTTL <= 0 || cfg.Session.AbsoluteTTL <= 0 || cfg.Token.AccessTTL <= 0 {
 		return nil, errors.New("config: session and token lifetimes must be positive")

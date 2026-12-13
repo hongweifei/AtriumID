@@ -116,7 +116,7 @@ func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
 		platform.InternalError(w, r, s.log, err)
 		return
 	}
-	localizer := i18n.FromContext(r.Context())
+	localizer := s.localizerForTenant(r, tenant.Locale)
 	s.render(w, http.StatusOK, "login", pageData{
 		Locale:           localizer.Locale(),
 		Title:            localizer.T("登录"),
@@ -182,7 +182,7 @@ func (s *Server) loginSubmit(w http.ResponseWriter, r *http.Request) {
 	username := strings.TrimSpace(r.PostFormValue("username"))
 	password := r.PostFormValue("password")
 	otp := strings.TrimSpace(r.PostFormValue("otp"))
-	localizer := i18n.FromContext(ctx)
+	localizer := s.localizerForTenant(r, tenant.Locale)
 	view := pageData{
 		Locale:           localizer.Locale(),
 		Title:            localizer.T("登录"),
