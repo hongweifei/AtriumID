@@ -125,7 +125,7 @@ func (m *WindowsManager) install(ctx context.Context, current *job, a Answers, a
 		filepath.Join(dataDir, "matrix"),
 	} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
-			return nil, fmt.Errorf("创建目录 %s 失败：%w", dir, err)
+			return nil, fmt.Errorf("创建目录失败：%s：%w", dir, err)
 		}
 	}
 
@@ -217,7 +217,9 @@ func (m *WindowsManager) install(ctx context.Context, current *job, a Answers, a
 		AppServicePath:       appServicePath,
 		BootstrapPath:        filepath.Join(dataDir, "bootstrap.json"),
 		NextSteps: []string{
-			"服务名称：" + identityServiceName + "（Matrix 模式另有 " + syncServiceName + "），可用 services.msc 或 sc.exe 管理。",
+			"服务名称：" + identityServiceName,
+			"Matrix 模式服务：" + syncServiceName,
+			"可用 services.msc 或 sc.exe 管理。",
 			"日志目录：" + logDir,
 		},
 	}
@@ -248,7 +250,7 @@ func (m *WindowsManager) prepareSecrets(current *job, a Answers, dataDir string,
 			return secrets, fmt.Errorf("生成自签名证书失败：%w", err)
 		}
 		if generated {
-			current.appendLine("已为 " + a.Domain + " 生成自签名证书。")
+			current.appendLine("已为域名生成自签名证书：" + a.Domain)
 		}
 	case TLSUpload:
 		if err := writeTLSFiles(dataDir, a.TLSCertPEM, a.TLSKeyPEM); err != nil {
@@ -332,14 +334,14 @@ func (m *WindowsManager) ensureService(ctx context.Context, name, display, exe, 
 	binPath := fmt.Sprintf("\"%s\" --env-file \"%s\"", exe, envPath)
 	if _, err := m.queryStatus(ctx, name); err == nil {
 		if _, err := m.runCommand(ctx, "sc.exe", "config", name, "binPath=", binPath, "start=", "auto"); err != nil {
-			return fmt.Errorf("更新服务 %s 失败：%w", name, err)
+			return fmt.Errorf("更新服务失败：%s：%w", name, err)
 		}
 		_, _ = m.runCommand(ctx, "sc.exe", "description", name, display)
 		_, _ = m.runCommand(ctx, "sc.exe", "failure", name, "reset=", "86400", "actions=", "restart/5000/restart/10000/restart/30000")
 		return nil
 	}
 	if _, err := m.runCommand(ctx, "sc.exe", "create", name, "binPath=", binPath, "start=", "auto", "DisplayName=", display, "obj=", "LocalSystem"); err != nil {
-		return fmt.Errorf("创建服务 %s 失败：%w", name, err)
+		return fmt.Errorf("创建服务失败：%s：%w", name, err)
 	}
 	_, _ = m.runCommand(ctx, "sc.exe", "description", name, display)
 	_, _ = m.runCommand(ctx, "sc.exe", "failure", name, "reset=", "86400", "actions=", "restart/5000/restart/10000/restart/30000")
@@ -367,7 +369,7 @@ func (m *WindowsManager) stopServiceIfPresent(ctx context.Context, name string) 
 		case <-time.After(time.Second):
 		}
 	}
-	return fmt.Errorf("服务 %s 未能停止", name)
+	return fmt.Errorf("停止服务失败：%s", name)
 }
 
 func (m *WindowsManager) startService(ctx context.Context, name string) error {
@@ -375,7 +377,7 @@ func (m *WindowsManager) startService(ctx context.Context, name string) error {
 		return nil
 	}
 	if _, err := m.runCommand(ctx, "sc.exe", "start", name); err != nil {
-		return fmt.Errorf("启动服务 %s 失败：%w", name, err)
+		return fmt.Errorf("启动服务失败：%s：%w", name, err)
 	}
 	return nil
 }
@@ -481,7 +483,7 @@ func checkHealth(ctx context.Context, url string) error {
 			if response.StatusCode == http.StatusOK {
 				return nil
 			}
-			lastErr = fmt.Errorf("状态码 %d", response.StatusCode)
+			lastErr = fmt.Errorf("状态码：%d", response.StatusCode)
 		} else {
 			lastErr = err
 		}

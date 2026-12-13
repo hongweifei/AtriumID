@@ -104,7 +104,7 @@ func (m *SetupManager) install(ctx context.Context, current *job, a Answers, adm
 		filepath.Join(dataDir, "archiver"),
 	} {
 		if err := os.MkdirAll(dir, 0o750); err != nil {
-			return nil, fmt.Errorf("创建目录 %s 失败：%w", dir, err)
+			return nil, fmt.Errorf("创建目录失败：%s：%w", dir, err)
 		}
 	}
 	existing, _ := ReadEnvFile(m.options.EnvFile)
@@ -270,7 +270,7 @@ func (m *SetupManager) activateComponents(ctx context.Context, current *job, a A
 		}
 		for _, name := range names {
 			if _, err := executeCommand(ctx, "sc.exe", "start", name); err != nil {
-				return fmt.Errorf("启动服务 %s 失败：%w", name, err)
+				return fmt.Errorf("启动服务失败：%s：%w", name, err)
 			}
 		}
 		return nil

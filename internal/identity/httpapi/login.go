@@ -268,6 +268,7 @@ func (s *Server) loginSubmit(w http.ResponseWriter, r *http.Request) {
 		Country:   s.country(r),
 		DeviceID:  deviceID,
 		UserAgent: r.UserAgent(),
+		Locale:    i18n.FromContext(ctx).Locale(),
 	}
 	device, err := s.detect.RecordSuccess(ctx, observation)
 	if err != nil {
@@ -396,6 +397,7 @@ func (s *Server) recordLoginFailure(ctx context.Context, r *http.Request, reques
 		Username: username,
 		IP:       s.clientIP(r),
 		Country:  s.country(r),
+		Locale:   i18n.FromContext(ctx).Locale(),
 	}
 	if err := s.detect.RecordFailure(ctx, observation, "password"); err != nil {
 		s.log.ErrorContext(ctx, "detection record failed", "error", err)

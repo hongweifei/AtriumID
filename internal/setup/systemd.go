@@ -121,7 +121,7 @@ func (m *SystemdManager) install(ctx context.Context, current *job, a Answers, a
 		filepath.Join(dataDir, "archiver"),
 	} {
 		if err := os.MkdirAll(dir, 0o750); err != nil {
-			return nil, fmt.Errorf("创建目录 %s 失败：%w", dir, err)
+			return nil, fmt.Errorf("创建目录失败：%s：%w", dir, err)
 		}
 	}
 
@@ -210,7 +210,7 @@ func (m *SystemdManager) install(ctx context.Context, current *job, a Answers, a
 	for _, unit := range units {
 		path := filepath.Join(m.unitDir, unit.name+".service")
 		if err := os.WriteFile(path, []byte(unitFile(unit.description, unit.exe, envPath, dataDir)), 0o644); err != nil {
-			return nil, fmt.Errorf("写入单元 %s 失败：%w", path, err)
+			return nil, fmt.Errorf("写入单元失败：%s：%w", path, err)
 		}
 	}
 	if _, err := m.runCommand(ctx, "systemctl", "daemon-reload"); err != nil {
@@ -218,7 +218,7 @@ func (m *SystemdManager) install(ctx context.Context, current *job, a Answers, a
 	}
 	for _, unit := range units {
 		if _, err := m.runCommand(ctx, "systemctl", "enable", "--now", unit.name+".service"); err != nil {
-			return nil, fmt.Errorf("启用服务 %s 失败：%w", unit.name, err)
+			return nil, fmt.Errorf("启用服务失败：%s：%w", unit.name, err)
 		}
 	}
 	current.appendLine("等待账号服务器响应健康检查…")
@@ -245,7 +245,8 @@ func (m *SystemdManager) install(ctx context.Context, current *job, a Answers, a
 		AppServicePath:       appServicePath,
 		BootstrapPath:        filepath.Join(dataDir, "bootstrap.json"),
 		NextSteps: []string{
-			"服务已启用：" + identityUnit + ".service" + matrixServices(a) + "；日志使用 journalctl -u <服务名> 查看。",
+			"服务已启用：" + identityUnit + ".service" + matrixServices(a),
+			"日志使用 journalctl -u <服务名> 查看。",
 			"配置文件：" + envPath,
 			"数据目录：" + dataDir,
 		},
@@ -283,7 +284,7 @@ func applyTLS(current *job, a Answers, dataDir string) error {
 			return fmt.Errorf("生成自签名证书失败：%w", err)
 		}
 		if generated {
-			current.appendLine("已为 " + a.Domain + " 生成自签名证书。")
+			current.appendLine("已为域名生成自签名证书：" + a.Domain)
 		}
 	case TLSUpload:
 		if err := writeTLSFiles(dataDir, a.TLSCertPEM, a.TLSKeyPEM); err != nil {
@@ -452,7 +453,7 @@ func (m *SystemdManager) applyOwnership(ctx context.Context, dataDir, envPath st
 	}
 	for _, step := range steps {
 		if _, err := m.runCommand(ctx, step[0], step[1:]...); err != nil {
-			return fmt.Errorf("%s 失败：%w", strings.Join(step, " "), err)
+			return fmt.Errorf("执行失败：%s：%w", strings.Join(step, " "), err)
 		}
 	}
 	return nil
@@ -500,7 +501,7 @@ func (m *SystemdManager) stopUnit(ctx context.Context, name string) error {
 		case <-time.After(500 * time.Millisecond):
 		}
 	}
-	return fmt.Errorf("服务 %s 未能停止", name)
+	return fmt.Errorf("停止服务失败：%s", name)
 }
 
 func (m *SystemdManager) allowFirewall(ctx context.Context) error {

@@ -57,6 +57,7 @@ func New(bundle *i18n.Bundle) (*Renderer, error) {
 			"uuidstring":    uuidString,
 			"statusTone":    statusTone,
 			"statusName":    func(value string) string { return statusName(localizer, value) },
+			"actionName":    func(value string) string { return actionName(localizer, value) },
 			"modeName":      func(value string) string { return modeName(localizer, value) },
 			"scopeKindName": func(value string) string { return scopeKindName(localizer, value) },
 			"initial":       initial,
@@ -178,6 +179,74 @@ func statusName(localizer *i18n.Localizer, value string) string {
 		"failure": "失败", "error": "错误", "denied": "拒绝",
 		"revoked": "已撤销", "created": "已创建", "provisioning": "开通中",
 		"failed": "失败", "running": "进行中", "cancelled": "已取消",
+	}
+	if label, ok := labels[value]; ok {
+		return localizer.T(label)
+	}
+	return value
+}
+
+// actionName gives the console a human label for the known audit vocabulary.
+// Unknown codes stay raw so operators can still filter by them.
+func actionName(localizer *i18n.Localizer, value string) string {
+	labels := map[string]string{
+		"auth.login.success":                "登录成功",
+		"auth.login.failure":                "登录失败",
+		"auth.login.denied":                 "登录被拒绝",
+		"auth.login.webauthn":               "通行密钥登录",
+		"auth.session.revoked":              "撤销会话",
+		"console.login.success":             "管理后台登录",
+		"console.login.failure":             "管理后台登录失败",
+		"console.login.denied":              "管理后台登录被拒绝",
+		"collab.space.created":              "创建协作空间",
+		"collab.space.updated":              "更新协作空间",
+		"deployment.settings.updated":       "更新部署设置",
+		"deployment.settings.rolled_back":   "回滚部署设置",
+		"directory.group.created":           "用户组创建",
+		"directory.group.member_changed":    "变更组成员",
+		"directory.org_unit.created":        "组织单元创建",
+		"identity.email.verified":           "验证邮箱",
+		"identity.password.reset":           "密码重置",
+		"identity.registration.requested":   "申请注册",
+		"identity.role.assigned":            "角色分配",
+		"identity.role.created":             "角色创建",
+		"identity.role.deleted":             "角色删除",
+		"identity.role.permissions_changed": "变更角色权限",
+		"identity.role.revoked":             "撤销角色",
+		"identity.role.updated":             "更新角色",
+		"identity.user.created":             "用户创建",
+		"identity.user.moved":               "调整用户组织",
+		"jml.event.accepted":                "接受 JML 事件",
+		"jml.event.duplicate":               "重复 JML 事件",
+		"jml.event.rejected":                "拒绝 JML 事件",
+		"mfa.totp.enrolled":                 "动态验证码绑定",
+		"mfa.totp.removed":                  "动态验证码解绑",
+		"mfa.recovery_codes.regenerated":    "恢复码重新生成",
+		"mfa.webauthn.registered":           "注册通行密钥",
+		"mfa.webauthn.removed":              "删除通行密钥",
+		"oauth.authorize.code_issued":       "签发授权码",
+		"oauth.authorize.code_replayed":     "授权码重放",
+		"oauth.refresh.reuse_detected":      "刷新令牌重放",
+		"oauth.token.code_exchanged":        "兑换授权码",
+		"oauth.token.refreshed":             "刷新令牌",
+		"oauth.token.revoked":               "撤销令牌",
+		"oidc.client.created":               "创建 OIDC 客户端",
+		"oidc.client.deleted":               "删除 OIDC 客户端",
+		"policy.e2ee.changed":               "变更加密策略",
+		"policy.mfa.changed":                "变更多因素策略",
+		"selfservice.locale.changed":        "修改语言偏好",
+		"selfservice.password.changed":      "密码修改",
+		"selfservice.recovery.requested":    "申请恢复",
+		"tenant.branding.updated":           "更新品牌设置",
+		"tenant.created":                    "创建租户",
+		"user.activated":                    "激活用户",
+		"user.archived":                     "归档用户",
+		"user.disabled":                     "禁用用户",
+		"matrix.user.provisioned":           "同步用户到 Matrix",
+		"matrix.user.deactivated":           "从 Matrix 停用用户",
+		"matrix.space.provisioned":          "同步空间到 Matrix",
+		"matrix.space.power_levels":         "更新空间权限",
+		"matrix.space.rejected":             "拒绝同步空间",
 	}
 	if label, ok := labels[value]; ok {
 		return localizer.T(label)

@@ -17,7 +17,7 @@
       <table>
         <thead><tr><th>{{T "时间"}}</th><th>{{T "操作"}}</th><th>{{T "操作者"}}</th><th>{{T "结果"}}</th></tr></thead>
         <tbody>
-        {{range .Recent}}<tr><td class="muted">{{timefmt .OccurredAt}}</td><td>{{.Action}}</td><td class="mono">{{.ActorID}}</td><td><span class="badge {{statusTone .Outcome}}">{{statusName .Outcome}}</span></td></tr>
+        {{range .Recent}}<tr><td class="muted">{{timefmt .OccurredAt}}</td><td><span title="{{.Action}}">{{actionName .Action}}</span></td><td class="mono">{{.ActorID}}</td><td><span class="badge {{statusTone .Outcome}}">{{statusName .Outcome}}</span></td></tr>
         {{else}}<tr><td colspan="4" class="empty">{{T "暂无审计记录"}}</td></tr>{{end}}
         </tbody>
       </table>

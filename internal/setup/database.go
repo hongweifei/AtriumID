@@ -33,7 +33,7 @@ func TestDatabase(ctx context.Context, databaseURL string) (string, error) {
 		return version, nil
 	}
 	if number < 120000 {
-		return version, fmt.Errorf("需要 PostgreSQL 12 及以上，当前为 %s", version)
+		return version, fmt.Errorf("需要 PostgreSQL 12 及以上，当前为：%s", version)
 	}
 	return version, nil
 }

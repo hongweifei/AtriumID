@@ -1,0 +1,9 @@
+时间：{{.DetectedAt.Format "2006-01-02 15:04"}}
+类型：{{.Kind}}
+级别：{{.Severity}}
+租户：{{.Tenant}}
+账号：{{.Account}}
+来源地址：{{.IP}}
+国家：{{.Country}}
+计数：{{.Count}}
+说明：{{.Detail}}

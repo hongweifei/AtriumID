@@ -1,0 +1,9 @@
+Time: {{.DetectedAt.Format "2006-01-02 15:04"}}
+Type: {{.Kind}}
+Severity: {{.Severity}}
+Tenant: {{.Tenant}}
+Account: {{.Account}}
+Source address: {{.IP}}
+Country: {{.Country}}
+Count: {{.Count}}
+Detail: {{.Detail}}

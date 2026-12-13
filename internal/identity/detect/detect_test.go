@@ -5,12 +5,13 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/atrium-platform/atrium/internal/platform/mail"
 )
 
 type counterEntry struct {
@@ -139,7 +140,7 @@ func TestBruteForceRaisesSignal(t *testing.T) {
 	if len(sink.signals) != 1 {
 		t.Fatalf("signals = %d, want 1 (threshold crossing only)", len(sink.signals))
 	}
-	if sink.signals[0].Kind != "brute_force" || sink.signals[0].Count != 3 {
+	if sink.signals[0].Kind != "brute_force" || sink.signals[0].Count != 3 || sink.signals[0].Locale != "" {
 		t.Fatalf("first signal = %+v", sink.signals[0])
 	}
 }
@@ -205,17 +206,17 @@ func TestMFABurstRaisesSignal(t *testing.T) {
 }
 
 type mailSink struct {
-	mu      sync.Mutex
-	subject string
-	body    string
-	count   int
+	mu     sync.Mutex
+	locale string
+	alert  mail.Alert
+	count  int
 }
 
-func (m *mailSink) SendAlert(_ context.Context, subject, body string) error {
+func (m *mailSink) SendAlert(_ context.Context, locale string, alert mail.Alert) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.subject = subject
-	m.body = body
+	m.locale = locale
+	m.alert = alert
 	m.count++
 	return nil
 }
@@ -244,7 +245,40 @@ func TestSecuritySignalSendsEmail(t *testing.T) {
 	if mail.count != 1 {
 		t.Fatalf("email count = %d, want 1", mail.count)
 	}
-	if !strings.Contains(mail.subject, "brute_force") || !strings.Contains(mail.body, "alice") {
-		t.Fatalf("unexpected email: %q %q", mail.subject, mail.body)
+	if mail.locale != "zh-CN" || mail.alert.Kind != "brute_force" || mail.alert.Account != "alice" {
+		t.Fatalf("unexpected email: %+v", mail)
+	}
+}
+
+func TestSecuritySignalEmailEnglish(t *testing.T) {
+	state := newFakeState()
+	mail := &mailSink{}
+	service, err := New(Config{
+		State:        state,
+		Mailer:       mail,
+		Locale:       "zh-CN",
+		AlertTimeout: time.Second,
+		Thresholds:   Thresholds{UserFailures: 2, UserWindow: time.Minute, IPFailures: 50, IPWindow: time.Minute, MFAFailures: 2, MFAWindow: time.Minute},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	service.now = func() time.Time { return state.now }
+	obs := Observation{TenantID: uuid.New(), UserID: uuid.New(), Username: "alice", IP: "203.0.113.9", Locale: "en-US"}
+	for i := 0; i < 4; i++ {
+		if err := service.RecordFailure(context.Background(), obs, "password"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mail.mu.Lock()
+	defer mail.mu.Unlock()
+	if mail.count != 1 {
+		t.Fatalf("email count = %d, want 1", mail.count)
+	}
+	if mail.locale != "en-US" || mail.alert.Kind != "brute_force" || mail.alert.Account != "alice" {
+		t.Fatalf("unexpected email: %+v", mail)
+	}
+	if mail.alert.Detail != "Consecutive authentication failures for one account reached the threshold" {
+		t.Fatalf("detail = %q", mail.alert.Detail)
 	}
 }

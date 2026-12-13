@@ -52,6 +52,7 @@ type JobResult struct {
 // JobView is the poll response for a running or finished deployment.
 type JobView struct {
 	State      string     `json:"state"`
+	StateLabel string     `json:"state_label,omitempty"`
 	Step       string     `json:"step"`
 	Lines      []string   `json:"lines"`
 	Next       int64      `json:"next"`
@@ -268,7 +269,7 @@ func (m *Manager) run(ctx context.Context, current *job, a Answers, adminPasswor
 			return
 		}
 		if generated {
-			current.appendLine("已为 " + a.Domain + " 生成自签名证书。")
+			current.appendLine("已为域名生成自签名证书：" + a.Domain)
 		}
 	}
 
@@ -362,7 +363,7 @@ func (m *Manager) execute(ctx context.Context, current *job, script string, args
 	cmd.Stderr = sink
 	cmd.WaitDelay = 2 * time.Second
 	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("%s 启动失败：%w", script, err)
+		return fmt.Errorf("启动失败：%s：%w", script, err)
 	}
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
@@ -373,7 +374,7 @@ func (m *Manager) execute(ctx context.Context, current *job, script string, args
 			return context.Canceled
 		}
 		if err != nil {
-			return fmt.Errorf("%s 退出：%w", script, err)
+			return fmt.Errorf("命令退出：%s：%w", script, err)
 		}
 		return nil
 	case <-ctx.Done():

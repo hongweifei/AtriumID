@@ -315,6 +315,7 @@ func (s *Server) consoleLoginSubmit(w http.ResponseWriter, r *http.Request) {
 	device, err := s.detect.RecordSuccess(ctx, detect.Observation{
 		TenantID: tenant.ID, UserID: user.ID, Username: user.Username,
 		IP: s.clientIP(r), Country: s.country(r), DeviceID: deviceID, UserAgent: r.UserAgent(),
+		Locale: i18n.FromContext(ctx).Locale(),
 	})
 	if err != nil {
 		platform.InternalError(w, r, s.log, err)
@@ -392,7 +393,7 @@ func (s *Server) consoleLoginSubmit(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) consoleRecordFailure(ctx context.Context, r *http.Request, tenantID uuid.UUID, username string, userID uuid.UUID) {
-	observation := detect.Observation{TenantID: tenantID, UserID: userID, Username: username, IP: s.clientIP(r), Country: s.country(r)}
+	observation := detect.Observation{TenantID: tenantID, UserID: userID, Username: username, IP: s.clientIP(r), Country: s.country(r), Locale: i18n.FromContext(ctx).Locale()}
 	if err := s.detect.RecordFailure(ctx, observation, "password"); err != nil {
 		s.log.ErrorContext(ctx, "detection record failed", "error", err)
 	}

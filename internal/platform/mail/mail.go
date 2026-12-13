@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"strings"
 	"text/template"
+	"time"
 
 	"github.com/atrium-platform/atrium/internal/platform/config"
 	"github.com/atrium-platform/atrium/internal/platform/i18n"
@@ -22,6 +23,19 @@ type Message struct {
 	To      []string
 	Subject string
 	Text    string
+}
+
+// Alert is one human-facing security alert email.
+type Alert struct {
+	DetectedAt time.Time
+	Kind       string
+	Severity   string
+	Tenant     string
+	Account    string
+	IP         string
+	Country    string
+	Count      int64
+	Detail     string
 }
 
 // Client delivers messages through one SMTP account.
@@ -72,26 +86,30 @@ func (c *Client) Send(ctx context.Context, message Message) error {
 }
 
 // SendAlert delivers an operational alert to the configured alert recipients.
-func (c *Client) SendAlert(ctx context.Context, subject, body string) error {
+func (c *Client) SendAlert(ctx context.Context, locale string, alert Alert) error {
 	if len(c.recipients) == 0 {
 		return errors.New("mail: 没有配置告警收件人")
 	}
-	return c.Send(ctx, Message{To: c.recipients, Subject: subject, Text: body})
+	return c.sendTemplate(ctx, locale, "security_alert.txt", c.recipients, alertSubject(locale, alert.Kind), alert)
+}
+
+func alertSubject(locale, kind string) string {
+	return "[Atrium] " + i18n.NewLocalizer(locale).Tf("安全告警：%s", kind)
 }
 
 // SendVerification sends the account verification link in the requested locale.
 func (c *Client) SendVerification(ctx context.Context, locale, to, link string) error {
 	localizer := i18n.NewLocalizer(locale)
-	return c.sendTemplate(ctx, locale, "verification.txt", to, localizer.T("验证你的 Atrium 账号"), map[string]string{"Link": link})
+	return c.sendTemplate(ctx, locale, "verification.txt", []string{to}, localizer.T("验证你的 Atrium 账号"), map[string]string{"Link": link})
 }
 
 // SendPasswordReset sends the password reset link in the requested locale.
 func (c *Client) SendPasswordReset(ctx context.Context, locale, to, link string) error {
 	localizer := i18n.NewLocalizer(locale)
-	return c.sendTemplate(ctx, locale, "password_reset.txt", to, localizer.T("重置你的 Atrium 密码"), map[string]string{"Link": link})
+	return c.sendTemplate(ctx, locale, "password_reset.txt", []string{to}, localizer.T("重置你的 Atrium 密码"), map[string]string{"Link": link})
 }
 
-func (c *Client) sendTemplate(ctx context.Context, locale, name, to, subject string, data any) error {
+func (c *Client) sendTemplate(ctx context.Context, locale, name string, to []string, subject string, data any) error {
 	var body bytes.Buffer
 	if err := c.templates.ExecuteTemplate(&body, locale+"/"+name, data); err != nil {
 		body.Reset()
@@ -99,5 +117,5 @@ func (c *Client) sendTemplate(ctx context.Context, locale, name, to, subject str
 			return err
 		}
 	}
-	return c.Send(ctx, Message{To: []string{to}, Subject: subject, Text: body.String()})
+	return c.Send(ctx, Message{To: to, Subject: subject, Text: body.String()})
 }

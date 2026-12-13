@@ -2,6 +2,7 @@ package mail
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"fmt"
 	"net"
@@ -77,7 +78,7 @@ func TestClientSendsPlainMessage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := client.SendAlert(context.Background(), "安全告警：brute_force", "账号 alice 触发阈值"); err != nil {
+	if err := client.SendAlert(context.Background(), "zh-CN", Alert{Kind: "brute_force", Account: "alice", Detail: "账号 alice 触发阈值"}); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -99,5 +100,35 @@ func TestClientRejectsPlainCredentials(t *testing.T) {
 	})
 	if err == nil {
 		t.Fatal("plain mode accepted credentials")
+	}
+}
+
+func TestAlertEmailLocalizedEnglish(t *testing.T) {
+	templates, err := loadTemplates()
+	if err != nil {
+		t.Fatal(err)
+	}
+	alert := Alert{
+		DetectedAt: time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC),
+		Kind:       "brute_force",
+		Severity:   "critical",
+		Tenant:     "00000000-0000-0000-0000-000000000001",
+		Account:    "alice",
+		IP:         "203.0.113.9",
+		Country:    "CN",
+		Count:      5,
+		Detail:     "Consecutive authentication failures for one account reached the threshold",
+	}
+	var body bytes.Buffer
+	if err := templates.ExecuteTemplate(&body, "en-US/security_alert.txt", alert); err != nil {
+		t.Fatal(err)
+	}
+	for _, expected := range []string{"Type: brute_force", "Severity: critical", "Account: alice", "Source address: 203.0.113.9", "Detail: Consecutive"} {
+		if !strings.Contains(body.String(), expected) {
+			t.Fatalf("body missing %q: %s", expected, body.String())
+		}
+	}
+	if subject := alertSubject("en-US", "brute_force"); subject != "[Atrium] Security alert: brute_force" {
+		t.Fatalf("subject = %q", subject)
 	}
 }

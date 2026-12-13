@@ -15,7 +15,7 @@
     <table>
       <thead><tr><th>{{T "序号"}}</th><th>{{T "时间"}}</th><th>{{T "操作"}}</th><th>{{T "操作者"}}</th><th>{{T "目标"}}</th><th>{{T "结果"}}</th></tr></thead>
       <tbody>
-      {{range .Entries}}<tr><td class="mono">{{.Seq}}</td><td class="muted">{{timefmt .OccurredAt}}</td><td>{{.Action}}</td><td class="mono">{{.ActorID}}</td><td>{{.TargetType}}<span class="muted mono">:{{.TargetID}}</span></td><td><span class="badge {{statusTone .Outcome}}">{{statusName .Outcome}}</span></td></tr>
+      {{range .Entries}}<tr><td class="mono">{{.Seq}}</td><td class="muted">{{timefmt .OccurredAt}}</td><td><span title="{{.Action}}">{{actionName .Action}}</span></td><td class="mono">{{.ActorID}}</td><td>{{.TargetType}}<span class="muted mono">:{{.TargetID}}</span></td><td><span class="badge {{statusTone .Outcome}}">{{statusName .Outcome}}</span></td></tr>
       {{else}}<tr><td colspan="6" class="empty">{{T "没有审计记录"}}</td></tr>{{end}}
       </tbody>
     </table>
