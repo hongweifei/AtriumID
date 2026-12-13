@@ -192,8 +192,11 @@ paths:
       summary: Link a tenant account to an identity
       description: |
         Links an existing tenant-scoped account to the identity. The account must
-        already exist in the named tenant. The same account cannot be linked
-        twice; a duplicate link returns `409 membership_exists`.
+        already exist in the named tenant. A new link returns `201`. Repeating
+        the link for the same identity and account returns `200` with the
+        existing membership (idempotent). An account already linked to a
+        different identity returns `409 membership_exists`; unlink it or merge
+        the identities first.
       x-required-permission: platform.identity.manage
       parameters:
         - $ref: '#/components/parameters/IdentityID'
@@ -216,6 +219,17 @@ paths:
                   tenant_id: 77777777-7777-4777-8777-777777777777
                   user_id: 88888888-8888-4888-8888-888888888888
       responses:
+        '200':
+          description: |
+            The same account was already linked to this identity. The existing
+            membership is returned unchanged; no duplicate row is created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IdentityMembership'
+              examples:
+                existing:
+                  $ref: '#/components/examples/IdentityMembershipExample'
         '201':
           description: The new membership link.
           headers:
@@ -482,7 +496,7 @@ components:
         type: https://identity.example.com/problems/membership-exists
         title: Conflict
         status: 409
-        detail: The tenant account is already linked to this identity.
+        detail: The tenant account is already linked to a different platform identity.
         code: membership_exists
         instance: /platform/v1/identities/11111111-1111-4111-8111-111111111111/memberships
   schemas:
@@ -735,8 +749,9 @@ components:
                 code: not_found
     Conflict:
       description: |
-        The requested link already exists, or a concurrent merge changed the
-        state the request was evaluated against.
+        The tenant account is already linked to a different platform identity,
+        or a concurrent merge changed the state the request was evaluated
+        against.
       content:
         application/problem+json:
           schema:

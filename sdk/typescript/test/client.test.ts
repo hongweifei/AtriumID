@@ -137,6 +137,24 @@ describe("AtriumPlatformClient", () => {
     });
   });
 
+  it("returns the existing membership on an idempotent 200 re-link", async () => {
+    const { client, requests } = createClient(() =>
+      jsonResponse(membership, 200),
+    );
+
+    const existing = await client.addMembership(identity.id, {
+      tenant_id: membership.tenant_id,
+      user_id: membership.user_id,
+    });
+
+    expect(existing).toEqual(membership);
+    expect(requests[0]!.init.method).toBe("POST");
+    expect(JSON.parse(responseBody(requests[0]!.init))).toEqual({
+      tenant_id: membership.tenant_id,
+      user_id: membership.user_id,
+    });
+  });
+
   it("omits an absent link_source from the serialized body", async () => {
     const { client, requests } = createClient(() =>
       jsonResponse(membership, 201),
