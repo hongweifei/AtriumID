@@ -53,8 +53,8 @@
 - 审计表对 `UPDATE` 与普通 `DELETE` 仍由触发器拒绝。保留期清理在同一事务内设置 `atrium.audit_prune=on`，仅允许按时间前缀删除；该会话标记不应授予日常业务连接。
 - 合规要求覆盖完整历史时，必须在清理前导出审计记录；被删除前缀无法再从数据库恢复。
 - 归档账号在 `ATRIUM_ARCHIVE_PURGE_AFTER`（默认 90 天）后被匿名化：用户名与邮箱替换为不可反查值，口令置为不可验证明文，其他个人资料清空。审计日志中指向该账号的记录保持可读。
-- `archive_message` 由 `ATRIUM_ARCHIVE_MESSAGE_RETENTION` 控制保留期，默认 `0` 表示永久保留。守护任务每 5 分钟按 `sent_at` 分批删除超过保留期的消息（每批 500 条），并记录删除总数与截止时间；该任务只删除归档消息，不删除审计日志。归档消息被删除后无法从数据库恢复，需要更长历史时必须在删除前导出。
-- 租户法律保留由 `archive_legal_hold` 记录。启用后守护任务跳过该租户的全部归档消息清理，直到显式解除；启用与解除都要求提供原因并写入审计。管理接口为 `GET|PUT /admin/v1/archive/legal-hold?tenant_id=<uuid>`，服务凭据可操作任意租户，租户管理员只能操作本租户并需要 `archive.legal_hold.manage` 权限。请求体为 `{"enabled":true|false,"reason":"..."}`。
+- `archive_message` 与 `archive_attachment` 共用 `ATRIUM_ARCHIVE_MESSAGE_RETENTION` 保留期，默认 `0` 表示永久保留。守护任务每 5 分钟按 `sent_at` 和 `id` 分批删除超过保留期的消息与附件字节（每批 500 条），并分别记录删除总数与截止时间；该任务只删除归档消息与附件，不删除审计日志。归档内容被删除后无法从数据库恢复，需要更长历史时必须在删除前导出。
+- 租户法律保留由 `archive_legal_hold` 记录。启用后守护任务同时跳过该租户的归档消息与附件清理，直到显式解除；启用与解除都要求提供原因并写入审计。管理接口为 `GET|PUT /admin/v1/archive/legal-hold?tenant_id=<uuid>`，服务凭据可操作任意租户，租户管理员只能操作本租户并需要 `archive.legal_hold.manage` 权限。请求体为 `{"enabled":true|false,"reason":"..."}`。
 - 过期授权请求、授权码、刷新令牌与 WebAuthn 会话由守护任务定期清理。
 
 ## 端到端加密策略语义
@@ -84,7 +84,7 @@
 
 检索接口要求 `Authorization: Bearer <ATRIUM_ARCHIVER_API_TOKEN>`，每次检索先向账号服务器写入 `archive.search` 审计记录，写入失败时返回 502 且不返回内容。检索优先使用 `archive_message.search_vector` 的 GIN 全文索引与 `websearch_to_tsquery('simple', ...)`，同时保留 `body ILIKE` 子串回退以覆盖中文等不被 simple 分词器拆分的文本；空查询不添加过滤条件，结果仍按 `limit` 限制在 1 到 500 条。跨大时间范围的关键词检索应配合 `from`、`to` 与 `room_id` 收窄。
 
-图片、音频、视频与文件消息在归档正文之外下载并用同一设备密钥解密，字节写入 `archive_attachment`；下载失败、超过 100 MiB、5 分钟未完成或解密失败时写入 `status=failed` 与错误原因，不保存外部 URL 作为替代。读取接口 `GET /archive/attachment/{event_id}` 同样要求 Bearer 令牌，按归档租户隔离，并在返回字节前写入 `archive.attachment.read` 审计；失败记录返回 409，不返回内容。附件不会随正文保留期删除任务一起清理，需要按合规流程单独处理。
+图片、音频、视频与文件消息在归档正文之外下载并用同一设备密钥解密，字节写入 `archive_attachment`；下载失败、超过 100 MiB、5 分钟未完成或解密失败时写入 `status=failed` 与错误原因，不保存外部 URL 作为替代。读取接口 `GET /archive/attachment/{event_id}` 同样要求 Bearer 令牌，按归档租户隔离，并在返回字节前写入 `archive.attachment.read` 审计；失败记录返回 409，不返回内容。附件与正文共享保留期截止时间和法律保留判定；处于法律保留的租户在解除前不会删除消息或附件。
 
 归档范围从参与者加入房间那一刻开始。加入之前的消息因缺少当时的会话密钥无法解密，这是 Megolm 的设计约束；若机构要求覆盖建群前的历史，需要启用服务端密钥备份并由成员客户端回填。
 

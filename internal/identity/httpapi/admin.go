@@ -1829,6 +1829,8 @@ func (s *Server) adminReplayDeadLetter(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	var dead *store.MatrixDeadLetter
 	var cursor int64
+	// The cursor rewind, dead-letter deletion and audit entry share one transaction: any
+	// failure rolls the deletion back so the record remains available for a retry.
 	err = s.st.InTx(ctx, func(tx *store.Store) error {
 		found, err := tx.MatrixDeadLetterByID(ctx, id, tenantFilter)
 		if err != nil {

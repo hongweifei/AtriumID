@@ -675,6 +675,14 @@ func TestArchivePurgeHonoursLegalHold(t *testing.T) {
 			id, "$hold-"+id.String(), old, now); err != nil {
 			t.Fatalf("insert archive message: %v", err)
 		}
+		if _, err := conn.Exec(ctx,
+			`INSERT INTO archive_attachment
+			     (tenant_id, room_id, event_id, sender, sent_at, message_type, filename, content_type,
+			      size_bytes, status, content, received_at)
+			 VALUES ($1, '!room:test', $2, '@alice:test', $3, 'image', 'old.png', 'image/png', 3, 'stored', $4, $5)`,
+			id, "$att-"+id.String(), old, []byte("old"), now); err != nil {
+			t.Fatalf("insert archive attachment: %v", err)
+		}
 	}
 	if err := st.SetArchiveLegalHold(ctx, &store.ArchiveLegalHold{
 		TenantID: tenant.ID, Enabled: true, Reason: "诉讼取证", ActorType: "user",
@@ -689,13 +697,22 @@ func TestArchivePurgeHonoursLegalHold(t *testing.T) {
 	if removed < 1 {
 		t.Fatalf("removed = %d, want the unheld tenant to be pruned", removed)
 	}
+	removedAttachments, err := st.PurgeArchiveAttachments(ctx, now.Add(-24*time.Hour), 100)
+	if err != nil {
+		t.Fatalf("purge attachments: %v", err)
+	}
+	if removedAttachments < 1 {
+		t.Fatalf("removed attachments = %d, want the unheld tenant to be pruned", removedAttachments)
+	}
 	for id, want := range map[uuid.UUID]int{tenant.ID: 1, free.ID: 0} {
-		var count int
-		if err := conn.QueryRow(ctx, `SELECT count(*) FROM archive_message WHERE tenant_id = $1`, id).Scan(&count); err != nil {
-			t.Fatalf("count: %v", err)
-		}
-		if count != want {
-			t.Fatalf("tenant %s retained %d messages, want %d", id, count, want)
+		for table, target := range map[string]string{"archive_message": "messages", "archive_attachment": "attachments"} {
+			var count int
+			if err := conn.QueryRow(ctx, `SELECT count(*) FROM `+table+` WHERE tenant_id = $1`, id).Scan(&count); err != nil {
+				t.Fatalf("count %s: %v", target, err)
+			}
+			if count != want {
+				t.Fatalf("tenant %s retained %d %s, want %d", id, count, target, want)
+			}
 		}
 	}
 }

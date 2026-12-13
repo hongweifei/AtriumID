@@ -268,12 +268,19 @@ func janitor(ctx context.Context, log *slog.Logger, st *store.Store, interval ti
 			}
 		}
 		if cutoff, enabled := store.ArchiveCutoff(now, cfg.ArchiveMessageRetention); enabled {
-			removed, err := st.PurgeArchiveMessages(ctx, cutoff, 500)
+			messages, messageErr := st.PurgeArchiveMessages(ctx, cutoff, 500)
 			switch {
-			case err != nil:
-				log.ErrorContext(ctx, "prune archive messages", "error", err)
-			case removed > 0:
-				log.InfoContext(ctx, "pruned archive messages", "records", removed, "cutoff", cutoff)
+			case messageErr != nil:
+				log.ErrorContext(ctx, "prune archive messages", "error", messageErr)
+			case messages > 0:
+				log.InfoContext(ctx, "pruned archive messages", "records", messages, "cutoff", cutoff)
+			}
+			attachments, attachmentErr := st.PurgeArchiveAttachments(ctx, cutoff, 500)
+			switch {
+			case attachmentErr != nil:
+				log.ErrorContext(ctx, "prune archive attachments", "error", attachmentErr)
+			case attachments > 0:
+				log.InfoContext(ctx, "pruned archive attachments", "records", attachments, "cutoff", cutoff)
 			}
 		}
 		if _, err := st.DeleteExpiredAuthRequests(ctx, now); err != nil {
