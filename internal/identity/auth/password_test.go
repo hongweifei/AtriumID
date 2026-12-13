@@ -56,11 +56,6 @@ func TestPolicyRejections(t *testing.T) {
 			want:   ErrPasswordContainsID,
 		},
 		{
-			name:   "expired",
-			change: PasswordChange{New: "Correct-Horse-9", ChangedAt: now.Add(-91 * 24 * time.Hour), Now: now},
-			want:   ErrPasswordExpired,
-		},
-		{
 			name: "reused",
 			change: func() PasswordChange {
 				history, err := HashPassword("Correct-Horse-9")
@@ -96,5 +91,40 @@ func TestWeakPasswordList(t *testing.T) {
 	}
 	if IsWeakPassword("Correct-Horse-9") {
 		t.Fatal("strong password rejected")
+	}
+}
+
+func TestPasswordExpired(t *testing.T) {
+	now := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+	maxAge := 90 * 24 * time.Hour
+	cases := []struct {
+		name      string
+		changedAt time.Time
+		maxAge    time.Duration
+		want      bool
+	}{
+		{"fresh", now.Add(-89 * 24 * time.Hour), maxAge, false},
+		{"just expired", now.Add(-maxAge - time.Second), maxAge, true},
+		{"exactly at limit", now.Add(-maxAge), maxAge, false},
+		{"expiry disabled", now.Add(-10 * 365 * 24 * time.Hour), 0, false},
+		{"unknown change time", time.Time{}, maxAge, false},
+	}
+	for _, testCase := range cases {
+		if got := PasswordExpired(testCase.changedAt, now, testCase.maxAge); got != testCase.want {
+			t.Fatalf("%s: expired = %v, want %v", testCase.name, got, testCase.want)
+		}
+	}
+}
+
+func TestPolicyAllowsExpiredCurrentPassword(t *testing.T) {
+	now := time.Now()
+	policy := testPolicy()
+	err := policy.Validate(context.Background(), PasswordChange{
+		New:       "Correct-Horse-9",
+		ChangedAt: now.Add(-policy.MaxAge - 24*time.Hour),
+		Now:       now,
+	})
+	if err != nil {
+		t.Fatalf("expired current password blocked the change: %v", err)
 	}
 }

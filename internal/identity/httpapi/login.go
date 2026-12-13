@@ -163,6 +163,9 @@ func (s *Server) loginSubmit(w http.ResponseWriter, r *http.Request) {
 		s.renderMessage(w, r, http.StatusForbidden, "请求已过期", "页面校验失败，请重新从应用发起登录。")
 		return
 	}
+	if !s.allowRateLimit(w, r, "login:ip", s.clientIP(r), s.cfg.RateLimit.LoginPerIP) {
+		return
+	}
 	ctx := r.Context()
 	request, err := s.st.AuthRequestByID(ctx, rid)
 	if err != nil || request.ConsumedAt != nil || s.now().UTC().After(request.ExpiresAt) {
@@ -180,6 +183,9 @@ func (s *Server) loginSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	username := strings.TrimSpace(r.PostFormValue("username"))
+	if username != "" && !s.allowRateLimit(w, r, "login:user", username, s.cfg.RateLimit.LoginPerUser) {
+		return
+	}
 	password := r.PostFormValue("password")
 	otp := strings.TrimSpace(r.PostFormValue("otp"))
 	localizer := i18n.FromContext(ctx)
@@ -239,6 +245,12 @@ func (s *Server) loginSubmit(w http.ResponseWriter, r *http.Request) {
 		}
 		view.Error = "账号或密码不正确"
 		s.render(w, http.StatusUnauthorized, "login", view)
+		return
+	}
+	if auth.PasswordExpired(user.PasswordUpdatedAt, now, s.cfg.Password.MaxAge) {
+		s.recordDeniedLogin(ctx, r, user, request, "密码已过期")
+		view.Error = "密码已过期，请通过找回密码重置后再登录"
+		s.render(w, http.StatusForbidden, "login", view)
 		return
 	}
 	if err := s.st.ClearLoginFailures(ctx, user.ID); err != nil {

@@ -174,6 +174,22 @@
   });
 
   const recoveryGenerate = document.getElementById("recovery-generate");
+  const recoveryDownload = document.getElementById("recovery-download");
+  let recoveryCodes = [];
+  if (recoveryDownload) {
+    recoveryDownload.addEventListener("click", function () {
+      if (!recoveryCodes.length) return;
+      const blob = new Blob([recoveryCodes.join("\n") + "\n"], { type: "text/plain;charset=utf-8" });
+      const link = document.createElement("a");
+      const href = URL.createObjectURL(blob);
+      link.href = href;
+      link.download = "atrium-recovery-codes.txt";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(function () { URL.revokeObjectURL(href); }, 0);
+    });
+  }
   if (recoveryGenerate) {
     recoveryGenerate.addEventListener("click", async function () {
       const password = (document.getElementById("recovery-password") || {}).value || "";
@@ -183,11 +199,13 @@
           method: "POST",
           body: formData({ password: password })
         });
+        recoveryCodes = body.codes || [];
         const codes = document.getElementById("recovery-codes");
         if (codes) {
-          codes.textContent = body.codes.join("\n");
+          codes.textContent = recoveryCodes.join("\n");
           codes.classList.remove("hidden");
         }
+        if (recoveryDownload) recoveryDownload.disabled = recoveryCodes.length === 0;
         setStatus(window.AtriumT("新的恢复码已生成，只显示这一次。"));
       } catch (error) {
         setStatus(error.message, "error");

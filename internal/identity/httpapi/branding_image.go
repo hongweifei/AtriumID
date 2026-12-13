@@ -17,13 +17,24 @@ const (
 	maxLogoUploadBytes = 10 << 20
 	maxLogoStoredBytes = 256 << 10
 	maxLogoDimension   = 512
+	maxLogoPixels      = 16_000_000
 )
 
-var errLogoTooLarge = errors.New("logo remains too large after compression")
+var (
+	errLogoTooLarge      = errors.New("logo remains too large after compression")
+	errLogoTooManyPixels = errors.New("logo exceeds the pixel limit")
+)
 
 // normalizeLogo decodes an uploaded image, scales it down and re-encodes it
 // with the smallest sensible format. Transparency is preserved as PNG.
 func normalizeLogo(raw []byte) ([]byte, string, error) {
+	config, _, err := image.DecodeConfig(bytes.NewReader(raw))
+	if err != nil {
+		return nil, "", err
+	}
+	if int64(config.Width)*int64(config.Height) > maxLogoPixels {
+		return nil, "", errLogoTooManyPixels
+	}
 	source, _, err := image.Decode(bytes.NewReader(raw))
 	if err != nil {
 		return nil, "", err

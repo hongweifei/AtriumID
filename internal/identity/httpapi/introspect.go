@@ -15,9 +15,13 @@ func (s *Server) introspect(w http.ResponseWriter, r *http.Request) {
 		oauthError(w, http.StatusBadRequest, "invalid_request", "请求体无法解析")
 		return
 	}
-	if _, err := s.authenticateClient(r); err != nil {
+	client, err := s.authenticateClient(r)
+	if err != nil {
 		w.Header().Set("WWW-Authenticate", `Basic realm="atrium"`)
 		oauthError(w, http.StatusUnauthorized, "invalid_client", err.Error())
+		return
+	}
+	if !s.allowRateLimit(w, r, "oauth:introspect", client.ClientID, s.cfg.RateLimit.IntrospectPerClient) {
 		return
 	}
 	token := r.PostFormValue("token")
@@ -120,6 +124,9 @@ func (s *Server) revoke(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		w.Header().Set("WWW-Authenticate", `Basic realm="atrium"`)
 		oauthError(w, http.StatusUnauthorized, "invalid_client", err.Error())
+		return
+	}
+	if !s.allowRateLimit(w, r, "oauth:revoke", client.ClientID, s.cfg.RateLimit.RevokePerClient) {
 		return
 	}
 	token := r.PostFormValue("token")
