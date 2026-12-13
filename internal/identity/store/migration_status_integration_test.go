@@ -24,6 +24,7 @@ func TestMigrationStatusReportsCurrentAndDrift(t *testing.T) {
 	if !status.UpToDate || len(status.Pending) != 0 || len(status.Drifted) != 0 {
 		t.Fatalf("status = %#v", status)
 	}
+	applied := len(status.Applied)
 
 	body, err := fs.ReadFile(migrations.FS, status.CurrentVersion)
 	if err != nil {
@@ -37,7 +38,7 @@ func TestMigrationStatusReportsCurrentAndDrift(t *testing.T) {
 	if len(status.Drifted) != 1 || status.Drifted[0] != status.CurrentVersion {
 		t.Fatalf("drift status = %#v", status)
 	}
-	if len(status.Unknown) != len(status.Applied)-1 {
+	if len(status.Unknown) != applied-1 {
 		t.Fatalf("unknown status = %#v", status)
 	}
 }

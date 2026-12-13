@@ -46,13 +46,6 @@ func toWebAuthnUser(user *store.User, credentials []store.WebAuthnCredential) au
 	}
 }
 
-// passkeyMeetsMFA reports whether a passkey assertion may satisfy the evaluated policy.
-// A passkey that did not assert user verification records only hwk and must not bypass
-// a tenant or role requirement, while a verified passkey records hwk and mfa.
-func passkeyMeetsMFA(decision policy.Decision, amr []string) bool {
-	return mfaPolicySatisfied(decision, amr)
-}
-
 // passkeyLoginContext maps the device observation into policy trigger inputs.
 func passkeyLoginContext(device detect.DeviceObservation) policy.LoginContext {
 	return policy.LoginContext{NewDevice: device.NewDevice, UnusualLocation: device.UnusualLocation}
@@ -193,7 +186,7 @@ func (s *Server) webauthnLoginFinish(w http.ResponseWriter, r *http.Request) {
 		platform.InternalError(w, r, s.log, err)
 		return
 	}
-	if !passkeyMeetsMFA(decision, amr) {
+	if !mfaPolicySatisfied(decision, amr) {
 		tenant, err := s.st.TenantByID(ctx, user.TenantID)
 		if err != nil {
 			platform.InternalError(w, r, s.log, err)

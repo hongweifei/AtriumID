@@ -48,8 +48,8 @@ func TestPasskeyMeetsMFAPolicy(t *testing.T) {
 	}
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
-			if got := passkeyMeetsMFA(testCase.decision, testCase.amr); got != testCase.want {
-				t.Fatalf("passkeyMeetsMFA(%v, %v) = %v, want %v", testCase.decision.Reasons, testCase.amr, got, testCase.want)
+			if got := mfaPolicySatisfied(testCase.decision, testCase.amr); got != testCase.want {
+				t.Fatalf("mfaPolicySatisfied(%v, %v) = %v, want %v", testCase.decision.Reasons, testCase.amr, got, testCase.want)
 			}
 		})
 	}

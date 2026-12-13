@@ -90,6 +90,21 @@ func (i *Issuer) Reload(dir, activeKid string) (*Keyring, error) {
 	if err != nil {
 		return nil, err
 	}
+	return i.mergeReload(disk, activeKid)
+}
+
+// ReloadFile reads the configured single key file again with the same merge semantics
+// as Reload, so a file-based signing key source supports online rotation too.
+func (i *Issuer) ReloadFile(path, activeKid string) (*Keyring, error) {
+	disk, err := LoadKeyringFile(path)
+	if err != nil {
+		return nil, err
+	}
+	return i.mergeReload(disk, activeKid)
+}
+
+// mergeReload swaps in the merged keyring and optionally activates one key.
+func (i *Issuer) mergeReload(disk *Keyring, activeKid string) (*Keyring, error) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	merged := i.keys.Merge(disk)

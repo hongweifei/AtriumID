@@ -3,9 +3,19 @@ package httpapi
 import (
 	"net/http"
 
+	"github.com/atrium-platform/atrium/internal/identity/oidc"
 	"github.com/atrium-platform/atrium/internal/identity/store"
 	"github.com/atrium-platform/atrium/internal/platform"
 )
+
+// reloadSigningKeys re-reads the configured key source: a single PEM file when
+// ATRIUM_SIGNING_KEY_FILE is set, otherwise the key directory.
+func (s *Server) reloadSigningKeys(activeKid string) (*oidc.Keyring, error) {
+	if s.cfg.SigningKeyFile != "" {
+		return s.issuer.ReloadFile(s.cfg.SigningKeyFile, activeKid)
+	}
+	return s.issuer.Reload(s.cfg.SigningKeyDir, activeKid)
+}
 
 type signingKeyReloadRequest struct {
 	ActiveKID string `json:"active_kid"`
@@ -25,10 +35,10 @@ func (s *Server) adminReloadSigningKeys(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	ctx := r.Context()
-	keyring, err := s.issuer.Reload(s.cfg.SigningKeyDir, request.ActiveKID)
+	keyring, err := s.reloadSigningKeys(request.ActiveKID)
 	if err != nil {
 		s.log.ErrorContext(ctx, "reload signing keys", "error", err)
-		platform.WriteProblem(w, r, http.StatusInternalServerError, "signing_key_reload_failed", "签名密钥重载失败，请检查密钥目录")
+		platform.WriteProblem(w, r, http.StatusInternalServerError, "signing_key_reload_failed", "签名密钥重载失败，请检查密钥来源")
 		return
 	}
 	err = s.st.InTx(ctx, func(tx *store.Store) error {

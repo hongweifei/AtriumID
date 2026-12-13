@@ -112,6 +112,44 @@ func TestIssuerReloadKeepsOldKeys(t *testing.T) {
 	}
 }
 
+func TestIssuerReloadFileKeepsOldKeys(t *testing.T) {
+	dir := t.TempDir()
+	base := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
+	writeKey(t, dir, "old.pem", base)
+	keyring, err := LoadKeyring(dir)
+	if err != nil {
+		t.Fatalf("load old: %v", err)
+	}
+	old := keyring.Active()
+	issuer := NewIssuer(keyring, "https://id.example.test", "atrium", time.Minute)
+	token, err := issuer.SignAccess(AccessClaims{
+		Subject: "user", Audience: []string{"atrium"}, Expiry: time.Now().Add(time.Minute).Unix(),
+		NotBefore: time.Now().Unix(), IssuedAt: time.Now().Unix(), JTI: "reload-file",
+	})
+	if err != nil {
+		t.Fatalf("sign: %v", err)
+	}
+	writeKey(t, dir, "new.pem", base.Add(time.Hour))
+	rotated, err := LoadKeyring(dir)
+	if err != nil {
+		t.Fatalf("load new: %v", err)
+	}
+	active := rotated.Active()
+	merged, err := issuer.ReloadFile(filepath.Join(dir, "new.pem"), active.Kid)
+	if err != nil {
+		t.Fatalf("reload file: %v", err)
+	}
+	if merged.Active().Kid != active.Kid {
+		t.Fatal("requested key is not active")
+	}
+	if _, ok := merged.Lookup(old.Kid); !ok {
+		t.Fatal("old key was dropped from file verification")
+	}
+	if _, err := issuer.VerifyAccess(token); err != nil {
+		t.Fatalf("old token rejected after file reload: %v", err)
+	}
+}
+
 func TestLoadKeyringFileUsesTimestampPrefix(t *testing.T) {
 	dir := t.TempDir()
 	writeKey(t, dir, "20260102T030405Z-signing.pem", time.Now())
