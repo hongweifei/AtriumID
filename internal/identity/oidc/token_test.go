@@ -122,12 +122,10 @@ func TestAuthorizationClaimsOrdering(t *testing.T) {
 }
 
 func TestAuthorizationClaimsJSONNames(t *testing.T) {
-	claims := IDClaims{
-		Subject: "subject", Audience: "matrix",
-		AuthorizationClaims: NewAuthorizationClaims(
-			[]string{"member"}, []string{"ops"}, []string{"/ops"}, []string{"identity.user.read"},
-		),
-	}
+	claims := IDClaims{Subject: "subject", Audience: "matrix"}
+	claims.SetAuthorizationClaims(NewAuthorizationClaims(
+		[]string{"member"}, []string{"ops"}, []string{"/ops"}, []string{"identity.user.read"},
+	))
 	raw, err := json.Marshal(claims)
 	if err != nil {
 		t.Fatalf("marshal: %v", err)
@@ -141,10 +139,9 @@ func TestAuthorizationClaimsJSONNames(t *testing.T) {
 			t.Fatalf("claim %q missing from %s", name, raw)
 		}
 	}
-	if _, ok := decoded["AuthorizationClaims"]; ok {
-		t.Fatalf("authorisation view was nested instead of promoted: %s", raw)
-	}
-	raw, err = json.Marshal(IDClaims{AuthorizationClaims: NewAuthorizationClaims(nil, nil, nil, nil)})
+	emptyClaims := IDClaims{}
+	emptyClaims.SetAuthorizationClaims(NewAuthorizationClaims(nil, nil, nil, nil))
+	raw, err = json.Marshal(emptyClaims)
 	if err != nil {
 		t.Fatalf("marshal empty: %v", err)
 	}
@@ -164,15 +161,35 @@ func TestAuthorizationClaimsJSONNames(t *testing.T) {
 	}
 }
 
+func TestAuthorizationClaimsOmittedWhenUnset(t *testing.T) {
+	raw, err := json.Marshal(IDClaims{Subject: "subject", Audience: "matrix"})
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	var decoded map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	for _, name := range []string{"roles", "groups", "org_units", "permissions"} {
+		if _, ok := decoded[name]; ok {
+			t.Fatalf("claim %q should be omitted: %s", name, raw)
+		}
+	}
+	if _, ok := decoded["sub"]; !ok {
+		t.Fatalf("standard claims were dropped: %s", raw)
+	}
+}
+
 func TestIDTokenAuthorizationClaimsRoundTrip(t *testing.T) {
 	issuer := testIssuer(t)
 	now := time.Now()
-	raw, err := issuer.SignID(IDClaims{
+	idClaims := IDClaims{
 		Subject: "subject", Audience: "matrix", Expiry: now.Add(time.Minute).Unix(), IssuedAt: now.Unix(),
-		AuthorizationClaims: NewAuthorizationClaims(
-			[]string{"tenant.admin", "member"}, []string{"ops"}, []string{"/ops"}, []string{"audit.read", "identity.user.read"},
-		),
-	})
+	}
+	idClaims.SetAuthorizationClaims(NewAuthorizationClaims(
+		[]string{"tenant.admin", "member"}, []string{"ops"}, []string{"/ops"}, []string{"audit.read", "identity.user.read"},
+	))
+	raw, err := issuer.SignID(idClaims)
 	if err != nil {
 		t.Fatalf("sign: %v", err)
 	}
@@ -180,16 +197,23 @@ func TestIDTokenAuthorizationClaimsRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("verify: %v", err)
 	}
-	if len(claims.Roles) != 2 || claims.Roles[0] != "member" || claims.Roles[1] != "tenant.admin" {
-		t.Fatalf("roles = %v", claims.Roles)
+	assertClaimSlice(t, "roles", claims.Roles, []string{"member", "tenant.admin"})
+	assertClaimSlice(t, "groups", claims.Groups, []string{"ops"})
+	assertClaimSlice(t, "org_units", claims.OrgUnits, []string{"/ops"})
+	assertClaimSlice(t, "permissions", claims.Permissions, []string{"audit.read", "identity.user.read"})
+}
+
+func assertClaimSlice(t *testing.T, name string, got *[]string, want []string) {
+	t.Helper()
+	if got == nil {
+		t.Fatalf("%s claim missing", name)
 	}
-	if len(claims.Groups) != 1 || claims.Groups[0] != "ops" {
-		t.Fatalf("groups = %v", claims.Groups)
+	if len(*got) != len(want) {
+		t.Fatalf("%s = %v, want %v", name, *got, want)
 	}
-	if len(claims.OrgUnits) != 1 || claims.OrgUnits[0] != "/ops" {
-		t.Fatalf("org_units = %v", claims.OrgUnits)
-	}
-	if len(claims.Permissions) != 2 || claims.Permissions[0] != "audit.read" {
-		t.Fatalf("permissions = %v", claims.Permissions)
+	for index := range want {
+		if (*got)[index] != want[index] {
+			t.Fatalf("%s[%d] = %q, want %q", name, index, (*got)[index], want[index])
+		}
 	}
 }

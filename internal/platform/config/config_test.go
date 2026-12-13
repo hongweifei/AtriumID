@@ -108,3 +108,26 @@ func TestLoadRejectsVaultWithoutAddress(t *testing.T) {
 		t.Fatal("vault provider without address accepted")
 	}
 }
+
+func TestAuthorizationClaimsMode(t *testing.T) {
+	setMinimalConfigEnv(t)
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("load defaults: %v", err)
+	}
+	if cfg.Token.AuthorizationClaims != AuthorizationClaimsAlways {
+		t.Fatalf("default mode = %q", cfg.Token.AuthorizationClaims)
+	}
+	t.Setenv("ATRIUM_AUTHORIZATION_CLAIMS", AuthorizationClaimsScope)
+	cfg, err = Load()
+	if err != nil {
+		t.Fatalf("load scope mode: %v", err)
+	}
+	if cfg.Token.AuthorizationClaims != AuthorizationClaimsScope {
+		t.Fatalf("scope mode = %q", cfg.Token.AuthorizationClaims)
+	}
+	t.Setenv("ATRIUM_AUTHORIZATION_CLAIMS", "sometimes")
+	if _, err := Load(); err == nil {
+		t.Fatal("invalid claims mode accepted")
+	}
+}

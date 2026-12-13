@@ -26,6 +26,11 @@ func (s *Server) userinfo(w http.ResponseWriter, r *http.Request) {
 		platform.WriteProblem(w, r, http.StatusForbidden, "insufficient_scope", "访问令牌缺少 openid scope")
 		return
 	}
+	tokenTenant, ok := parseTenantClaim(claims.TenantID)
+	if !ok {
+		platform.WriteProblem(w, r, http.StatusUnauthorized, "invalid_token", "访问令牌缺少有效租户")
+		return
+	}
 	revoked, err := s.st.AccessTokenRevoked(r.Context(), claims.JTI, s.now().UTC())
 	if err != nil {
 		platform.InternalError(w, r, s.log, err)
@@ -46,15 +51,18 @@ func (s *Server) userinfo(w http.ResponseWriter, r *http.Request) {
 			platform.WriteProblem(w, r, http.StatusUnauthorized, "invalid_token", "登录会话已失效")
 			return
 		}
+		if session.TenantID != tokenTenant {
+			platform.WriteProblem(w, r, http.StatusUnauthorized, "invalid_token", "登录会话与访问令牌租户不匹配")
+			return
+		}
 	}
 	user, err := s.st.UserByID(r.Context(), uuid.MustParse(claims.Subject))
 	if err != nil || user.Status != "active" {
 		platform.WriteProblem(w, r, http.StatusUnauthorized, "invalid_token", "账号当前不可用")
 		return
 	}
-	authorization, err := s.authorizationClaims(r.Context(), user.TenantID, user.ID)
-	if err != nil {
-		platform.InternalError(w, r, s.log, err)
+	if user.TenantID != tokenTenant {
+		platform.WriteProblem(w, r, http.StatusUnauthorized, "invalid_token", "访问令牌与账号租户不匹配")
 		return
 	}
 	body := map[string]any{
@@ -65,10 +73,17 @@ func (s *Server) userinfo(w http.ResponseWriter, r *http.Request) {
 		"amr":                claims.AMR,
 		"acr":                claims.ACR,
 		"sid":                claims.SessionID,
-		"roles":              authorization.Roles,
-		"groups":             authorization.Groups,
-		"org_units":          authorization.OrgUnits,
-		"permissions":        authorization.Permissions,
+	}
+	if s.authorizationClaimsIncluded(strings.Fields(claims.Scope)) {
+		authorization, err := s.authorizationClaims(r.Context(), user.TenantID, user.ID)
+		if err != nil {
+			platform.InternalError(w, r, s.log, err)
+			return
+		}
+		body["roles"] = authorization.Roles
+		body["groups"] = authorization.Groups
+		body["org_units"] = authorization.OrgUnits
+		body["permissions"] = authorization.Permissions
 	}
 	if user.Email != "" && !strings.HasPrefix(user.Email, "archived-") {
 		body["email"] = user.Email

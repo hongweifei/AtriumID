@@ -80,7 +80,7 @@ func TestStandardRelyingPartyInterop(t *testing.T) {
 	}
 
 	now := time.Now()
-	raw, err := issuer.SignID(atriumoidc.IDClaims{
+	idClaims := atriumoidc.IDClaims{
 		Subject:           "a1b2c3",
 		Audience:          "matrix",
 		Expiry:            now.Add(time.Minute).Unix(),
@@ -95,13 +95,14 @@ func TestStandardRelyingPartyInterop(t *testing.T) {
 		EmailVerified:     true,
 		SessionID:         "session-1",
 		TenantID:          "tenant-1",
-		AuthorizationClaims: atriumoidc.NewAuthorizationClaims(
-			[]string{"tenant.admin", "member"},
-			[]string{"engineering", "ops"},
-			[]string{"/engineering", "/engineering/backend"},
-			[]string{"audit.read", "identity.user.read"},
-		),
-	})
+	}
+	idClaims.SetAuthorizationClaims(atriumoidc.NewAuthorizationClaims(
+		[]string{"tenant.admin", "member"},
+		[]string{"engineering", "ops"},
+		[]string{"/engineering", "/engineering/backend"},
+		[]string{"audit.read", "identity.user.read"},
+	))
+	raw, err := issuer.SignID(idClaims)
 	if err != nil {
 		t.Fatalf("sign id token: %v", err)
 	}

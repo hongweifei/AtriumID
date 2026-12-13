@@ -1087,6 +1087,10 @@
     "需要 PostgreSQL 12 及以上，当前为：": "PostgreSQL 12 or later is required; current version: ",
     "只有平台服务凭据可以重载签名密钥": "Only platform service credentials may reload signing keys",
     "签名密钥重载失败，请检查密钥目录": "Failed to reload signing keys; check the key directory",
-    "管理调用要求当前会话完成多因素认证，请重新登录并完成验证": "This administrative call requires multi-factor authentication for the current session. Sign in again and complete verification."
+    "管理调用要求当前会话完成多因素认证，请重新登录并完成验证": "This administrative call requires multi-factor authentication for the current session. Sign in again and complete verification.",
+    "访问角色与权限声明": "Access role and permission claims",
+    "访问令牌缺少有效租户": "The access token has no valid tenant claim",
+    "登录会话与访问令牌租户不匹配": "The session tenant does not match the access token tenant",
+    "访问令牌与账号租户不匹配": "The access token tenant does not match the account tenant"
   }
 }

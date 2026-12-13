@@ -321,6 +321,8 @@ func scopeName(localizer *i18n.Localizer, value string) string {
 		return localizer.T("在你离线时保持登录")
 	case "atrium.admin":
 		return localizer.T("管理接口访问")
+	case "authorization":
+		return localizer.T("访问角色与权限声明")
 	default:
 		return value
 	}

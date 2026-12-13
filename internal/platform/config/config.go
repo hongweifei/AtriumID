@@ -114,7 +114,18 @@ type TokenConfig struct {
 	AuthorizationTTL time.Duration
 	AuthRequestTTL   time.Duration
 	ClockSkew        time.Duration
+	// AuthorizationClaims is always or scope. Always (the default) attaches the
+	// roles/groups/org_units/permissions view to every ID token and userinfo
+	// response; scope requires the authorization scope to be granted.
+	AuthorizationClaims string
 }
+
+// AuthorizationClaimsAlways and AuthorizationClaimsScope are the accepted
+// values of ATRIUM_AUTHORIZATION_CLAIMS.
+const (
+	AuthorizationClaimsAlways = "always"
+	AuthorizationClaimsScope  = "scope"
+)
 
 // PasswordConfig is the credential policy of a tenant unless overridden.
 type PasswordConfig struct {
@@ -482,6 +493,10 @@ func Load() (*Config, error) {
 	cfg.Token.AuthRequestTTL, err = envDuration("ATRIUM_AUTH_REQUEST_TTL", 10*time.Minute)
 	if err != nil {
 		return nil, err
+	}
+	cfg.Token.AuthorizationClaims = envOr("ATRIUM_AUTHORIZATION_CLAIMS", AuthorizationClaimsAlways)
+	if cfg.Token.AuthorizationClaims != AuthorizationClaimsAlways && cfg.Token.AuthorizationClaims != AuthorizationClaimsScope {
+		return nil, errors.New("config: ATRIUM_AUTHORIZATION_CLAIMS must be always or scope")
 	}
 	cfg.Token.ClockSkew, err = envDuration("ATRIUM_CLOCK_SKEW", 5*time.Second)
 	if err != nil {

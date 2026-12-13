@@ -79,9 +79,6 @@ func sortedUnique(values []string) []string {
 	return out
 }
 
-// IDClaims is the identity token payload. The embedded authorisation view is
-// promoted to top-level claims by JSON serialisation: roles, groups, org_units
-// and permissions are siblings of the standard claims.
 type IDClaims struct {
 	Issuer            string   `json:"iss"`
 	Subject           string   `json:"sub"`
@@ -98,7 +95,21 @@ type IDClaims struct {
 	EmailVerified     bool     `json:"email_verified,omitempty"`
 	SessionID         string   `json:"sid,omitempty"`
 	TenantID          string   `json:"tenant_id,omitempty"`
-	AuthorizationClaims
+	// The authorisation view is optional per issuance policy. A nil pointer omits
+	// the claim; a pointer to an empty slice emits [] so that always-mode output
+	// keeps a stable array shape.
+	Roles       *[]string `json:"roles,omitempty"`
+	Groups      *[]string `json:"groups,omitempty"`
+	OrgUnits    *[]string `json:"org_units,omitempty"`
+	Permissions *[]string `json:"permissions,omitempty"`
+}
+
+// SetAuthorizationClaims promotes the normalised view to top-level claims.
+func (c *IDClaims) SetAuthorizationClaims(view AuthorizationClaims) {
+	c.Roles = &view.Roles
+	c.Groups = &view.Groups
+	c.OrgUnits = &view.OrgUnits
+	c.Permissions = &view.Permissions
 }
 
 // Issuer signs and verifies tokens with a rotating keyring.
