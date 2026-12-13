@@ -113,6 +113,7 @@ ATRIUM_SECRETS_COMMAND='aws secretsmanager get-secret-value --secret-id atrium/p
 - 登录、自助注册、找回密码、令牌、内省与撤销接口按来源地址、账号或客户端施加固定窗口速率限制，计数保存在 PostgreSQL 的 `request_rate_limit` 表中，窗口由 `ATRIUM_RATE_LIMIT_WINDOW` 配置，各接口上限见 `.env.example` 的 `ATRIUM_RATE_LIMIT_*`。超限返回 429 与 `Retry-After`；限流存储不可达时请求直接返回 503，不会放行。健康检查与内嵌静态资源不参与限流。
 - 设置 `ATRIUM_PASSWORD_MAX_AGE` 后，超过该期限的本地口令在登录时先完成口令校验，随后被拒绝并提示通过找回密码重置；通行密钥与第三方登录不受口令年龄限制。`ATRIUM_PASSWORD_MAX_AGE=0` 关闭过期检查。
 - 通行密钥只有在断言完成用户验证（UV，AMR 含 `mfa`）时才满足租户的多因素策略；未经 UV 的断言仍可登录，但不能通过需要 MFA 的授权或控制台写入检查。通行密钥登录同样记录设备与地理位置观测，并参与 `new_device`、`geo_anomaly` 触发。
+- GitHub、QQ、微信与通用 OIDC 的外部账号绑定以 `(tenant_id, provider, subject)` 为键。同一外部身份在不同租户中分别解析、分别绑定，不会把一个租户的账号带入另一个租户；已验证邮箱的合并同样只在当前登录请求所属租户内查找。
 - 控制台的权限、用户状态、策略、OIDC 客户端与租户设置等写入在评估租户/角色策略时会同时置位 `sensitive_operation` 触发；命中该触发的会话必须完成用户验证的多因素认证。
 - 账号服务器对 HTTPS 签发者发送 HSTS，并统一发送 `X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY`、`Referrer-Policy: no-referrer` 与保守的 `Permissions-Policy`；页面级 CSP 保持不变。
 
