@@ -24,6 +24,7 @@ export async function completeTokenLogin(
     config: ClientConfig,
     token: string,
     vault: SessionVault,
+    onAccessToken?: (token: string) => void,
 ): Promise<MatrixClient> {
     const client = createClient({ baseUrl: config.homeserverUrl });
     try {
@@ -41,7 +42,7 @@ export async function completeTokenLogin(
             ...(response.expires_in_ms === undefined ? {} : { expiresAt: Date.now() + response.expires_in_ms }),
         };
         vault.save(session);
-        return await startSessionClient(config, session, vault);
+        return await startSessionClient(config, session, vault, onAccessToken);
     } finally {
         client.stopClient();
     }
@@ -51,6 +52,7 @@ export async function startSessionClient(
     config: ClientConfig,
     session: StoredSession,
     vault: SessionVault,
+    onAccessToken?: (token: string) => void,
 ): Promise<MatrixClient> {
     let activeSession = session;
     if (shouldRefreshSession(activeSession)) {
@@ -88,7 +90,8 @@ export async function startSessionClient(
             lazyLoadMembers: true,
             resolveInvitesToProfiles: true,
         });
-        refreshDisposers.set(client, scheduleRuntimeRefresh(client, config, activeSession, vault));
+        onAccessToken?.(activeSession.accessToken);
+        refreshDisposers.set(client, scheduleRuntimeRefresh(client, config, activeSession, vault, onAccessToken));
         return client;
     } catch (error) {
         client.stopClient();
@@ -113,6 +116,7 @@ function scheduleRuntimeRefresh(
     config: ClientConfig,
     session: StoredSession,
     vault: SessionVault,
+    onAccessToken?: (token: string) => void,
 ): () => void {
     if (session.refreshToken === undefined || session.expiresAt === undefined) return () => undefined;
     let timer = 0;
@@ -133,6 +137,7 @@ function scheduleRuntimeRefresh(
             if (!client.clientRunning) return;
             vault.save(refreshed);
             client.setAccessToken(refreshed.accessToken);
+            onAccessToken?.(refreshed.accessToken);
             if (refreshed.expiresAt !== undefined) arm(refreshed.expiresAt);
         } catch {
             if (!client.clientRunning) return;
