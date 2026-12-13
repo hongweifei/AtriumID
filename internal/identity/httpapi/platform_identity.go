@@ -57,12 +57,14 @@ func (s *Server) authorizePlatformIdentity(w http.ResponseWriter, r *http.Reques
 }
 
 // platformIdentityNextCursor returns the last identifier in a full page. Identifiers are
-// globally unique and the query is ordered by them, so the cursor carries no tenant.
-func platformIdentityNextCursor(identities []store.PlatformIdentity, limit int) string {
+// globally unique UUIDs and the query is ordered by them, so the opaque cursor carries no
+// tenant. nil means the walk is complete.
+func platformIdentityNextCursor(identities []store.PlatformIdentity, limit int) *string {
 	if len(identities) != limit || limit <= 0 {
-		return ""
+		return nil
 	}
-	return identities[len(identities)-1].ID.String()
+	cursor := identities[len(identities)-1].ID.String()
+	return &cursor
 }
 
 func parsePlatformIdentityStatus(raw string) (string, bool) {
@@ -87,16 +89,16 @@ func (s *Server) platformListIdentities(w http.ResponseWriter, r *http.Request) 
 	if raw := strings.TrimSpace(r.URL.Query().Get("cursor")); raw != "" {
 		parsed, err := uuid.Parse(raw)
 		if err != nil {
-			platform.WriteProblem(w, r, http.StatusBadRequest, "invalid_request", "cursor 无效")
+			platform.WriteProblem(w, r, http.StatusBadRequest, "invalid_cursor", "cursor 无效或已过期")
 			return
 		}
 		after = &parsed
 	}
-	limit := 100
+	limit := 50
 	if raw := strings.TrimSpace(r.URL.Query().Get("limit")); raw != "" {
 		parsed, err := strconv.Atoi(raw)
-		if err != nil || parsed <= 0 || parsed > 500 {
-			platform.WriteProblem(w, r, http.StatusBadRequest, "invalid_request", "limit 必须在 1 到 500 之间")
+		if err != nil || parsed <= 0 || parsed > 100 {
+			platform.WriteProblem(w, r, http.StatusBadRequest, "invalid_request", "limit 必须在 1 到 100 之间")
 			return
 		}
 		limit = parsed
@@ -247,20 +249,28 @@ func (s *Server) platformLinkMembership(w http.ResponseWriter, r *http.Request) 
 	})
 	if err != nil {
 		if errors.Is(err, store.ErrPlatformIdentityMembershipConflict) {
-			platform.WriteProblem(w, r, http.StatusConflict, "conflict", "账号已关联其他平台身份")
+			platform.WriteProblem(w, r, http.StatusConflict, "membership_exists", "账号已关联其他平台身份")
 			return
 		}
 		if store.IsForeignKeyViolation(err) {
-			platform.WriteProblem(w, r, http.StatusBadRequest, "invalid_request", "租户或账号不存在")
+			platform.WriteProblem(w, r, http.StatusNotFound, "not_found", "租户或账号不存在")
 			return
 		}
 		platform.InternalError(w, r, s.log, err)
 		return
 	}
-	platform.WriteJSON(w, http.StatusOK, map[string]any{
-		"platform_identity_id": identityID, "tenant_id": request.TenantID,
-		"user_id": request.UserID, "linked": linked,
-	})
+	member, err := s.st.PlatformIdentityMembership(ctx, identityID, request.TenantID, request.UserID)
+	if err != nil {
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	if !linked {
+		platform.WriteJSON(w, http.StatusOK, member)
+		return
+	}
+	w.Header().Set("Location", "/platform/v1/identities/"+identityID.String()+
+		"/memberships/"+request.TenantID.String()+"/"+request.UserID.String())
+	platform.WriteJSON(w, http.StatusCreated, member)
 }
 
 func (s *Server) platformUnlinkMembership(w http.ResponseWriter, r *http.Request) {
@@ -285,16 +295,16 @@ func (s *Server) platformUnlinkMembership(w http.ResponseWriter, r *http.Request
 			return err
 		}
 		removed = changed
+		if !changed {
+			return nil
+		}
 		if err := s.appendAudit(ctx, tx, r, auditInput{
 			ActorType: actorType(r), ActorID: actorID(r),
 			Action: "platform.identity.member.unlinked", TargetType: "platform_identity",
 			TargetID: identityID.String(), Outcome: "success",
-			Detail: map[string]any{"tenant_id": tenantID, "user_id": userID, "changed": changed},
+			Detail: map[string]any{"tenant_id": tenantID, "user_id": userID},
 		}); err != nil {
 			return err
-		}
-		if !changed {
-			return nil
 		}
 		return s.publish(tx, events.KindPlatformIdentityUnlinked, events.AggregatePlatformIdentity,
 			identityID, nil, events.PlatformIdentityLinked{
@@ -309,9 +319,7 @@ func (s *Server) platformUnlinkMembership(w http.ResponseWriter, r *http.Request
 		platform.WriteProblem(w, r, http.StatusNotFound, "not_found", "成员关系不存在")
 		return
 	}
-	platform.WriteJSON(w, http.StatusOK, map[string]any{
-		"platform_identity_id": identityID, "tenant_id": tenantID, "user_id": userID, "unlinked": true,
-	})
+	w.WriteHeader(http.StatusNoContent)
 }
 
 type platformStatusRequest struct {
@@ -342,7 +350,7 @@ func (s *Server) platformSetIdentityStatus(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	if identity.Status == "merged" {
-		platform.WriteProblem(w, r, http.StatusConflict, "invalid_state", "已合并的平台身份不能切换状态")
+		platform.WriteProblem(w, r, http.StatusUnprocessableEntity, "invalid_state", "已合并的平台身份不能切换状态")
 		return
 	}
 	now := s.now().UTC()
@@ -376,15 +384,18 @@ func (s *Server) platformSetIdentityStatus(w http.ResponseWriter, r *http.Reques
 	})
 	if err != nil {
 		if errors.Is(err, store.ErrPlatformIdentityMerged) {
-			platform.WriteProblem(w, r, http.StatusConflict, "invalid_state", "已合并的平台身份不能切换状态")
+			platform.WriteProblem(w, r, http.StatusUnprocessableEntity, "invalid_state", "已合并的平台身份不能切换状态")
 			return
 		}
 		platform.InternalError(w, r, s.log, err)
 		return
 	}
-	platform.WriteJSON(w, http.StatusOK, map[string]any{
-		"platform_identity_id": identityID, "status": request.Status, "changed": changed,
-	})
+	updated, err := s.st.PlatformIdentityByID(ctx, identityID)
+	if err != nil {
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	platform.WriteJSON(w, http.StatusOK, updated)
 }
 
 type platformMergeRequest struct {
@@ -405,19 +416,43 @@ func (s *Server) platformMergeIdentities(w http.ResponseWriter, r *http.Request)
 		platform.WriteProblem(w, r, http.StatusBadRequest, "invalid_request", "source_id 与 target_id 均为必填")
 		return
 	}
-	if request.SourceID == request.TargetID {
-		platform.WriteProblem(w, r, http.StatusBadRequest, "invalid_request", "source_id 与 target_id 不能相同")
+	ctx := r.Context()
+	source, err := s.st.PlatformIdentityByID(ctx, request.SourceID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			platform.WriteProblem(w, r, http.StatusNotFound, "not_found", "源平台身份不存在")
+			return
+		}
+		platform.InternalError(w, r, s.log, err)
 		return
 	}
-	ctx := r.Context()
+	target, err := s.st.PlatformIdentityByID(ctx, request.TargetID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			platform.WriteProblem(w, r, http.StatusNotFound, "not_found", "目标平台身份不存在")
+			return
+		}
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	if request.SourceID == request.TargetID || target.Status == "merged" {
+		platform.WriteProblem(w, r, http.StatusUnprocessableEntity, "invalid_state", "来源与目标必须是不同的未合并身份")
+		return
+	}
+	if source.Status == "merged" {
+		if source.MergedInto != nil && *source.MergedInto == request.TargetID {
+			platform.WriteJSON(w, http.StatusOK, target)
+			return
+		}
+		platform.WriteProblem(w, r, http.StatusUnprocessableEntity, "invalid_state", "源平台身份已合并到其他目标")
+		return
+	}
 	now := s.now().UTC()
-	var result store.PlatformIdentityMergeResult
-	err := s.st.InTx(ctx, func(tx *store.Store) error {
+	err = s.st.InTx(ctx, func(tx *store.Store) error {
 		merged, err := tx.MergePlatformIdentities(ctx, request.SourceID, request.TargetID, now)
 		if err != nil {
 			return err
 		}
-		result = merged
 		if err := s.appendAudit(ctx, tx, r, auditInput{
 			ActorType: actorType(r), ActorID: actorID(r),
 			Action: "platform.identity.merged", TargetType: "platform_identity",
@@ -441,13 +476,18 @@ func (s *Server) platformMergeIdentities(w http.ResponseWriter, r *http.Request)
 		case errors.Is(err, store.ErrNotFound):
 			platform.WriteProblem(w, r, http.StatusNotFound, "not_found", "平台身份不存在")
 		case errors.Is(err, store.ErrPlatformIdentityMerged):
-			platform.WriteProblem(w, r, http.StatusConflict, "invalid_state", "已合并的平台身份不能再次合并")
+			platform.WriteProblem(w, r, http.StatusUnprocessableEntity, "invalid_state", "已合并的平台身份不能再次合并")
 		default:
 			platform.InternalError(w, r, s.log, err)
 		}
 		return
 	}
-	platform.WriteJSON(w, http.StatusOK, result)
+	mergedTarget, lookupErr := s.st.PlatformIdentityByID(ctx, request.TargetID)
+	if lookupErr != nil {
+		platform.InternalError(w, r, s.log, lookupErr)
+		return
+	}
+	platform.WriteJSON(w, http.StatusOK, mergedTarget)
 }
 
 // writePlatformIdentityCredentialError maps a missing or inactive directory link to an

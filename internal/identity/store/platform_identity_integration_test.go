@@ -131,6 +131,12 @@ func TestPlatformIdentityBackfill(t *testing.T) {
 		Scan(&members); err != nil || members != 2 {
 		t.Fatalf("live members = %d, %v", members, err)
 	}
+	var sources int
+	if err := conn.QueryRow(ctx,
+		`SELECT count(*) FROM platform_identity_member WHERE platform_identity_id = $1 AND link_source = 'backfill'`,
+		identityID).Scan(&sources); err != nil || sources != 2 {
+		t.Fatalf("backfill link sources = %d, %v", sources, err)
+	}
 	for _, userID := range []uuid.UUID{first, second} {
 		var linked bool
 		if err := conn.QueryRow(ctx,
@@ -206,6 +212,12 @@ func TestPlatformIdentityDirectoryLifecycle(t *testing.T) {
 	members, err := st.PlatformIdentityMemberships(ctx, identity.ID)
 	if err != nil || len(members) != 2 {
 		t.Fatalf("memberships = %+v, %v", members, err)
+	}
+	for _, member := range members {
+		if member.TenantSlug == "" || member.TenantName == "" || member.Username == "" ||
+			member.Email == "" || member.UserStatus != "active" || member.LinkSource != "email" {
+			t.Fatalf("membership not enriched = %+v", member)
+		}
 	}
 	for _, user := range []*store.User{first, second} {
 		linked, err := st.PlatformIdentityForUser(ctx, user.TenantID, user.ID)

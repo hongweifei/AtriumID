@@ -32,12 +32,17 @@ type PlatformIdentity struct {
 	UpdatedAt    time.Time  `json:"updated_at"`
 }
 
-// PlatformIdentityMember links one tenant account to a platform identity. It exposes no
-// tenant credential, factor or session state.
+// PlatformIdentityMember is the public membership view: one tenant account linked to a
+// platform identity. It exposes no credential, factor or session state.
 type PlatformIdentityMember struct {
-	PlatformIdentityID uuid.UUID `json:"platform_identity_id"`
+	PlatformIdentityID uuid.UUID `json:"-"`
 	TenantID           uuid.UUID `json:"tenant_id"`
+	TenantSlug         string    `json:"tenant_slug"`
+	TenantName         string    `json:"tenant_name"`
 	UserID             uuid.UUID `json:"user_id"`
+	Username           string    `json:"username"`
+	Email              string    `json:"email"`
+	UserStatus         string    `json:"user_status"`
 	LinkSource         string    `json:"link_source"`
 	LinkedAt           time.Time `json:"linked_at"`
 }
@@ -114,42 +119,53 @@ func (s *Store) PlatformIdentityForAccount(ctx context.Context, userID uuid.UUID
 		  WHERE m.user_id = $1`, userID))
 }
 
+const platformIdentityMemberColumns = `m.platform_identity_id, m.tenant_id, t.slug, t.name,
+	m.user_id, u.username, u.email, u.status, m.link_source, m.linked_at`
+
+func scanPlatformIdentityMember(row pgx.Row) (*PlatformIdentityMember, error) {
+	var member PlatformIdentityMember
+	err := row.Scan(&member.PlatformIdentityID, &member.TenantID, &member.TenantSlug,
+		&member.TenantName, &member.UserID, &member.Username, &member.Email,
+		&member.UserStatus, &member.LinkSource, &member.LinkedAt)
+	if err != nil {
+		return nil, notFound(err)
+	}
+	return &member, nil
+}
+
 // PlatformIdentityMemberships lists the accounts linked to a directory row in stable order.
 func (s *Store) PlatformIdentityMemberships(ctx context.Context, identityID uuid.UUID) ([]PlatformIdentityMember, error) {
 	rows, err := s.q().Query(ctx,
-		`SELECT platform_identity_id, tenant_id, user_id, link_source, linked_at
-		   FROM platform_identity_member
-		  WHERE platform_identity_id = $1
-		  ORDER BY tenant_id, user_id`, identityID)
+		`SELECT `+platformIdentityMemberColumns+`
+		   FROM platform_identity_member m
+		   JOIN app_tenant t ON t.id = m.tenant_id
+		   JOIN app_user u ON u.id = m.user_id
+		  WHERE m.platform_identity_id = $1
+		  ORDER BY m.tenant_id, m.user_id`, identityID)
 	if err != nil {
 		return nil, fmt.Errorf("store: platform identity memberships: %w", err)
 	}
 	defer rows.Close()
 	var out []PlatformIdentityMember
 	for rows.Next() {
-		var member PlatformIdentityMember
-		if err := rows.Scan(&member.PlatformIdentityID, &member.TenantID, &member.UserID,
-			&member.LinkSource, &member.LinkedAt); err != nil {
+		member, err := scanPlatformIdentityMember(rows)
+		if err != nil {
 			return nil, err
 		}
-		out = append(out, member)
+		out = append(out, *member)
 	}
 	return out, rows.Err()
 }
 
-// PlatformIdentityMembership resolves one membership without leaking any account state.
+// PlatformIdentityMembership resolves one enriched membership.
 func (s *Store) PlatformIdentityMembership(ctx context.Context, identityID, tenantID, userID uuid.UUID) (*PlatformIdentityMember, error) {
-	var member PlatformIdentityMember
-	err := s.q().QueryRow(ctx,
-		`SELECT platform_identity_id, tenant_id, user_id, link_source, linked_at
-		   FROM platform_identity_member
-		  WHERE platform_identity_id = $1 AND tenant_id = $2 AND user_id = $3`,
-		identityID, tenantID, userID).
-		Scan(&member.PlatformIdentityID, &member.TenantID, &member.UserID, &member.LinkSource, &member.LinkedAt)
-	if err != nil {
-		return nil, notFound(err)
-	}
-	return &member, nil
+	return scanPlatformIdentityMember(s.q().QueryRow(ctx,
+		`SELECT `+platformIdentityMemberColumns+`
+		   FROM platform_identity_member m
+		   JOIN app_tenant t ON t.id = m.tenant_id
+		   JOIN app_user u ON u.id = m.user_id
+		  WHERE m.platform_identity_id = $1 AND m.tenant_id = $2 AND m.user_id = $3`,
+		identityID, tenantID, userID))
 }
 
 // ListPlatformIdentities pages the tenant-free directory by primary key. query is a

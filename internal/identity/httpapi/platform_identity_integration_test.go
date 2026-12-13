@@ -107,12 +107,12 @@ func TestPlatformIdentityAPIAuthorizationAndAudit(t *testing.T) {
 	}
 	var listBody struct {
 		Identities []store.PlatformIdentity `json:"identities"`
-		NextCursor string                   `json:"next_cursor"`
+		NextCursor *string                  `json:"next_cursor"`
 	}
 	if err := json.Unmarshal(recorder.Body.Bytes(), &listBody); err != nil {
 		t.Fatalf("list body: %v", err)
 	}
-	if len(listBody.Identities) != 3 || listBody.NextCursor != "" {
+	if len(listBody.Identities) != 3 || listBody.NextCursor != nil {
 		t.Fatalf("list = %+v", listBody)
 	}
 
@@ -129,16 +129,26 @@ func TestPlatformIdentityAPIAuthorizationAndAudit(t *testing.T) {
 	if err := json.Unmarshal(recorder.Body.Bytes(), &listBody); err != nil {
 		t.Fatalf("page body: %v", err)
 	}
-	if len(listBody.Identities) != 2 || listBody.NextCursor == "" {
+	if len(listBody.Identities) != 2 || listBody.NextCursor == nil || *listBody.NextCursor == "" {
 		t.Fatalf("page 1 = %+v", listBody)
 	}
 	recorder = httptest.NewRecorder()
-	server.platformListIdentities(recorder, platformTestRequest(http.MethodGet, "/platform/v1/identities?query="+query+"&limit=2&cursor="+listBody.NextCursor, "", nil, platformUserPrincipal(platformAdmin)))
+	server.platformListIdentities(recorder, platformTestRequest(http.MethodGet, "/platform/v1/identities?query="+query+"&limit=2&cursor="+*listBody.NextCursor, "", nil, platformUserPrincipal(platformAdmin)))
 	if err := json.Unmarshal(recorder.Body.Bytes(), &listBody); err != nil {
 		t.Fatalf("page 2 body: %v", err)
 	}
-	if len(listBody.Identities) != 1 || listBody.NextCursor != "" {
+	if len(listBody.Identities) != 1 || listBody.NextCursor != nil {
 		t.Fatalf("page 2 = %+v", listBody)
+	}
+	recorder = httptest.NewRecorder()
+	server.platformListIdentities(recorder, platformTestRequest(http.MethodGet, "/platform/v1/identities?limit=101", "", nil, platformUserPrincipal(platformAdmin)))
+	if recorder.Code != http.StatusBadRequest {
+		t.Fatalf("oversized limit status = %d", recorder.Code)
+	}
+	recorder = httptest.NewRecorder()
+	server.platformListIdentities(recorder, platformTestRequest(http.MethodGet, "/platform/v1/identities?cursor=not-a-cursor", "", nil, platformUserPrincipal(platformAdmin)))
+	if recorder.Code != http.StatusBadRequest || !strings.Contains(recorder.Body.String(), `"invalid_cursor"`) {
+		t.Fatalf("invalid cursor status = %d: %s", recorder.Code, recorder.Body.String())
 	}
 
 	identity, err := st.PlatformIdentityForUser(ctx, tenant.ID, first.ID)
@@ -162,13 +172,33 @@ func TestPlatformIdentityAPIAuthorizationAndAudit(t *testing.T) {
 	linkBody := `{"tenant_id":"` + tenant.ID.String() + `","user_id":"` + manual.ID.String() + `"}`
 	recorder = httptest.NewRecorder()
 	server.platformLinkMembership(recorder, platformTestRequest(http.MethodPost, linkPath, linkBody, map[string]string{"identityID": identity.ID.String()}, platformUserPrincipal(platformAdmin)))
-	if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), `"linked":true`) {
+	if recorder.Code != http.StatusCreated {
 		t.Fatalf("link status = %d: %s", recorder.Code, recorder.Body.String())
+	}
+	var created store.PlatformIdentityMember
+	if err := json.Unmarshal(recorder.Body.Bytes(), &created); err != nil {
+		t.Fatalf("link body: %v", err)
+	}
+	if created.TenantSlug != tenant.Slug || created.TenantName != tenant.Name ||
+		created.Username != manual.Username || created.Email != manual.Email ||
+		created.UserStatus != manual.Status || created.LinkSource == "" ||
+		created.TenantID != tenant.ID || created.UserID != manual.ID {
+		t.Fatalf("created membership = %+v", created)
+	}
+	if location := recorder.Header().Get("Location"); location == "" {
+		t.Fatal("created membership omitted Location")
 	}
 	recorder = httptest.NewRecorder()
 	server.platformLinkMembership(recorder, platformTestRequest(http.MethodPost, linkPath, linkBody, map[string]string{"identityID": identity.ID.String()}, platformUserPrincipal(platformAdmin)))
-	if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), `"linked":false`) {
+	if recorder.Code != http.StatusOK {
 		t.Fatalf("idempotent link status = %d: %s", recorder.Code, recorder.Body.String())
+	}
+	var existing store.PlatformIdentityMember
+	if err := json.Unmarshal(recorder.Body.Bytes(), &existing); err != nil {
+		t.Fatalf("idempotent link body: %v", err)
+	}
+	if existing.UserID != manual.ID || existing.LinkedAt.IsZero() {
+		t.Fatalf("idempotent link body = %+v", existing)
 	}
 	other, err := st.PlatformIdentityForUser(ctx, tenant.ID, second.ID)
 	if err != nil {
@@ -179,13 +209,51 @@ func TestPlatformIdentityAPIAuthorizationAndAudit(t *testing.T) {
 	if recorder.Code != http.StatusConflict {
 		t.Fatalf("conflicting link status = %d: %s", recorder.Code, recorder.Body.String())
 	}
+	recorder = httptest.NewRecorder()
+	server.platformGetIdentity(recorder, platformTestRequest(http.MethodGet, "/platform/v1/identities/"+identity.ID.String(), "", map[string]string{"identityID": identity.ID.String()}, platformUserPrincipal(platformAdmin)))
+	var detail struct {
+		store.PlatformIdentity
+		Memberships []store.PlatformIdentityMember `json:"memberships"`
+	}
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("detail status = %d: %s", recorder.Code, recorder.Body.String())
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &detail); err != nil {
+		t.Fatalf("detail body: %v", err)
+	}
+	if detail.ID != identity.ID || len(detail.Memberships) != 2 || detail.Memberships[0].TenantSlug == "" ||
+		detail.Memberships[0].Username == "" || detail.Memberships[0].UserStatus == "" {
+		t.Fatalf("detail = %+v", detail)
+	}
+	recorder = httptest.NewRecorder()
+	server.platformListMemberships(recorder, platformTestRequest(http.MethodGet, "/platform/v1/identities/"+identity.ID.String()+"/memberships", "", map[string]string{"identityID": identity.ID.String()}, platformUserPrincipal(platformAdmin)))
+	var membershipsBody struct {
+		Memberships []store.PlatformIdentityMember `json:"memberships"`
+	}
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("memberships status = %d: %s", recorder.Code, recorder.Body.String())
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &membershipsBody); err != nil {
+		t.Fatalf("memberships body: %v", err)
+	}
+	if len(membershipsBody.Memberships) != 2 || membershipsBody.Memberships[0].Email == "" ||
+		membershipsBody.Memberships[0].TenantName == "" {
+		t.Fatalf("memberships = %+v", membershipsBody)
+	}
 
 	// Suspend blocks new token issuance and userinfo while leaving tenant accounts intact.
 	statusPath := "/platform/v1/identities/" + identity.ID.String() + "/status"
 	recorder = httptest.NewRecorder()
 	server.platformSetIdentityStatus(recorder, platformTestRequest(http.MethodPost, statusPath, `{"status":"suspended"}`, map[string]string{"identityID": identity.ID.String()}, platformUserPrincipal(platformAdmin)))
-	if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), `"changed":true`) {
+	if recorder.Code != http.StatusOK {
 		t.Fatalf("suspend status = %d: %s", recorder.Code, recorder.Body.String())
+	}
+	var suspended store.PlatformIdentity
+	if err := json.Unmarshal(recorder.Body.Bytes(), &suspended); err != nil {
+		t.Fatalf("suspend body: %v", err)
+	}
+	if suspended.ID != identity.ID || suspended.Status != "suspended" || suspended.PrimaryEmail != identity.PrimaryEmail {
+		t.Fatalf("suspend identity = %+v", suspended)
 	}
 	if _, err := server.platformIdentityForToken(ctx, tenant.ID, first.ID); !errors.Is(err, errPlatformIdentityInactive) {
 		t.Fatalf("suspended token lookup = %v", err)
@@ -197,6 +265,9 @@ func TestPlatformIdentityAPIAuthorizationAndAudit(t *testing.T) {
 	server.platformSetIdentityStatus(recorder, platformTestRequest(http.MethodPost, statusPath, `{"status":"active"}`, map[string]string{"identityID": identity.ID.String()}, platformUserPrincipal(platformAdmin)))
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("activate status = %d: %s", recorder.Code, recorder.Body.String())
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &suspended); err != nil || suspended.Status != "active" {
+		t.Fatalf("activate identity = %+v, %v", suspended, err)
 	}
 
 	// The downstream directory claim comes from the store link, not a request field.
@@ -236,21 +307,41 @@ func TestPlatformIdentityAPIAuthorizationAndAudit(t *testing.T) {
 	}
 
 	// Merge source into target: memberships move, source becomes merged and audit/events fire.
-	recorder = httptest.NewRecorder()
 	mergeBody := `{"source_id":"` + identity.ID.String() + `","target_id":"` + other.ID.String() + `"}`
+	recorder = httptest.NewRecorder()
 	server.platformMergeIdentities(recorder, platformTestRequest(http.MethodPost, "/platform/v1/identities/merge", mergeBody, nil, platformUserPrincipal(platformAdmin)))
-	if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), `"moved_memberships":2`) {
+	if recorder.Code != http.StatusOK {
 		t.Fatalf("merge status = %d: %s", recorder.Code, recorder.Body.String())
+	}
+	var mergedTarget store.PlatformIdentity
+	if err := json.Unmarshal(recorder.Body.Bytes(), &mergedTarget); err != nil {
+		t.Fatalf("merge body: %v", err)
+	}
+	if mergedTarget.ID != other.ID || mergedTarget.Status != "active" || mergedTarget.MergedInto != nil {
+		t.Fatalf("merge target = %+v", mergedTarget)
 	}
 	merged, err := st.PlatformIdentityByID(ctx, identity.ID)
 	if err != nil || merged.Status != "merged" || merged.MergedInto == nil || *merged.MergedInto != other.ID {
 		t.Fatalf("merged source = %+v, %v", merged, err)
 	}
+	recorder = httptest.NewRecorder()
+	server.platformMergeIdentities(recorder, platformTestRequest(http.MethodPost, "/platform/v1/identities/merge", mergeBody, nil, platformUserPrincipal(platformAdmin)))
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("replayed merge status = %d: %s", recorder.Code, recorder.Body.String())
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &mergedTarget); err != nil || mergedTarget.ID != other.ID {
+		t.Fatalf("replayed merge target = %+v, %v", mergedTarget, err)
+	}
 	unlinkPath := "/platform/v1/identities/" + other.ID.String() + "/memberships/" + tenant.ID.String() + "/" + manual.ID.String()
 	recorder = httptest.NewRecorder()
 	server.platformUnlinkMembership(recorder, platformTestRequest(http.MethodDelete, unlinkPath, "", map[string]string{"identityID": other.ID.String(), "tenantID": tenant.ID.String(), "userID": manual.ID.String()}, platformUserPrincipal(platformAdmin)))
-	if recorder.Code != http.StatusOK {
+	if recorder.Code != http.StatusNoContent || recorder.Body.Len() != 0 {
 		t.Fatalf("unlink status = %d: %s", recorder.Code, recorder.Body.String())
+	}
+	recorder = httptest.NewRecorder()
+	server.platformUnlinkMembership(recorder, platformTestRequest(http.MethodDelete, unlinkPath, "", map[string]string{"identityID": other.ID.String(), "tenantID": tenant.ID.String(), "userID": manual.ID.String()}, platformUserPrincipal(platformAdmin)))
+	if recorder.Code != http.StatusNotFound {
+		t.Fatalf("missing unlink status = %d: %s", recorder.Code, recorder.Body.String())
 	}
 
 	stream, err := st.EventsAfter(ctx, baseline, 200)

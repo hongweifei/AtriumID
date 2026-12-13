@@ -76,7 +76,7 @@ SELECT (substr(md5(email), 1, 8) || '-' ||
   FROM representatives;
 
 INSERT INTO platform_identity_member (platform_identity_id, tenant_id, user_id, link_source, linked_at)
-SELECT identity.id, u.tenant_id, u.id, 'email', now()
+SELECT identity.id, u.tenant_id, u.id, 'backfill', now()
   FROM app_user u
   JOIN platform_identity identity
     ON identity.primary_email = lower(btrim(u.email))

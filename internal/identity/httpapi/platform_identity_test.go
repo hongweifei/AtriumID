@@ -10,14 +10,14 @@ import (
 
 func TestPlatformIdentityNextCursor(t *testing.T) {
 	identities := []store.PlatformIdentity{{ID: uuid.MustParse("00000000-0000-0000-0000-000000000001")}, {ID: uuid.MustParse("00000000-0000-0000-0000-000000000002")}}
-	if got := platformIdentityNextCursor(identities, 2); got != "00000000-0000-0000-0000-000000000002" {
-		t.Fatalf("full page cursor = %q", got)
+	if got := platformIdentityNextCursor(identities, 2); got == nil || *got != "00000000-0000-0000-0000-000000000002" {
+		t.Fatalf("full page cursor = %v", got)
 	}
-	if got := platformIdentityNextCursor(identities, 3); got != "" {
-		t.Fatalf("short page cursor = %q", got)
+	if got := platformIdentityNextCursor(identities, 3); got != nil {
+		t.Fatalf("short page cursor = %q", *got)
 	}
-	if got := platformIdentityNextCursor(nil, 0); got != "" {
-		t.Fatalf("zero limit cursor = %q", got)
+	if got := platformIdentityNextCursor(nil, 0); got != nil {
+		t.Fatalf("zero limit cursor = %q", *got)
 	}
 }
 

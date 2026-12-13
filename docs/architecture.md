@@ -206,7 +206,7 @@ ID 令牌与 `/userinfo` 在标准 OpenID Connect 声明之外，按 `ATRIUM_AUT
 
 所有创建账号的路径（平台与租户管理、自助注册、bootstrap、JML、外部身份）都在创建事务内按邮箱自动关联；已有关联时复用，不存在时创建。账号改名只有在其它活跃成员都使用同一新邮箱且该邮箱未被其他目录行占用时才推进规范邮箱；归档账号只保留成员关系，不删除目录行。租户迁移通过 `app_user.tenant_id` 触发器同步成员关系的 `tenant_id`。
 
-管理 API 位于 `/platform/v1`，要求服务管理令牌或平台权限 `platform.identity.read` / `platform.identity.manage`，租户管理员的租户权限目录不包含这两个键。读接口列出与查询目录、读取成员关系；管理接口建立/解除成员关系、停用/激活与合并。分页游标为目录主键 UUID，不含租户。合并把源成员关系迁入目标（目标优先、冲突计数回报），源行标记 `merged` 并保留 `merged_into`。
+管理 API 位于 `/platform/v1`，要求服务管理令牌或平台权限 `platform.identity.read` / `platform.identity.manage`，租户管理员的租户权限目录不包含这两个键。成员关系响应按平台契约联表返回 `tenant_slug`、`tenant_name`、`username`、`email` 与租户账号状态 `user_status`（不是平台状态）；POST 新建返回 `201` 与完整成员关系，重复的同一关联幂等返回 `200` 与既有成员关系，另一目录行占用该账号时返回 `409 membership_exists`；DELETE 成功返回 `204`，不存在返回 `404`。列表 `limit` 为 1..100、默认 50；游标是本服务生成的目录 UUID，不透明且不含租户，`next_cursor` 为 `null` 表示结束，非法游标返回 `400 invalid_cursor`。状态切换与合并都返回完整的 `PlatformIdentity`；同一合并重放幂等返回目标身份。合并把源成员关系迁入目标（目标优先、冲突计数回报），源行标记 `merged` 并保留 `merged_into`。
 
 停用目录行只阻塞新的令牌签发与 `/userinfo`，不会静默禁用租户账号、撤销会话或修改密码与 MFA。所有写操作写入审计链，并以 `tenant_id = NULL` 发布 `platform.identity.linked`、`.unlinked`、`.suspended`、`.activated`、`.merged` 领域事件；同步消费者对未知平台事件按 `noop` 处理。
 
