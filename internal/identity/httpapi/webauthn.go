@@ -11,6 +11,7 @@ import (
 
 	"github.com/atrium-platform/atrium/internal/domain/events"
 	"github.com/atrium-platform/atrium/internal/identity/auth"
+	"github.com/atrium-platform/atrium/internal/identity/policy"
 	"github.com/atrium-platform/atrium/internal/identity/store"
 	"github.com/atrium-platform/atrium/internal/platform"
 	"github.com/atrium-platform/atrium/internal/platform/id"
@@ -42,6 +43,13 @@ func toWebAuthnUser(user *store.User, credentials []store.WebAuthnCredential) au
 		DisplayName: user.DisplayName,
 		Credentials: converted,
 	}
+}
+
+// passkeyMeetsMFA reports whether a passkey assertion may satisfy the evaluated policy.
+// A passkey that did not assert user verification records only hwk and must not bypass
+// a tenant or role requirement, while a verified passkey records hwk and mfa.
+func passkeyMeetsMFA(decision policy.Decision, amr []string) bool {
+	return !decision.Required || amrSatisfiesMFA(amr)
 }
 
 // loginCSRFValid accepts the login cookie bound to the authorisation request.
@@ -165,6 +173,22 @@ func (s *Server) webauthnLoginFinish(w http.ResponseWriter, r *http.Request) {
 	if credential.UserVerified {
 		amr = append(amr, "mfa")
 		acr = acrMFA
+	}
+	decision, err := s.mfaDecision(ctx, user.TenantID, user.ID, policy.LoginContext{})
+	if err != nil {
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	if !passkeyMeetsMFA(decision, amr) {
+		tenant, err := s.st.TenantByID(ctx, user.TenantID)
+		if err != nil {
+			platform.InternalError(w, r, s.log, err)
+			return
+		}
+		s.recordDeniedLogin(ctx, r, user, request, "passkey does not satisfy MFA policy")
+		localizer := s.localizerForTenant(r, tenant.Locale)
+		platform.WriteProblem(w, r, http.StatusForbidden, "mfa_required", localizer.T("该通行密钥未完成用户验证，无法满足多因素要求，请改用密码与动态验证码登录"))
+		return
 	}
 	var session *store.Session
 	err = s.st.InTx(ctx, func(tx *store.Store) error {

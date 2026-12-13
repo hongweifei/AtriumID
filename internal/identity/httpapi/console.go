@@ -301,6 +301,12 @@ func (s *Server) consoleLoginSubmit(w http.ResponseWriter, r *http.Request) {
 		s.renderConsoleLogin(w, r, http.StatusUnauthorized, view, tenantSlug)
 		return
 	}
+	if auth.PasswordExpired(user.PasswordUpdatedAt, now, s.cfg.Password.MaxAge) {
+		s.consoleAuditLogin(ctx, r, &tenant.ID, user.ID, username, "denied")
+		view.Error = "密码已过期，请通过找回密码重置后再登录"
+		s.renderConsoleLogin(w, r, http.StatusForbidden, view, tenantSlug)
+		return
+	}
 	if err := s.st.ClearLoginFailures(ctx, user.ID); err != nil {
 		platform.InternalError(w, r, s.log, err)
 		return
@@ -328,12 +334,29 @@ func (s *Server) consoleLoginSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	amr := []string{"pwd"}
-	if hasTOTP && (otp != "" || decision.Required) {
+	switch {
+	case decision.Required && hasTOTP:
 		if otp == "" {
 			view.Error = "该登录需要动态验证码"
 			s.renderConsoleLogin(w, r, http.StatusUnauthorized, view, tenantSlug)
 			return
 		}
+		method, err := s.verifySecondFactor(ctx, user.ID, factor, otp)
+		if err != nil {
+			s.consoleRecordFailure(ctx, r, tenant.ID, username, user.ID)
+			view.Error = "动态验证码无效"
+			s.renderConsoleLogin(w, r, http.StatusUnauthorized, view, tenantSlug)
+			return
+		}
+		amr = append(amr, method, "mfa")
+	case decision.Required:
+		// The console has no passkey flow, so an account without TOTP cannot satisfy
+		// the requirement here; refuse instead of minting a password-only session.
+		s.consoleAuditLogin(ctx, r, &tenant.ID, user.ID, username, "denied")
+		view.Error = "该账号要求多因素验证，但尚未绑定动态验证码，请联系管理员完成绑定后再登录"
+		s.renderConsoleLogin(w, r, http.StatusForbidden, view, tenantSlug)
+		return
+	case hasTOTP && otp != "":
 		method, err := s.verifySecondFactor(ctx, user.ID, factor, otp)
 		if err != nil {
 			s.consoleRecordFailure(ctx, r, tenant.ID, username, user.ID)
