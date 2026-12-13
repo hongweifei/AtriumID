@@ -19,6 +19,11 @@ import type { ClientConfig } from "../config";
 import { errorMessageKey } from "../errors";
 import { loadAttachment, MediaDecryptionError, uploadAttachment } from "../matrix/media";
 import { loadSecuritySummary, type SecuritySummary } from "../matrix/security";
+import {
+    attachmentFailureKey,
+    attachmentSizeError,
+    MAX_ATTACHMENT_LABEL,
+} from "../security";
 import type { Locale, Translator } from "../i18n";
 import { disposeSessionRefresh } from "../matrix/client";
 import { logoutClient, type SessionVault } from "../matrix/session";
@@ -773,6 +778,12 @@ export class ChatApp {
             this.setComposerStatus(this.t.t("error.encryptionUnavailable"), "error");
             return;
         }
+        const sizeError = attachmentSizeError(file.size);
+        if (sizeError !== null) {
+            this.setComposerStatus(this.t.t(sizeError, { size: MAX_ATTACHMENT_LABEL }), "error");
+            input.value = "";
+            return;
+        }
         this.uploading = true;
         button.disabled = true;
         this.setComposerStatus(this.t.t("media.uploading"), "info");
@@ -780,8 +791,10 @@ export class ChatApp {
             const content = await uploadAttachment(this.client, file, room.hasEncryptionStateEvent());
             await this.client.sendEvent(room.roomId, EventType.RoomMessage, content as RoomMessageEventContent);
             this.setComposerStatus(this.t.t("media.sent"), "info");
-        } catch (error) {
-            this.setComposerStatus(this.t.t(errorMessageKey(error)), "error");
+            this.renderRoomList();
+            this.renderTimeline("bottom");
+        } catch {
+            this.setComposerStatus(this.t.t("media.uploadFailed"), "error");
         } finally {
             this.uploading = false;
             input.value = "";
@@ -921,6 +934,27 @@ export class ChatApp {
                         preload: "metadata",
                     }),
                 );
+            } else if (attachment.kind === "video") {
+                const video = h("video", {
+                    className: "attachment-video",
+                    controls: true,
+                    src: url,
+                    playsinline: true,
+                    preload: "metadata",
+                    "aria-label": this.t.t("media.videoAlt", { name: attachment.filename }),
+                });
+                video.addEventListener("error", () => {
+                    if (!host.isConnected) return;
+                    clear(host);
+                    host.append(
+                        h("p", {
+                            className: "attachment-status security-error",
+                            role: "alert",
+                            text: this.t.t(attachmentFailureKey("video", "unsupported")),
+                        }),
+                    );
+                });
+                host.append(video);
             } else {
                 host.append(
                     h("a", {
@@ -939,7 +973,16 @@ export class ChatApp {
                 h("p", {
                     className: "attachment-status security-error",
                     role: "alert",
-                    text: this.t.t(error instanceof MediaDecryptionError ? "media.decryptFailed" : "media.loadFailed"),
+                    text: this.t.t(
+                        attachmentFailureKey(
+                            attachment.kind,
+                            error instanceof MediaDecryptionError
+                                ? "decrypt"
+                                : attachment.kind === "video"
+                                  ? "unsupported"
+                                  : "load",
+                        ),
+                    ),
                 }),
             );
         }

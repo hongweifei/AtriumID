@@ -2,7 +2,11 @@ import { MatrixError } from "matrix-js-sdk";
 import { encodeRecoveryKey } from "matrix-js-sdk/lib/crypto-api/recovery-key.js";
 import { describe, expect, it } from "vitest";
 import {
+    attachmentFailureKey,
+    attachmentSizeError,
     backupErrorMessageKey,
+    MAX_ATTACHMENT_BYTES,
+    mediaKindForMimetype,
     presentAttachment,
     RecoveryKeyError,
     reduceVerificationState,
@@ -84,6 +88,16 @@ describe("attachment presentation", () => {
                 "Attachment",
             )?.kind,
         ).toBe("audio");
+        const video = presentAttachment(
+            {
+                msgtype: "m.video",
+                body: "clip.mp4",
+                url: "mxc://example/clip",
+                info: { mimetype: "video/mp4", size: 42 },
+            },
+            "Attachment",
+        );
+        expect(video).toMatchObject({ kind: "video", filename: "clip.mp4", mimetype: "video/mp4", size: 42 });
         expect(presentAttachment({ msgtype: "m.text", body: "hello" }, "Attachment")).toBeNull();
     });
 
@@ -111,6 +125,42 @@ describe("attachment presentation", () => {
             v: "v2",
         });
         expect(attachment?.mxcUrl).toBeUndefined();
+    });
+
+    it("presents encrypted videos through the same decryption path", () => {
+        const video = presentAttachment(
+            {
+                msgtype: "m.video",
+                body: "encrypted.mp4",
+                file: {
+                    url: "mxc://example/encrypted",
+                    key: { alg: "A256CTR", key_ops: ["encrypt"], kty: "oct", k: "secret", ext: true },
+                    iv: "iv",
+                    hashes: { sha256: "hash" },
+                    v: "v2",
+                },
+                info: { mimetype: "video/webm", size: 99 },
+            },
+            "Attachment",
+        );
+        expect(video?.kind).toBe("video");
+        expect(video?.encryptedFile?.url).toBe("mxc://example/encrypted");
+        expect(video?.mxcUrl).toBeUndefined();
+    });
+
+    it("maps video MIME types and video failures to explicit states", () => {
+        expect(mediaKindForMimetype("video/mp4")).toBe("m.video");
+        expect(mediaKindForMimetype("image/png")).toBe("m.image");
+        expect(mediaKindForMimetype("audio/ogg")).toBe("m.audio");
+        expect(mediaKindForMimetype("application/pdf")).toBe("m.file");
+        expect(attachmentFailureKey("video", "unsupported")).toBe("media.videoUnsupported");
+        expect(attachmentFailureKey("image", "decrypt")).toBe("media.decryptFailed");
+        expect(attachmentFailureKey("file", "load")).toBe("media.loadFailed");
+    });
+
+    it("rejects oversized attachments before upload", () => {
+        expect(attachmentSizeError(MAX_ATTACHMENT_BYTES)).toBeNull();
+        expect(attachmentSizeError(MAX_ATTACHMENT_BYTES + 1)).toBe("media.tooLarge");
     });
 });
 

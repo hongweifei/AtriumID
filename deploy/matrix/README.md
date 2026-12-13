@@ -72,7 +72,7 @@ cd deploy/matrix
 - 登录：客户端读取 `/_matrix/client/v3/login` 的登录方式，发起 `m.login.sso` 并回到 `/app/?loginToken=…`，随后以 `m.login.token` 换取会话；支持刷新令牌、刷新页面恢复会话以及调用 MAS 兼容登出端点。
 - 会话：按邀请、空间与普通会话分组并支持搜索，显示未读与邀请标记；时间线展示发送者、时间与消息，可加载更早消息，支持 Enter 发送、Shift+Enter 换行。
 - 安全：账号菜单“安全”展示设备验证状态、发起/接受 SAS emoji 与数字验证；可输入恢复密钥调用官方 key backup 恢复 API，缺少备份时可创建恢复密钥并启用备份，密钥只展示一次并支持复制/下载。加密房间会提示未验证设备与未备份状态，不会把密文当明文，也不会向未验证设备自动发送密钥。
-- 附件与邀请：支持加密/未加密的图片、文件与音频附件（认证媒体下载、官方附件加解密、上传失败就地提示）；邀请可接受或拒绝；“新建会话”支持名称、组织账号邀请与私密加密房间。
+- 附件与邀请：支持加密/未加密的图片、文件、音频与视频附件（认证媒体下载、官方附件加解密、上传失败就地提示）；视频使用浏览器原生播放器，无法解码时明确提示不支持；邀请可接受或拒绝；“新建会话”支持名称、组织账号邀请与私密加密房间。附件上限 200 MiB，`client_max_body_size` 为 `201m`，Synapse `max_upload_size` 为 `209715200`，重新运行 `setup.sh` 后生效。Caddy 不设请求体上限，由 nginx/Synapse 约束。
 - 加密：初始化 matrix-js-sdk Rust crypto 与 IndexedDB 持久化，加密房间显示明确标识；解密失败显示提示，加密未就绪时阻止发送，不会降级为明文。
 - 运行时配置：nginx 在 `http://client:8080` 提供静态资源，Caddy 以 `handle_path /app/*` 转发；`setup.sh` 将 `ATRIUM_BRAND_*` 渲染为 `data/client/config.js` 并只读挂载到 `/usr/share/nginx/html/config.js`。客户端读取 `window.ATRIUM_CLIENT_CONFIG`，支持 `brandName`、`logoUri`、`primaryColor`、`privacyUri`、`termsUri` 与可选 `homeserverUrl`；配置缺失或无效时显示可操作错误页。配置中不含任何令牌或客户端密钥。
 - 可访问性：键盘焦点样式、语义化地标与标签、状态播报；提供简体中文与英文，按浏览器语言初始化并记住手动切换。CSP 禁止内联脚本（仅允许加载 `/app/config.js`），WASM 使用 `'wasm-unsafe-eval'` 而非 JavaScript `eval`。
@@ -81,7 +81,7 @@ cd deploy/matrix
 
 - 安全面板依赖 MAS/Synapse 提供交叉签名与 key backup；首次登录的未验证设备无法自行完成验证，需在已登录设备上进入“安全”接受/发起 SAS。真实跨设备验证与备份恢复未在离线环境执行。
 - MAS 的登录选择、同意与账号页面由 MAS 默认模板渲染，其中仍会出现协议术语；若需完全隐藏，需要维护自定义 MAS 模板。
-- 视频附件不在浏览器中渲染，显示明确的不支持说明；图片、音频与文件附件可用。媒体下载依赖 Synapse 认证媒体端点，旧版服务器或未启用认证媒体时会显示加载错误。
+- 视频依赖浏览器解码能力；不支持的编码显示“不支持此视频格式”。媒体下载整体保存为 Blob，大视频会占用较多内存；媒体下载依赖 Synapse 认证媒体端点，旧版服务器或未启用认证媒体时会显示加载错误。
 
 ## 生产要求
 
