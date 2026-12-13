@@ -52,6 +52,11 @@ func (s *Server) userinfo(w http.ResponseWriter, r *http.Request) {
 		platform.WriteProblem(w, r, http.StatusUnauthorized, "invalid_token", "账号当前不可用")
 		return
 	}
+	authorization, err := s.authorizationClaims(r.Context(), user.TenantID, user.ID)
+	if err != nil {
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
 	body := map[string]any{
 		"sub":                user.ID.String(),
 		"name":               user.DisplayName,
@@ -60,6 +65,10 @@ func (s *Server) userinfo(w http.ResponseWriter, r *http.Request) {
 		"amr":                claims.AMR,
 		"acr":                claims.ACR,
 		"sid":                claims.SessionID,
+		"roles":              authorization.Roles,
+		"groups":             authorization.Groups,
+		"org_units":          authorization.OrgUnits,
+		"permissions":        authorization.Permissions,
 	}
 	if user.Email != "" && !strings.HasPrefix(user.Email, "archived-") {
 		body["email"] = user.Email

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"sync"
 	"time"
 
@@ -39,7 +40,48 @@ type AccessClaims struct {
 	E2EE      string   `json:"e2ee,omitempty"`
 }
 
-// IDClaims is the identity token payload.
+// AuthorizationClaims is the downstream authorisation view of an authenticated
+// account. Every slice is sorted in ascending byte order, deduplicated, and
+// serialised even when empty, so relying parties see a stable claim shape.
+type AuthorizationClaims struct {
+	Roles       []string `json:"roles"`
+	Groups      []string `json:"groups"`
+	OrgUnits    []string `json:"org_units"`
+	Permissions []string `json:"permissions"`
+}
+
+// NewAuthorizationClaims normalises the authorisation view. Roles are role keys,
+// groups are group keys, org units are organisation paths, and permissions are
+// the effective tenant-scope permission keys.
+func NewAuthorizationClaims(roles, groups, orgUnits, permissions []string) AuthorizationClaims {
+	return AuthorizationClaims{
+		Roles:       sortedUnique(roles),
+		Groups:      sortedUnique(groups),
+		OrgUnits:    sortedUnique(orgUnits),
+		Permissions: sortedUnique(permissions),
+	}
+}
+
+func sortedUnique(values []string) []string {
+	seen := make(map[string]struct{}, len(values))
+	out := make([]string, 0, len(values))
+	for _, value := range values {
+		if value == "" {
+			continue
+		}
+		if _, ok := seen[value]; ok {
+			continue
+		}
+		seen[value] = struct{}{}
+		out = append(out, value)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// IDClaims is the identity token payload. The embedded authorisation view is
+// promoted to top-level claims by JSON serialisation: roles, groups, org_units
+// and permissions are siblings of the standard claims.
 type IDClaims struct {
 	Issuer            string   `json:"iss"`
 	Subject           string   `json:"sub"`
@@ -56,6 +98,7 @@ type IDClaims struct {
 	EmailVerified     bool     `json:"email_verified,omitempty"`
 	SessionID         string   `json:"sid,omitempty"`
 	TenantID          string   `json:"tenant_id,omitempty"`
+	AuthorizationClaims
 }
 
 // Issuer signs and verifies tokens with a rotating keyring.
