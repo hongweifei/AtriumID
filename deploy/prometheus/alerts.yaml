@@ -24,6 +24,14 @@ groups:
         annotations:
           summary: 同步服务出现处理失败
           description: 五分钟内新增 {{ $value }} 次失败，检查同步服务日志。
+      - alert: AtriumSyncDeadLetters
+        expr: increase(atrium_sync_dead_letters_total[5m]) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: 同步服务写入死信
+          description: 五分钟内新增 {{ $value }} 条死信，消费游标已停在该事件，检查 GET /admin/v1/sync/dead-letters 与 Matrix 房间服务。
   - name: atrium-clock
     rules:
       - alert: AtriumClockSkew

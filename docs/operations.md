@@ -47,6 +47,7 @@
 - 审计表对 `UPDATE` 与普通 `DELETE` 仍由触发器拒绝。保留期清理在同一事务内设置 `atrium.audit_prune=on`，仅允许按时间前缀删除；该会话标记不应授予日常业务连接。
 - 合规要求覆盖完整历史时，必须在清理前导出审计记录；被删除前缀无法再从数据库恢复。
 - 归档账号在 `ATRIUM_ARCHIVE_PURGE_AFTER`（默认 90 天）后被匿名化：用户名与邮箱替换为不可反查值，口令置为不可验证明文，其他个人资料清空。审计日志中指向该账号的记录保持可读。
+- `archive_message` 由 `ATRIUM_ARCHIVE_MESSAGE_RETENTION` 控制保留期，默认 `0` 表示永久保留。守护任务每 5 分钟按 `sent_at` 分批删除超过保留期的消息（每批 500 条），并记录删除总数与截止时间；该任务只删除归档消息，不删除审计日志。归档消息被删除后无法从数据库恢复，需要更长历史时必须在删除前导出。
 - 过期授权请求、授权码、刷新令牌与 WebAuthn 会话由守护任务定期清理。
 
 ## 端到端加密策略语义
@@ -78,6 +79,24 @@
 
 归档范围从参与者加入房间那一刻开始。加入之前的消息因缺少当时的会话密钥无法解密，这是 Megolm 的设计约束；若机构要求覆盖建群前的历史，需要启用服务端密钥备份并由成员客户端回填。
 
+## 账号服务器指标
+
+`identityd` 在 `/metrics` 暴露独立注册表的 Prometheus 指标，默认不可用。必须设置 `ATRIUM_METRICS_TOKEN_SHA256`（抓取令牌的 sha256 十六进制摘要），抓取时携带 `Authorization: Bearer <令牌>`；未设置时该路径返回 404，不提供匿名或公网访问。令牌缺失或错误返回 401。指标包含账号活动摘要，不应公开。
+
+```bash
+curl -H "Authorization: Bearer $ATRIUM_METRICS_TOKEN" https://id.example.com/metrics
+```
+
+| 指标 | 含义 |
+|---|---|
+| `atrium_account_http_requests_total` | 请求计数，按方法、路由模式与状态码分组 |
+| `atrium_account_http_request_duration_seconds` | 请求耗时，按方法、路由模式与状态码分组 |
+| `atrium_account_login_total` | 登录结果：`success`、`invalid_credentials`、`mfa_failure`、`denied` |
+| `atrium_account_tokens_total` | 令牌事件：`issued`、`refreshed`、`refresh_reuse`、`code_replay` |
+| `atrium_account_database_up` | 最近一次数据库探测结果，1 为可达 |
+
+路由标签取自 chi 注册的路由模式（例如 `/admin/v1/users/{userID}`），未匹配请求统一记为 `unmatched`，不会导出原始路径、用户名或其他无界值。
+
 ## 同步监控
 
 `syncsd` 暴露以下指标：
@@ -87,7 +106,12 @@
 | `atrium_sync_backlog` | 未处理变更事件数量 | 持续 5 分钟大于 500 |
 | `atrium_sync_last_success_timestamp_seconds` | 最近成功处理时间 | 滞后超过 300 秒 |
 | `atrium_sync_failures_total` | 处理失败累计 | 5 分钟内出现增长 |
+| `atrium_sync_dead_letters_total` | 按事件类型与处理器分组的死信计数 | 5 分钟内出现增长 |
 | `atrium_sync_events_total` | 按类型与结果的事件计数 | 用于容量与异常分析 |
+
+单条变更事件的应用受 `ATRIUM_SYNC_EVENT_TIMEOUT`（默认 30 秒）约束。超时或处理失败时，同步服务把事件序号、事件标识、类型、处理器、错误文本、尝试次数与首次/最近失败时间写入 `matrix_dead_letter`，消费游标停在该事件之前，不会跳过事件。服务按指数退避重试同一事件；每次重试增加 `attempts` 并更新 `last_failed_at`。修复根因后无需人工重放，重启或继续运行 `syncsd` 即会从游标重试。
+
+死信只提供查询，不提供重放或清除接口：使用 `GET /admin/v1/sync/dead-letters?after=<id>&limit=100`（服务凭据可加 `tenant_id`，租户管理员按自身租户过滤）。返回 `dead_letters` 与 `next_cursor`。重放未实现；如需清理历史记录，由运维在确认事件已成功后用 SQL 删除对应 `matrix_dead_letter` 行，审计日志不受影响。
 
 规则见 `deploy/prometheus/alerts.yaml`。告警通道同时覆盖认证侧的安全信号（暴力破解、凭证填充、多因素失败、异地登录），由账号服务器投递：
 

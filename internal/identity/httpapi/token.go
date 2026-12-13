@@ -174,6 +174,7 @@ func (s *Server) exchangeCode(w http.ResponseWriter, r *http.Request, client *st
 	}); err != nil {
 		s.log.ErrorContext(ctx, "audit token exchange", "error", err)
 	}
+	s.recordTokenEvent("issued")
 	platform.WriteJSON(w, http.StatusOK, response)
 }
 
@@ -205,6 +206,7 @@ func (s *Server) handleCodeReplay(ctx context.Context, r *http.Request, client *
 	if err != nil {
 		s.log.ErrorContext(ctx, "revoke replayed code session", "error", err)
 	}
+	s.recordTokenEvent("code_replay")
 }
 
 func (s *Server) issueTokens(ctx context.Context, user *store.User, client *store.Client, scopes []string, sessionID string, authTime time.Time, amr []string, acr string, nonce string, level policy.Level) (string, string, int, error) {
@@ -313,6 +315,7 @@ func (s *Server) exchangeRefresh(w http.ResponseWriter, r *http.Request, client 
 		return
 	}
 	if record.RotatedAt != nil {
+		s.recordTokenEvent("refresh_reuse")
 		if err := s.st.RevokeRefreshFamily(ctx, record.FamilyID, "refresh_token_reuse", now); err != nil {
 			platform.InternalError(w, r, s.log, err)
 			return
@@ -397,6 +400,7 @@ func (s *Server) exchangeRefresh(w http.ResponseWriter, r *http.Request, client 
 	})
 	if err != nil {
 		if errors.Is(err, store.ErrRefreshReuse) {
+			s.recordTokenEvent("refresh_reuse")
 			if revokeErr := s.st.RevokeRefreshFamily(ctx, record.FamilyID, "refresh_token_reuse", now); revokeErr != nil {
 				s.log.ErrorContext(ctx, "revoke reused family", "error", revokeErr)
 			}
@@ -406,6 +410,7 @@ func (s *Server) exchangeRefresh(w http.ResponseWriter, r *http.Request, client 
 		platform.InternalError(w, r, s.log, err)
 		return
 	}
+	s.recordTokenEvent("refreshed")
 	platform.WriteJSON(w, http.StatusOK, tokenResponse{
 		AccessToken:  accessToken,
 		TokenType:    "Bearer",

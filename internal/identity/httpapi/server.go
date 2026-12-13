@@ -55,6 +55,7 @@ type Server struct {
 	mailer    *mail.Client
 	upstreams map[string]upstream.Provider
 	i18n      i18n.Handler
+	metrics   *requestMetrics
 }
 
 // New assembles the server, failing on any invalid configuration.
@@ -134,6 +135,7 @@ func New(cfg *config.Config, log *slog.Logger, st *store.Store) (*Server, error)
 		mailer:    mailer,
 		upstreams: upstreams,
 		i18n:      i18n.Handler{Bundle: bundle, Default: cfg.DefaultLocale, CookieName: i18n.CookieName},
+		metrics:   newRequestMetrics(),
 	}, nil
 }
 
@@ -153,8 +155,9 @@ func (s *Server) scheduleRestart() {
 // Handler builds the router.
 func (s *Server) Handler() http.Handler {
 	r := chi.NewRouter()
-	r.Use(platform.RequestID, platform.Recover(s.log), s.i18n.Middleware, platform.AccessLog(s.log), s.cors)
+	r.Use(platform.RequestID, platform.Recover(s.log), s.metrics.middleware, s.i18n.Middleware, platform.AccessLog(s.log), s.cors)
 	r.Get("/healthz", s.health)
+	r.Get("/metrics", s.metricsEndpoint)
 	r.Get("/.well-known/openid-configuration", s.discovery)
 	r.Get("/jwks.json", s.jwks)
 	r.Get("/authorize", s.authorize)
@@ -247,6 +250,7 @@ func (s *Server) Handler() http.Handler {
 		r.Put("/e2ee/policy", s.adminPutE2EEPolicy)
 		r.Put("/mfa/policy", s.adminPutMFAPolicy)
 		r.Get("/events", s.adminEvents)
+		r.Get("/sync/dead-letters", s.adminDeadLetters)
 		r.Get("/audit", s.adminAudit)
 		r.Get("/audit/verify", s.adminAuditVerify)
 		r.Post("/audit/ingest", s.adminAuditIngest)
@@ -299,9 +303,11 @@ func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 	defer cancel()
 	if err := s.st.Ping(ctx); err != nil {
+		s.metrics.databaseUp.Set(0)
 		platform.WriteProblem(w, r, http.StatusServiceUnavailable, "store_unavailable", "中心存储不可达")
 		return
 	}
+	s.metrics.databaseUp.Set(1)
 	platform.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 

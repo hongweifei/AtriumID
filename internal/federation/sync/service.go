@@ -94,8 +94,16 @@ func (s *Service) Drain(ctx context.Context) (int, error) {
 	s.metrics.backlog.Set(float64(head - cursor))
 	applied := 0
 	for _, event := range batch {
-		if err := s.apply(ctx, event); err != nil {
+		handler := handlerName(event.Kind)
+		applyCtx, cancel := context.WithTimeout(ctx, s.cfg.Sync.EventTimeout)
+		err := s.apply(applyCtx, event)
+		cancel()
+		if err != nil {
 			s.metrics.events.WithLabelValues(event.Kind, "failure").Inc()
+			if recordErr := s.recordDeadLetter(ctx, event, handler, err); recordErr != nil {
+				return applied, fmt.Errorf("apply event %d (%s): %w", event.Seq, event.Kind, errors.Join(err, recordErr))
+			}
+			s.metrics.deadLetters.WithLabelValues(event.Kind, handler).Inc()
 			return applied, fmt.Errorf("apply event %d (%s): %w", event.Seq, event.Kind, err)
 		}
 		if err := s.st.AdvanceConsumer(ctx, s.cfg.Sync.ConsumerName, event.Seq, s.now().UTC()); err != nil {
@@ -109,6 +117,40 @@ func (s *Service) Drain(ctx context.Context) (int, error) {
 		s.metrics.backlog.Set(float64(head - batch[len(batch)-1].Seq))
 	}
 	return applied, nil
+}
+
+const maxDeadLetterError = 2048
+
+// newDeadLetter builds the durable failure record for one event handler attempt.
+func newDeadLetter(event store.DomainEvent, handler string, applyErr error, at time.Time) *store.MatrixDeadLetter {
+	message := applyErr.Error()
+	if len(message) > maxDeadLetterError {
+		message = message[:maxDeadLetterError] + "…"
+	}
+	return &store.MatrixDeadLetter{
+		EventSeq:      event.Seq,
+		EventID:       event.ID,
+		TenantID:      event.TenantID,
+		Kind:          event.Kind,
+		Handler:       handler,
+		LastError:     message,
+		Attempts:      1,
+		FirstFailedAt: at,
+		LastFailedAt:  at,
+	}
+}
+
+// recordDeadLetter persists the failure independently of the expired apply context so a
+// timeout still leaves an operator-visible record.
+func (s *Service) recordDeadLetter(ctx context.Context, event store.DomainEvent, handler string, applyErr error) error {
+	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	at := s.now().UTC()
+	if err := s.st.RecordMatrixDeadLetter(recordCtx, newDeadLetter(event, handler, applyErr, at)); err != nil {
+		s.log.ErrorContext(ctx, "record matrix dead letter", "event_seq", event.Seq, "handler", handler, "error", err)
+		return err
+	}
+	return nil
 }
 
 func handlerName(kind string) string {

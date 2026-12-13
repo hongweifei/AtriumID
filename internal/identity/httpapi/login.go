@@ -201,6 +201,7 @@ func (s *Server) loginSubmit(w http.ResponseWriter, r *http.Request) {
 		}
 		s.dummyVerify(password)
 		s.recordLoginFailure(ctx, r, request, username, uuid.Nil, "")
+		s.recordLoginOutcome("invalid_credentials")
 		view.Error = "账号或密码不正确"
 		view.PasskeyAvailable = false
 		s.render(w, http.StatusUnauthorized, "login", view)
@@ -226,6 +227,7 @@ func (s *Server) loginSubmit(w http.ResponseWriter, r *http.Request) {
 	}
 	if !matches {
 		s.recordLoginFailure(ctx, r, request, username, user.ID, user.Username)
+		s.recordLoginOutcome("invalid_credentials")
 		_, lockedUntil, lockErr := s.st.RecordLoginFailure(ctx, user.ID, now, s.cfg.LoginFailureThreshold, s.cfg.LoginLockDuration)
 		if lockErr != nil {
 			platform.InternalError(w, r, s.log, lockErr)
@@ -292,6 +294,7 @@ func (s *Server) loginSubmit(w http.ResponseWriter, r *http.Request) {
 		method, err := s.verifySecondFactor(ctx, user.ID, factor, otp)
 		if err != nil {
 			s.recordLoginFailure(ctx, r, request, username, user.ID, user.Username)
+			s.recordLoginOutcome("mfa_failure")
 			view.MFAChallenge = true
 			view.Error = "动态验证码无效"
 			s.render(w, http.StatusUnauthorized, "login", view)
@@ -312,6 +315,7 @@ func (s *Server) loginSubmit(w http.ResponseWriter, r *http.Request) {
 	case hasTOTP && otp != "":
 		method, err := s.verifySecondFactor(ctx, user.ID, factor, otp)
 		if err != nil {
+			s.recordLoginOutcome("mfa_failure")
 			view.MFAChallenge = true
 			view.Error = "动态验证码无效"
 			s.render(w, http.StatusUnauthorized, "login", view)
@@ -368,6 +372,7 @@ func (s *Server) completeLogin(ctx context.Context, r *http.Request, user *store
 	if err != nil {
 		return nil, err
 	}
+	s.recordLoginOutcome("success")
 	return session, nil
 }
 
@@ -408,6 +413,7 @@ func (s *Server) recordLoginFailure(ctx context.Context, r *http.Request, reques
 }
 
 func (s *Server) recordDeniedLogin(ctx context.Context, r *http.Request, user *store.User, request *store.AuthRequest, reason string) {
+	s.recordLoginOutcome("denied")
 	err := s.st.InTx(ctx, func(tx *store.Store) error {
 		return s.appendAudit(ctx, tx, r, auditInput{
 			TenantID:   &user.TenantID,

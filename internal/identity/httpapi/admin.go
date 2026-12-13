@@ -1669,6 +1669,72 @@ func (s *Server) adminEvents(w http.ResponseWriter, r *http.Request) {
 	platform.WriteJSON(w, http.StatusOK, map[string]any{"events": out, "next_cursor": next})
 }
 
+// adminDeadLetters exposes recorded Matrix application failures. Replay and clearing are
+// deliberately not implemented; the sync consumer keeps its cursor and retries the event.
+func (s *Server) adminDeadLetters(w http.ResponseWriter, r *http.Request) {
+	principal := principalFrom(r.Context())
+	query := r.URL.Query()
+	after := int64(0)
+	if raw := query.Get("after"); raw != "" {
+		parsed, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || parsed < 0 {
+			platform.WriteProblem(w, r, http.StatusBadRequest, "invalid_request", "after 必须是非负整数")
+			return
+		}
+		after = parsed
+	}
+	limit := 100
+	if raw := query.Get("limit"); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed <= 0 || parsed > 1000 {
+			platform.WriteProblem(w, r, http.StatusBadRequest, "invalid_request", "limit 必须在 1 到 1000 之间")
+			return
+		}
+		limit = parsed
+	}
+	var tenantID *uuid.UUID
+	if principal.Kind == "user" {
+		if principal.TenantID == nil {
+			platform.WriteProblem(w, r, http.StatusForbidden, "forbidden", "调用主体缺少租户范围")
+			return
+		}
+		tenantID = principal.TenantID
+		userID, err := uuid.Parse(principal.ID)
+		if err != nil {
+			platform.WriteProblem(w, r, http.StatusForbidden, "forbidden", "调用主体无效")
+			return
+		}
+		permissions, err := s.st.EffectivePermissions(r.Context(), *tenantID, userID)
+		if err != nil {
+			platform.InternalError(w, r, s.log, err)
+			return
+		}
+		if !permissions.Has("audit.read") {
+			platform.WriteProblem(w, r, http.StatusForbidden, "forbidden", "缺少权限 audit.read")
+			return
+		}
+	} else if raw := query.Get("tenant_id"); raw != "" {
+		parsed, err := uuid.Parse(raw)
+		if err != nil {
+			platform.WriteProblem(w, r, http.StatusBadRequest, "invalid_request", "tenant_id 无效")
+			return
+		}
+		tenantID = &parsed
+	}
+	deadLetters, err := s.st.MatrixDeadLetters(r.Context(), after, tenantID, limit)
+	if err != nil {
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	next := after
+	for _, dead := range deadLetters {
+		next = dead.ID
+	}
+	platform.WriteJSON(w, http.StatusOK, map[string]any{
+		"dead_letters": deadLetters, "next_cursor": next,
+	})
+}
+
 func (s *Server) adminAudit(w http.ResponseWriter, r *http.Request) {
 	principal := principalFrom(r.Context())
 	query := r.URL.Query()
