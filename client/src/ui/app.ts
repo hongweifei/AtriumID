@@ -18,6 +18,11 @@ import {
 import type { ClientConfig } from "../config";
 import { errorMessageKey } from "../errors";
 import { loadAttachment, MediaDecryptionError, uploadAttachment } from "../matrix/media";
+import {
+    mediaPlaybackMode,
+    mediaProxySrc,
+    MediaProxyBridge,
+} from "../media-proxy";
 import { loadSecuritySummary, type SecuritySummary } from "../matrix/security";
 import {
     attachmentFailureKey,
@@ -167,6 +172,7 @@ export class ChatApp {
         private readonly config: ClientConfig,
         private readonly t: Translator,
         private readonly vault: SessionVault,
+        private readonly mediaProxy: MediaProxyBridge,
         private readonly handlers: ChatAppHandlers,
     ) {
         this.displayName = t.t("account.unnamed");
@@ -530,6 +536,10 @@ export class ChatApp {
         );
         button.addEventListener("click", () => this.openRoom(room.id));
         return button;
+    }
+
+    public refreshMediaPlayback(): void {
+        if (this.selectedRoomId !== null) this.renderTimeline("preserve");
     }
 
     private openRoom(roomId: string): void {
@@ -904,7 +914,18 @@ export class ChatApp {
         );
     }
 
-    private async loadAttachmentInto(host: HTMLElement, attachment: NonNullable<TimelineItem["attachment"]>): Promise<void> {
+    private async loadAttachmentInto(
+        host: HTMLElement,
+        attachment: NonNullable<TimelineItem["attachment"]>,
+        allowProxy = true,
+    ): Promise<void> {
+        if (allowProxy && mediaPlaybackMode(attachment.kind, attachment.encryptedFile !== undefined, this.mediaProxy.isReady) === "proxy") {
+            const src = attachment.mxcUrl === undefined ? null : mediaProxySrc(attachment.mxcUrl);
+            if (src !== null) {
+                this.renderMediaElement(host, attachment, src, null, true);
+                return;
+            }
+        }
         try {
             const { blob, mimetype } = await loadAttachment(this.client, attachment);
             const url = URL.createObjectURL(blob);
@@ -914,60 +935,7 @@ export class ChatApp {
                 this.mediaUrls.delete(url);
                 return;
             }
-            clear(host);
-            if (attachment.kind === "image") {
-                host.append(
-                    h("img", {
-                        className: "attachment-image",
-                        src: url,
-                        alt: this.t.t("media.imageAlt", { name: attachment.filename }),
-                        loading: "lazy",
-                    }),
-                );
-            } else if (attachment.kind === "audio") {
-                host.append(
-                    h("audio", {
-                        className: "attachment-audio",
-                        controls: true,
-                        src: url,
-                        "aria-label": this.t.t("media.audio"),
-                        preload: "metadata",
-                    }),
-                );
-            } else if (attachment.kind === "video") {
-                const video = h("video", {
-                    className: "attachment-video",
-                    controls: true,
-                    src: url,
-                    playsinline: true,
-                    preload: "metadata",
-                    "aria-label": this.t.t("media.videoAlt", { name: attachment.filename }),
-                });
-                video.addEventListener("error", () => {
-                    if (!host.isConnected) return;
-                    URL.revokeObjectURL(url);
-                    this.mediaUrls.delete(url);
-                    clear(host);
-                    host.append(
-                        h("p", {
-                            className: "attachment-status security-error",
-                            role: "alert",
-                            text: this.t.t(attachmentFailureKey("video", "unsupported")),
-                        }),
-                    );
-                });
-                host.append(video);
-            } else {
-                host.append(
-                    h("a", {
-                        className: "attachment-download",
-                        href: url,
-                        download: attachment.filename,
-                        text: `${this.t.t("media.download")} · ${attachment.filename}`,
-                    }),
-                );
-            }
-            host.append(h("p", { className: "attachment-meta", text: mimetype }));
+            this.renderMediaElement(host, attachment, url, mimetype, false);
         } catch (error) {
             if (!host.isConnected) return;
             clear(host);
@@ -984,6 +952,76 @@ export class ChatApp {
                 }),
             );
         }
+    }
+
+    private renderMediaElement(
+        host: HTMLElement,
+        attachment: NonNullable<TimelineItem["attachment"]>,
+        src: string,
+        mimetype: string | null,
+        proxied: boolean,
+    ): void {
+        clear(host);
+        if (attachment.kind === "image") {
+            host.append(
+                h("img", {
+                    className: "attachment-image",
+                    src,
+                    alt: this.t.t("media.imageAlt", { name: attachment.filename }),
+                    loading: "lazy",
+                }),
+            );
+        } else if (attachment.kind === "audio" || attachment.kind === "video") {
+            const element =
+                attachment.kind === "audio"
+                    ? h("audio", {
+                          className: "attachment-audio",
+                          controls: true,
+                          src,
+                          "aria-label": this.t.t("media.audio"),
+                          preload: "metadata",
+                      })
+                    : h("video", {
+                          className: "attachment-video",
+                          controls: true,
+                          src,
+                          playsinline: true,
+                          preload: "metadata",
+                          "aria-label": this.t.t("media.videoAlt", { name: attachment.filename }),
+                      });
+            let failed = false;
+            element.addEventListener("error", () => {
+                if (failed || !host.isConnected) return;
+                failed = true;
+                if (proxied) {
+                    clear(host);
+                    host.append(h("p", { className: "attachment-status", role: "status", text: this.t.t("media.loading") }));
+                    void this.loadAttachmentInto(host, attachment, false);
+                    return;
+                }
+                URL.revokeObjectURL(src);
+                this.mediaUrls.delete(src);
+                clear(host);
+                host.append(
+                    h("p", {
+                        className: "attachment-status security-error",
+                        role: "alert",
+                        text: this.t.t(attachmentFailureKey(attachment.kind, "unsupported")),
+                    }),
+                );
+            });
+            host.append(element);
+        } else {
+            host.append(
+                h("a", {
+                    className: "attachment-download",
+                    href: src,
+                    download: attachment.filename,
+                    text: `${this.t.t("media.download")} · ${attachment.filename}`,
+                }),
+            );
+        }
+        if (mimetype !== null) host.append(h("p", { className: "attachment-meta", text: mimetype }));
     }
 
     private async loadOlder(room: Room): Promise<void> {
@@ -1029,6 +1067,7 @@ export class ChatApp {
 
     private async handleLogout(): Promise<void> {
         this.setStatus(this.t.t("account.loggingOut"));
+        this.mediaProxy.clear();
         disposeSessionRefresh(this.client);
         const outcome = await logoutClient(this.client, this.vault);
         this.destroy();

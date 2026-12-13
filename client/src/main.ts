@@ -11,6 +11,7 @@ import {
     stopSessionClient,
 } from "./matrix/client";
 import { logoutClient, SessionVault } from "./matrix/session";
+import { MediaProxyBridge } from "./media-proxy";
 import { browserStore, type KeyValueStore } from "./storage";
 import { ChatApp } from "./ui/app";
 import { renderAuthScreen, renderConfigError, renderFatalScreen, renderSplash } from "./ui/auth";
@@ -59,6 +60,7 @@ if (runtime !== null) {
     let config: ClientConfig | null = null;
     let activeClient: MatrixClient | null = null;
     let activeApp: ChatApp | null = null;
+    let mediaProxy: MediaProxyBridge | null = null;
     let expiring = false;
 
     document.documentElement.lang = translator.locale;
@@ -78,6 +80,10 @@ if (runtime !== null) {
     }
 
     function teardown(): void {
+        if (mediaProxy !== null) {
+            mediaProxy.clear();
+            mediaProxy = null;
+        }
         if (activeApp !== null) {
             activeApp.destroy();
             activeApp = null;
@@ -156,8 +162,9 @@ if (runtime !== null) {
     function launch(client: MatrixClient): void {
         if (config === null) return;
         activeClient = client;
-        activeApp = new ChatApp(root, client, config, translator, vault, {
-            onSignedOut: (remoteFailed) => {
+        mediaProxy = new MediaProxyBridge(config.homeserverUrl);
+        const app = new ChatApp(root, client, config, translator, vault, mediaProxy, {
+            onSignedOut: (remoteFailed: boolean) => {
                 showAuth(
                     remoteFailed
                         ? { error: translator.t("error.logout") }
@@ -168,7 +175,12 @@ if (runtime !== null) {
                 void expireSession();
             },
         });
-        activeApp.mount();
+        activeApp = app;
+        app.mount();
+        const proxy = mediaProxy;
+        void proxy.start(client.getAccessToken()).then((ready) => {
+            if (ready && activeApp === app) app.refreshMediaPlayback();
+        });
     }
 
     async function expireSession(): Promise<void> {
@@ -218,7 +230,9 @@ if (runtime !== null) {
             stripLoginToken();
             renderSplash(root, translator.t("auth.completing"), clientConfig.brandName);
             try {
-                const client = await completeTokenLogin(clientConfig, loginToken, vault);
+                const client = await completeTokenLogin(clientConfig, loginToken, vault, (token) => {
+                    mediaProxy?.setToken(token);
+                });
                 launch(client);
             } catch (error) {
                 vault.clear();
@@ -234,7 +248,9 @@ if (runtime !== null) {
         }
         renderSplash(root, translator.t("auth.restoring"), clientConfig.brandName);
         try {
-            const client = await startSessionClient(clientConfig, stored, vault);
+            const client = await startSessionClient(clientConfig, stored, vault, (token) => {
+                mediaProxy?.setToken(token);
+            });
             launch(client);
         } catch (error) {
             vault.clear();

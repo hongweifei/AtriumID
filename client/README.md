@@ -37,8 +37,17 @@ npm run build
 - `m.image`、`m.audio`、`m.video` 与 `m.file` 通过认证媒体接口下载；加密附件（含视频）由官方 `EncryptedAttachment` / `Attachment` 解密后渲染，密文不会作为文本显示。图片内联、音频与视频提供浏览器播放控件，文件提供下载。
 - 视频使用 `<video controls playsinline preload="metadata">` 播放；浏览器无法解码或加载格式时会清除播放器并显示“不支持此视频格式”，不会留下损坏播放器。
 - 发送附件使用文件选择器，图片、音频、视频与其他文件都会按 MIME 归类；加密房间先由官方 `Attachment.encrypt` 加密后上传，上传中/成功/失败都在输入区就地显示。发送成功后刷新房间列表与时间线。
-- 附件上限为 **200 MiB**（209715200 字节），超限在读取文件内容或上传前拒绝。媒体下载会完整保留为 Blob，大视频会占用相应内存；当前实现不声称流式播放。
+- 附件上限为 **200 MiB**（209715200 字节），超限在读取文件内容或上传前拒绝。
 - “新建会话”支持名称、组织账号邀请与私密房间（创建时启用端到端加密），成功后刷新并打开新会话。
+
+## 媒体播放与 Range
+
+- 未加密的 `m.video` / `m.audio` 使用 `/app/media?url=<mxc>` 由 Service Worker（`/app/media-worker.js`，scope `/app/`）代理。播放器直接向该地址请求，浏览器用 `Range` 请求按需读取，视频不会整段读入内存。
+- Service Worker 仅在收到页面 `postMessage` 的 Access Token 与 homeserver 后工作；Token 只保存在 worker 内存，刷新时更新、登出时清空，不写入 URL、DOM 或日志。未配置 Token 时返回 401，不会先发无认证请求。
+- worker 只接受 GET/HEAD，按固定 origin 与 `/_matrix/client/v1/media/`（以及 `/_matrix/media/`）路径构造上游请求，拒绝其他 URL 与重定向；转发 `Range`、`If-Range`、`Accept`、`Content-Type`，保留 `206`、`Content-Range`、`Accept-Ranges`、`Content-Length` 与流式响应体，响应标记 `no-store`。
+- 加密音频/视频不走 Range：仍通过官方 `EncryptedAttachment` / `Attachment` 解密为完整 Blob 后播放；加密媒体可能占用较大内存。
+- Service Worker 不可用、注册失败或代理播放失败时回退到 Blob 下载；仍失败则显示加载错误，不显示空播放器。模块型 Service Worker 需要较新的浏览器；不支持时自动走 Blob 路径。
+- nginx 为 worker 脚本设置 `no-cache`、`Service-Worker-Allowed: /app/` 与 JavaScript MIME，不改动其他静态资源缓存与 SPA 回退。
 
 ## 部署限制
 
