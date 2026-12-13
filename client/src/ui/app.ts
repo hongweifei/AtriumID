@@ -26,6 +26,7 @@ import {
 import { loadSecuritySummary, type SecuritySummary } from "../matrix/security";
 import {
     attachmentFailureKey,
+    attachmentLoadFailureKey,
     attachmentSizeError,
     MAX_ATTACHMENT_LABEL,
 } from "../security";
@@ -944,10 +945,7 @@ export class ChatApp {
                     className: "attachment-status security-error",
                     role: "alert",
                     text: this.t.t(
-                        attachmentFailureKey(
-                            attachment.kind,
-                            error instanceof MediaDecryptionError ? "decrypt" : "load",
-                        ),
+                        attachmentLoadFailureKey(attachment.kind, error instanceof MediaDecryptionError),
                     ),
                 }),
             );

@@ -3,6 +3,7 @@ import { encodeRecoveryKey } from "matrix-js-sdk/lib/crypto-api/recovery-key.js"
 import { describe, expect, it } from "vitest";
 import {
     attachmentFailureKey,
+    attachmentLoadFailureKey,
     attachmentSizeError,
     backupErrorMessageKey,
     MAX_ATTACHMENT_BYTES,
@@ -156,6 +157,9 @@ describe("attachment presentation", () => {
         expect(attachmentFailureKey("video", "unsupported")).toBe("media.videoUnsupported");
         expect(attachmentFailureKey("video", "load")).toBe("media.loadFailed");
         expect(attachmentFailureKey("video", "decrypt")).toBe("media.decryptFailed");
+        expect(attachmentLoadFailureKey("video", false)).toBe("media.loadFailed");
+        expect(attachmentLoadFailureKey("video", true)).toBe("media.decryptFailed");
+        expect(attachmentLoadFailureKey("audio", false)).toBe("media.loadFailed");
         expect(attachmentFailureKey("image", "decrypt")).toBe("media.decryptFailed");
         expect(attachmentFailureKey("file", "load")).toBe("media.loadFailed");
     });

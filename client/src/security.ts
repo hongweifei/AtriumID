@@ -193,6 +193,12 @@ export function attachmentFailureKey(kind: AttachmentKind, reason: AttachmentFai
     return "media.loadFailed";
 }
 
+// attachmentLoadFailureKey maps a rejected fetch/decrypt of an attachment. Codec or
+// container unsupported is only decided by the media element's own error event.
+export function attachmentLoadFailureKey(kind: AttachmentKind, decryptionFailed: boolean): MessageKey {
+    return attachmentFailureKey(kind, decryptionFailed ? "decrypt" : "load");
+}
+
 export interface AttachmentPresentation {
     kind: AttachmentKind;
     filename: string;
