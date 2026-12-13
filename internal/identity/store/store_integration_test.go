@@ -472,3 +472,95 @@ func TestAuditRetentionKeepsChainVerifiable(t *testing.T) {
 		t.Fatalf("idempotent prune failed: %+v %v", again, err)
 	}
 }
+
+func TestTenantDefinedRoleLifecycle(t *testing.T) {
+	st := openStore(t)
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	tenant := &store.Tenant{ID: uuid.New(), Slug: "roles-" + uuid.NewString()[:8], Name: "角色测试租户", Status: "active", CreatedAt: now, UpdatedAt: now}
+	if err := st.CreateTenant(ctx, tenant); err != nil {
+		t.Fatalf("create tenant: %v", err)
+	}
+	catalogue, err := st.ListPermissions(ctx)
+	if err != nil {
+		t.Fatalf("list permissions: %v", err)
+	}
+	known := make(map[string]bool, len(catalogue))
+	for _, permission := range catalogue {
+		known[permission.Key] = true
+	}
+	for _, key := range []string{"identity.role.read", "identity.role.manage"} {
+		if !known[key] {
+			t.Fatalf("seeded permission %q missing", key)
+		}
+	}
+
+	role := &store.Role{
+		ID: uuid.New(), TenantID: &tenant.ID, Key: "billing.viewer",
+		Name: "账单查看", Description: "只读账单", CreatedAt: now,
+	}
+	err = st.InTx(ctx, func(tx *store.Store) error {
+		if err := tx.CreateRole(ctx, role); err != nil {
+			return err
+		}
+		return tx.ReplaceRolePermissions(ctx, role.ID, []string{"identity.role.read", "identity.user.read"})
+	})
+	if err != nil {
+		t.Fatalf("create role: %v", err)
+	}
+	roles, err := st.ListTenantRoles(ctx, tenant.ID)
+	if err != nil || len(roles) != 1 || roles[0].Key != role.Key {
+		t.Fatalf("list tenant roles: %+v %v", roles, err)
+	}
+	if !roles[0].TenantDefined() {
+		t.Fatal("tenant role not reported as tenant-defined")
+	}
+	resolved, err := st.RoleByKey(ctx, tenant.ID, role.Key)
+	if err != nil || resolved.ID != role.ID || resolved.TenantID == nil || *resolved.TenantID != tenant.ID {
+		t.Fatalf("resolve tenant role: %+v %v", resolved, err)
+	}
+	permissions, err := st.RolePermissions(ctx, role.ID)
+	if err != nil || len(permissions) != 2 || !permissions.Has("identity.role.read") {
+		t.Fatalf("role permissions: %v %v", permissions.Sorted(), err)
+	}
+	index, err := st.RolePermissionIndex(ctx, tenant.ID)
+	if err != nil || len(index[role.ID]) != 2 {
+		t.Fatalf("permission index: %+v %v", index[role.ID], err)
+	}
+
+	err = st.InTx(ctx, func(tx *store.Store) error {
+		return tx.ReplaceRolePermissions(ctx, role.ID, []string{"identity.role.read"})
+	})
+	if err != nil {
+		t.Fatalf("replace permissions: %v", err)
+	}
+	permissions, err = st.RolePermissions(ctx, role.ID)
+	if err != nil || len(permissions) != 1 || !permissions.Has("identity.role.read") {
+		t.Fatalf("replaced permissions: %v %v", permissions.Sorted(), err)
+	}
+	if err := st.UpdateRoleAttributes(ctx, role.ID, "账单查看者", "更新描述"); err != nil {
+		t.Fatalf("update role: %v", err)
+	}
+	updated, err := st.RoleByID(ctx, role.ID)
+	if err != nil || updated.Name != "账单查看者" || updated.Description != "更新描述" {
+		t.Fatalf("updated role: %+v %v", updated, err)
+	}
+
+	builtin, err := st.RoleByKey(ctx, tenant.ID, "member")
+	if err != nil || builtin.TenantDefined() {
+		t.Fatalf("builtin role resolution: %+v %v", builtin, err)
+	}
+	if err := st.UpdateRoleAttributes(ctx, builtin.ID, "篡改", ""); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("builtin update = %v, want ErrNotFound", err)
+	}
+	if err := st.DeleteRole(ctx, builtin.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("builtin delete = %v, want ErrNotFound", err)
+	}
+
+	if err := st.DeleteRole(ctx, role.ID); err != nil {
+		t.Fatalf("delete role: %v", err)
+	}
+	if _, err := st.RoleByID(ctx, role.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("deleted role lookup = %v, want ErrNotFound", err)
+	}
+}

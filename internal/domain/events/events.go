@@ -11,24 +11,29 @@ import (
 
 // Event kinds published to the change stream.
 const (
-	KindUserCreated        = "iam.user.created"
-	KindUserMoved          = "iam.user.moved"
-	KindUserDisabled       = "iam.user.disabled"
-	KindUserArchived       = "iam.user.archived"
-	KindUserProfileUpdated = "iam.user.profile.updated"
-	KindRoleBindingCreated = "iam.role.binding.created"
-	KindRoleBindingRemoved = "iam.role.binding.removed"
-	KindGroupMemberChanged = "iam.group.member.changed"
-	KindSessionRevoked     = "iam.session.revoked"
-	KindE2EEPolicyChanged  = "policy.e2ee.changed"
-	KindMFAPolicyChanged   = "policy.mfa.changed"
-	KindSpaceCreated       = "collab.space.created"
-	KindSpaceUpdated       = "collab.space.updated"
+	KindUserCreated            = "iam.user.created"
+	KindUserMoved              = "iam.user.moved"
+	KindUserDisabled           = "iam.user.disabled"
+	KindUserArchived           = "iam.user.archived"
+	KindUserProfileUpdated     = "iam.user.profile.updated"
+	KindRoleCreated            = "iam.role.created"
+	KindRoleUpdated            = "iam.role.updated"
+	KindRolePermissionsChanged = "iam.role.permissions.changed"
+	KindRoleDeleted            = "iam.role.deleted"
+	KindRoleBindingCreated     = "iam.role.binding.created"
+	KindRoleBindingRemoved     = "iam.role.binding.removed"
+	KindGroupMemberChanged     = "iam.group.member.changed"
+	KindSessionRevoked         = "iam.session.revoked"
+	KindE2EEPolicyChanged      = "policy.e2ee.changed"
+	KindMFAPolicyChanged       = "policy.mfa.changed"
+	KindSpaceCreated           = "collab.space.created"
+	KindSpaceUpdated           = "collab.space.updated"
 )
 
 // Aggregate types carried by the change stream.
 const (
 	AggregateUser        = "user"
+	AggregateRole        = "role"
 	AggregateRoleBinding = "role_binding"
 	AggregateGroup       = "group"
 	AggregateSession     = "session"
@@ -68,6 +73,15 @@ type UserProfileUpdated struct {
 	UserID      uuid.UUID `json:"user_id"`
 	TenantID    uuid.UUID `json:"tenant_id"`
 	DisplayName string    `json:"display_name"`
+}
+
+// RoleChanged announces a tenant-defined role or permission-set transition.
+type RoleChanged struct {
+	RoleID      uuid.UUID `json:"role_id"`
+	TenantID    uuid.UUID `json:"tenant_id"`
+	Key         string    `json:"key"`
+	Name        string    `json:"name"`
+	Permissions []string  `json:"permissions"`
 }
 
 // RoleBindingChanged announces a grant or revocation.

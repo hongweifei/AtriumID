@@ -72,6 +72,7 @@ func (s *Server) consoleNav() []navEntry {
 	return []navEntry{
 		{Key: "dashboard", Href: "/console/", Label: "总览"},
 		{Key: "users", Href: "/console/users", Label: "用户"},
+		{Key: "roles", Href: "/console/roles", Label: "角色"},
 		{Key: "directory", Href: "/console/directory", Label: "目录"},
 		{Key: "policies", Href: "/console/policies", Label: "策略"},
 		{Key: "clients", Href: "/console/clients", Label: "客户端"},
@@ -94,6 +95,7 @@ func (s *Server) newConsoleView(ctx context.Context, title, active string) conso
 	}
 	required := map[string]string{
 		"users":        "identity.user.read",
+		"roles":        "identity.role.read",
 		"directory":    "identity.user.read",
 		"policies":     "policy.e2ee.read",
 		"clients":      "oidc.client.manage",
@@ -160,7 +162,7 @@ func (s *Server) consoleSession(next http.Handler) http.Handler {
 			platform.InternalError(w, r, s.log, err)
 			return
 		}
-		if !permissions.Has("identity.user.read") && !permissions.Has("platform.tenant.manage") {
+		if !permissions.Has("identity.user.read") && !permissions.Has("platform.tenant.manage") && !permissions.Has("identity.role.read") {
 			localizer := i18n.FromContext(r.Context())
 			s.renderConsole(w, http.StatusForbidden, "console_message", consoleView{
 				Locale: localizer.Locale(), Title: localizer.T("没有控制台权限"),
