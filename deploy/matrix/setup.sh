@@ -42,7 +42,7 @@ if [ -n "$BACKCHANNEL" ]; then
   esac
 fi
 
-mkdir -p "$DIR/data/mas" "$DIR/data/synapse" "$DIR/data/postgres" "$DIR/data/mas/secrets"
+mkdir -p "$DIR/data/mas" "$DIR/data/synapse" "$DIR/data/postgres" "$DIR/data/mas/secrets" "$DIR/data/client"
 chmod 700 "$DIR/data/mas/secrets"
 CLIENT_SECRET=""
 if [ -n "${ATRIUM_MAS_CLIENT_SECRET_FILE:-}" ]; then
@@ -121,11 +121,19 @@ BRAND_POLICY_URI="${ATRIUM_BRAND_POLICY_URI:-}"
 BRAND_TOS_URI="${ATRIUM_BRAND_TOS_URI:-}"
 BRAND_IMPRINT="${ATRIUM_BRAND_IMPRINT:-}"
 BRAND_PRIMARY_COLOR="${ATRIUM_BRAND_PRIMARY_COLOR:-#2563eb}"
+CLIENT_HOMESERVER="${ATRIUM_CLIENT_HOMESERVER_URL:-}"
 require_single_line ATRIUM_BRAND_NAME "$BRAND_NAME"
 require_single_line ATRIUM_BRAND_LOGO_URI "$BRAND_LOGO_URI"
 require_single_line ATRIUM_BRAND_POLICY_URI "$BRAND_POLICY_URI"
 require_single_line ATRIUM_BRAND_TOS_URI "$BRAND_TOS_URI"
 require_single_line ATRIUM_BRAND_IMPRINT "$BRAND_IMPRINT"
+require_single_line ATRIUM_CLIENT_HOMESERVER_URL "$CLIENT_HOMESERVER"
+if [ -n "$CLIENT_HOMESERVER" ]; then
+  case "$CLIENT_HOMESERVER" in
+    http://*|https://*) ;;
+    *) echo "ATRIUM_CLIENT_HOMESERVER_URL 必须是 http 或 https 绝对地址" >&2; exit 1 ;;
+  esac
+fi
 if ! [[ "$BRAND_PRIMARY_COLOR" =~ ^#[0-9A-Fa-f]{6}$ ]]; then
   echo "ATRIUM_BRAND_PRIMARY_COLOR 必须是 #RRGGBB" >&2
   exit 1
@@ -229,6 +237,35 @@ open('/work/data/synapse/appservice.yaml', 'w', encoding='utf-8').write(text)
 PY
 require_private "$DIR/data/synapse/appservice.yaml"
 
+echo "生成客户端运行配置…"
+docker run --rm -i -v "$DIR:/work" \
+  -e BRAND_NAME="$BRAND_NAME" \
+  -e BRAND_LOGO_URI="$BRAND_LOGO_URI" \
+  -e BRAND_POLICY_URI="$BRAND_POLICY_URI" \
+  -e BRAND_TOS_URI="$BRAND_TOS_URI" \
+  -e BRAND_PRIMARY_COLOR="$BRAND_PRIMARY_COLOR" \
+  -e HOMESERVER_URL="$CLIENT_HOMESERVER" \
+  python:3-alpine python - <<'PY'
+import json
+import os
+
+config = {
+    "brandName": os.environ["BRAND_NAME"],
+    "primaryColor": os.environ["BRAND_PRIMARY_COLOR"],
+}
+optional = {
+    "logoUri": os.environ.get("BRAND_LOGO_URI", ""),
+    "privacyUri": os.environ.get("BRAND_POLICY_URI", ""),
+    "termsUri": os.environ.get("BRAND_TOS_URI", ""),
+    "homeserverUrl": os.environ.get("HOMESERVER_URL", ""),
+}
+config.update({key: value for key, value in optional.items() if value})
+
+with open("/work/data/client/config.js", "w", encoding="utf-8") as handle:
+    handle.write("window.ATRIUM_CLIENT_CONFIG = " + json.dumps(config, ensure_ascii=False, indent=2) + ";\n")
+PY
+chmod 644 "$DIR/data/client/config.js"
+
 BRAND_NAME_HTML="$(html_escape "$BRAND_NAME")"
 MATRIX_SERVER_HTML="$(html_escape "$MATRIX_SERVER")"
 BRAND_LOGO_HTML=""
@@ -283,14 +320,22 @@ cat > "$DIR/data/Caddyfile" <<CADDY
 }
 https://$MATRIX_SERVER {
     tls /etc/caddy/tls/tls.crt /etc/caddy/tls/tls.key
+    redir /app /app/ 308
+    handle_path /app/* {
+        reverse_proxy client:8080
+    }
     @landing path /
     handle @landing {
         root * /srv
         rewrite * /landing.html
         file_server
     }
-    @mas path /login /logout /refresh /account /account/* /upstream/* /assets/* /_matrix/client/*/login /_matrix/client/*/logout /_matrix/client/*/refresh
+    @mas path /login /logout /refresh /account /account/* /upstream/* /assets/*
     handle @mas {
+        reverse_proxy mas:8080
+    }
+    @mas_client path_regexp ^/_matrix/client/[^/]+/(login|logout|refresh)(/.*)?$
+    handle @mas_client {
         reverse_proxy mas:8080
     }
     handle {
@@ -306,6 +351,7 @@ cat <<INFO
 MAS 与 Synapse 已启动。
 
 品牌页：https://$MATRIX_SERVER/
+客户端：https://$MATRIX_SERVER/app/
 MAS 登录：https://$MATRIX_SERVER/login
 Synapse：https://$MATRIX_SERVER/_matrix/client/versions
 OIDC 上游：https://$DOMAIN/.well-known/openid-configuration

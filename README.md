@@ -9,12 +9,13 @@
 | `identityd` | `cmd/identityd` | OIDC 提供者、登录与多因素认证、自助服务、管理接口、审计链、变更流 |
 | `syncsd` | `cmd/syncsd` | 消费变更流，在 Matrix 侧创建身份、停用账号、写入房间权限与加密状态，邀请归档参与者，暴露应用服务回调与指标 |
 | `archiver` | `archiver/` | 组织可审计路径的无头客户端：加入加密房间、解密、归档、受审计的检索接口 |
+| `client` | `client/` | 品牌化 Web 客户端：组织账号登录、空间与会话、端到端加密，运行于 `/app/` |
 | `internal/identity/policy` | `internal/identity/policy` | 纯决策函数：权限并集与分级授权、多因素触发、加密策略 |
 | `migrations` | `migrations` | 前向迁移：目录、凭证、令牌、策略、审计、变更流 |
 
 ## 技术选型
 
-Go 1.27，单一语言贯穿两个服务：OIDC 与 WebAuthn 的成熟库、单静态二进制带来的部署与扩容成本优势，以及与 Matrix 应用服务协议的直接 HTTP 对接。
+Go 1.27，单一语言贯穿两个服务：OIDC 与 WebAuthn 的成熟库、单静态二进制带来的部署与扩容成本优势，以及与 Matrix 应用服务协议的直接 HTTP 对接。Web 客户端使用 TypeScript、官方 `matrix-js-sdk` 与 Rust 加密实现，由 Vite 构建为静态资源。
 
 ## 目录结构
 
@@ -47,6 +48,7 @@ atrium/
   internal/setup/templates      安装界面 HTML
   internal/setup/assets         安装界面 CSS 与 JavaScript
   archiver             Rust 归档参与者
+  client               品牌化 Web 客户端（TypeScript、matrix-js-sdk、Rust 加密）
   deploy               部署清单、应用服务注册、告警规则
   docs                 架构与运维文档
   migrations           数据库迁移
@@ -73,7 +75,7 @@ Linux 原生服务部署：执行 `make build-linux`，把 `dist/atrium-linux-am
 
 Windows 服务器：在仓库根目录执行 `.\build-windows.ps1`，把 `dist/atrium-windows-amd64` 复制到服务器，以管理员身份运行 `install-service.ps1`，浏览器完成首次安装。`-Zip` 同时生成压缩包。详见 `deploy/windows.md`。
 
-一条命令完成密钥生成、数据库启动、迁移、租户与管理员创建、账号服务器启动。启用 Matrix 使用 `./up.sh matrix`，启用归档使用 `./up.sh archive`，具体字段见 `deploy/README.md`。
+一条命令完成密钥生成、数据库启动、迁移、租户与管理员创建、账号服务器启动。启用 Matrix 使用 `./up.sh matrix`，启用归档使用 `./up.sh archive`，具体字段见 `deploy/README.md`。Matrix 层同时提供品牌化 Web 客户端，入口为 `https://<matrix 域名>/app/`，详见 `deploy/matrix/README.md`。
 
 配置 `ATRIUM_REGISTRATION_TENANT` 后，登录页提供自助注册与找回密码入口。GitHub、QQ 与微信登录可在管理后台“安装配置”页填写，回调地址由站点域名自动生成；通用 OIDC 使用 `ATRIUM_UPSTREAM_*` 环境变量配置。管理后台“品牌”页可以为每个租户设置独立的登录品牌。部署完成后，浏览器打开 `https://<域名>/console/`；站点域名为 `localhost` 时使用 `https://localhost:8443/console/`。使用 `bootstrap.json` 中的租户标识与管理员账号登录管理控制台。用户、组织单元、组、角色、加密与多因素策略、OIDC 客户端、空间与审计日志都可以在控制台完成。
 
