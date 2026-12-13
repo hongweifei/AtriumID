@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/atrium-platform/atrium/internal/domain/events"
 	"github.com/atrium-platform/atrium/internal/identity/policy"
@@ -646,5 +647,89 @@ func TestLocalePreferences(t *testing.T) {
 	userLocale, _, err = st.LocalePreferences(ctx, tenant.ID, user.ID)
 	if err != nil || userLocale != "" {
 		t.Fatalf("cleared preference = %q, %v", userLocale, err)
+	}
+}
+
+func TestArchivePurgeHonoursLegalHold(t *testing.T) {
+	st := openStore(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	tenant := &store.Tenant{ID: uuid.New(), Slug: "hold-" + uuid.NewString()[:8], Name: "保留测试", Status: "active", CreatedAt: now, UpdatedAt: now}
+	if err := st.CreateTenant(ctx, tenant); err != nil {
+		t.Fatalf("create tenant: %v", err)
+	}
+	free := &store.Tenant{ID: uuid.New(), Slug: "free-" + uuid.NewString()[:8], Name: "普通测试", Status: "active", CreatedAt: now, UpdatedAt: now}
+	if err := st.CreateTenant(ctx, free); err != nil {
+		t.Fatalf("create free tenant: %v", err)
+	}
+	conn, err := pgx.Connect(ctx, os.Getenv("ATRIUM_TEST_DATABASE_URL"))
+	if err != nil {
+		t.Fatalf("connect fixture: %v", err)
+	}
+	defer conn.Close(ctx)
+	old := now.Add(-48 * time.Hour)
+	for _, id := range []uuid.UUID{tenant.ID, free.ID} {
+		if _, err := conn.Exec(ctx,
+			`INSERT INTO archive_message (tenant_id, room_id, event_id, sender, sent_at, body, message_type, received_at)
+			 VALUES ($1, '!room:test', $2, '@alice:test', $3, '旧消息', 'text', $4)`,
+			id, "$hold-"+id.String(), old, now); err != nil {
+			t.Fatalf("insert archive message: %v", err)
+		}
+		if _, err := conn.Exec(ctx,
+			`INSERT INTO archive_attachment
+			     (tenant_id, room_id, event_id, sender, sent_at, message_type, filename, content_type,
+			      size_bytes, status, content, received_at)
+			 VALUES ($1, '!room:test', $2, '@alice:test', $3, 'image', 'old.png', 'image/png', 3, 'stored', $4, $5)`,
+			id, "$att-"+id.String(), old, []byte("old"), now); err != nil {
+			t.Fatalf("insert archive attachment: %v", err)
+		}
+	}
+	if err := st.SetArchiveLegalHold(ctx, &store.ArchiveLegalHold{
+		TenantID: tenant.ID, Enabled: true, Reason: "诉讼取证", ActorType: "user",
+		ActorID: uuid.NewString(), CreatedAt: now, UpdatedAt: now,
+	}); err != nil {
+		t.Fatalf("set hold: %v", err)
+	}
+	removed, err := st.PurgeArchiveMessages(ctx, now.Add(-24*time.Hour), 100)
+	if err != nil {
+		t.Fatalf("purge: %v", err)
+	}
+	if removed < 1 {
+		t.Fatalf("removed = %d, want the unheld tenant to be pruned", removed)
+	}
+	removedAttachments, err := st.PurgeArchiveAttachments(ctx, now.Add(-24*time.Hour), 100)
+	if err != nil {
+		t.Fatalf("purge attachments: %v", err)
+	}
+	if removedAttachments < 1 {
+		t.Fatalf("removed attachments = %d, want the unheld tenant to be pruned", removedAttachments)
+	}
+	for id, want := range map[uuid.UUID]int{tenant.ID: 1, free.ID: 0} {
+		for table, target := range map[string]string{"archive_message": "messages", "archive_attachment": "attachments"} {
+			var count int
+			if err := conn.QueryRow(ctx, `SELECT count(*) FROM `+table+` WHERE tenant_id = $1`, id).Scan(&count); err != nil {
+				t.Fatalf("count %s: %v", target, err)
+			}
+			if count != want {
+				t.Fatalf("tenant %s retained %d %s, want %d", id, count, target, want)
+			}
+		}
+	}
+}
+
+func TestConsumerCursorRewind(t *testing.T) {
+	st := openStore(t)
+	ctx := context.Background()
+	name := "rewind-" + uuid.NewString()[:8]
+	if err := st.AdvanceConsumer(ctx, name, 20, time.Now().UTC()); err != nil {
+		t.Fatalf("advance: %v", err)
+	}
+	cursor, err := st.RewindConsumer(ctx, name, 11, time.Now().UTC())
+	if err != nil || cursor != 11 {
+		t.Fatalf("rewind = %d, %v", cursor, err)
+	}
+	cursor, err = st.RewindConsumer(ctx, name, 15, time.Now().UTC())
+	if err != nil || cursor != 11 {
+		t.Fatalf("forward rewind = %d, %v", cursor, err)
 	}
 }

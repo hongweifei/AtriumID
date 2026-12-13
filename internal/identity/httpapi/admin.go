@@ -1735,6 +1735,266 @@ func (s *Server) adminDeadLetters(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// adminDeadLetterPermission resolves the tenant filter and permission of a dead-letter mutation.
+func (s *Server) adminDeadLetterPermission(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
+	principal := principalFrom(r.Context())
+	if principal.Kind == "service" {
+		return uuid.Nil, true
+	}
+	if principal.TenantID == nil {
+		platform.WriteProblem(w, r, http.StatusForbidden, "forbidden", "调用主体缺少租户范围")
+		return uuid.Nil, false
+	}
+	userID, err := uuid.Parse(principal.ID)
+	if err != nil {
+		platform.WriteProblem(w, r, http.StatusForbidden, "forbidden", "调用主体无效")
+		return uuid.Nil, false
+	}
+	permissions, err := s.st.EffectivePermissions(r.Context(), *principal.TenantID, userID)
+	if err != nil {
+		platform.InternalError(w, r, s.log, err)
+		return uuid.Nil, false
+	}
+	if !permissions.Has("sync.dead_letter.manage") {
+		platform.WriteProblem(w, r, http.StatusForbidden, "forbidden", "缺少权限 sync.dead_letter.manage")
+		return uuid.Nil, false
+	}
+	return *principal.TenantID, true
+}
+
+func (s *Server) adminClearDeadLetter(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(chi.URLParam(r, "deadLetterID"), 10, 64)
+	if err != nil || id <= 0 {
+		platform.WriteProblem(w, r, http.StatusBadRequest, "invalid_request", "死信标识无效")
+		return
+	}
+	tenantID, ok := s.adminDeadLetterPermission(w, r)
+	if !ok {
+		return
+	}
+	principal := principalFrom(r.Context())
+	var tenantFilter *uuid.UUID
+	if principal.Kind == "user" {
+		tenantFilter = &tenantID
+	}
+	ctx := r.Context()
+	var dead *store.MatrixDeadLetter
+	err = s.st.InTx(ctx, func(tx *store.Store) error {
+		found, err := tx.MatrixDeadLetterByID(ctx, id, tenantFilter)
+		if err != nil {
+			return err
+		}
+		dead = found
+		deleted, err := tx.DeleteMatrixDeadLetter(ctx, id, tenantFilter)
+		if err != nil {
+			return err
+		}
+		if !deleted {
+			return store.ErrNotFound
+		}
+		actorType, actorID := s.adminAuditActor(r)
+		return s.appendAudit(ctx, tx, r, auditInput{
+			TenantID: dead.TenantID, ActorType: actorType, ActorID: actorID,
+			Action: "sync.dead_letter.cleared", TargetType: "matrix_dead_letter",
+			TargetID: strconv.FormatInt(dead.ID, 10), Outcome: "success",
+			Detail: map[string]any{"event_seq": dead.EventSeq, "event_id": dead.EventID, "kind": dead.Kind, "handler": dead.Handler},
+		})
+	})
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			platform.WriteProblem(w, r, http.StatusNotFound, "not_found", "死信不存在")
+			return
+		}
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	platform.WriteJSON(w, http.StatusOK, map[string]any{"deleted": true, "dead_letter_id": dead.ID})
+}
+
+func (s *Server) adminReplayDeadLetter(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(chi.URLParam(r, "deadLetterID"), 10, 64)
+	if err != nil || id <= 0 {
+		platform.WriteProblem(w, r, http.StatusBadRequest, "invalid_request", "死信标识无效")
+		return
+	}
+	tenantID, ok := s.adminDeadLetterPermission(w, r)
+	if !ok {
+		return
+	}
+	principal := principalFrom(r.Context())
+	var tenantFilter *uuid.UUID
+	if principal.Kind == "user" {
+		tenantFilter = &tenantID
+	}
+	ctx := r.Context()
+	var dead *store.MatrixDeadLetter
+	var cursor int64
+	// The cursor rewind, dead-letter deletion and audit entry share one transaction: any
+	// failure rolls the deletion back so the record remains available for a retry.
+	err = s.st.InTx(ctx, func(tx *store.Store) error {
+		found, err := tx.MatrixDeadLetterByID(ctx, id, tenantFilter)
+		if err != nil {
+			return err
+		}
+		dead = found
+		current, err := tx.ConsumerCursor(ctx, s.cfg.Sync.ConsumerName)
+		if err != nil {
+			return err
+		}
+		target := store.RewindCursor(current, dead.EventSeq)
+		cursor, err = tx.RewindConsumer(ctx, s.cfg.Sync.ConsumerName, target, s.now().UTC())
+		if err != nil {
+			return err
+		}
+		deleted, err := tx.DeleteMatrixDeadLetter(ctx, id, tenantFilter)
+		if err != nil {
+			return err
+		}
+		if !deleted {
+			return store.ErrNotFound
+		}
+		actorType, actorID := s.adminAuditActor(r)
+		return s.appendAudit(ctx, tx, r, auditInput{
+			TenantID: dead.TenantID, ActorType: actorType, ActorID: actorID,
+			Action: "sync.dead_letter.replayed", TargetType: "matrix_dead_letter",
+			TargetID: strconv.FormatInt(dead.ID, 10), Outcome: "success",
+			Detail: map[string]any{
+				"event_seq": dead.EventSeq, "event_id": dead.EventID, "kind": dead.Kind,
+				"handler": dead.Handler, "consumer": s.cfg.Sync.ConsumerName, "cursor": cursor,
+			},
+		})
+	})
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			platform.WriteProblem(w, r, http.StatusNotFound, "not_found", "死信不存在")
+			return
+		}
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	platform.WriteJSON(w, http.StatusOK, map[string]any{
+		"replayed": true, "dead_letter_id": dead.ID, "event_seq": dead.EventSeq,
+		"consumer": s.cfg.Sync.ConsumerName, "cursor": cursor,
+	})
+}
+
+// adminArchiveLegalHoldTenant resolves and authorises the tenant of a legal-hold request.
+func (s *Server) adminArchiveLegalHoldTenant(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
+	principal := principalFrom(r.Context())
+	if principal.Kind == "service" {
+		raw := r.URL.Query().Get("tenant_id")
+		if raw == "" {
+			platform.WriteProblem(w, r, http.StatusBadRequest, "invalid_request", "tenant_id 为必填")
+			return uuid.Nil, false
+		}
+		parsed, err := uuid.Parse(raw)
+		if err != nil {
+			platform.WriteProblem(w, r, http.StatusBadRequest, "invalid_request", "tenant_id 无效")
+			return uuid.Nil, false
+		}
+		return parsed, true
+	}
+	if principal.TenantID == nil {
+		platform.WriteProblem(w, r, http.StatusForbidden, "forbidden", "调用主体缺少租户范围")
+		return uuid.Nil, false
+	}
+	userID, err := uuid.Parse(principal.ID)
+	if err != nil {
+		platform.WriteProblem(w, r, http.StatusForbidden, "forbidden", "调用主体无效")
+		return uuid.Nil, false
+	}
+	permissions, err := s.st.EffectivePermissions(r.Context(), *principal.TenantID, userID)
+	if err != nil {
+		platform.InternalError(w, r, s.log, err)
+		return uuid.Nil, false
+	}
+	if !permissions.Has("archive.legal_hold.manage") {
+		platform.WriteProblem(w, r, http.StatusForbidden, "forbidden", "缺少权限 archive.legal_hold.manage")
+		return uuid.Nil, false
+	}
+	return *principal.TenantID, true
+}
+
+type archiveLegalHoldRequest struct {
+	Enabled *bool  `json:"enabled"`
+	Reason  string `json:"reason"`
+}
+
+func (s *Server) adminArchiveLegalHold(w http.ResponseWriter, r *http.Request) {
+	tenantID, ok := s.adminArchiveLegalHoldTenant(w, r)
+	if !ok {
+		return
+	}
+	hold, err := s.st.ArchiveLegalHold(r.Context(), tenantID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			platform.WriteJSON(w, http.StatusOK, map[string]any{"tenant_id": tenantID, "enabled": false})
+			return
+		}
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	platform.WriteJSON(w, http.StatusOK, hold)
+}
+
+func (s *Server) adminSetArchiveLegalHold(w http.ResponseWriter, r *http.Request) {
+	tenantID, ok := s.adminArchiveLegalHoldTenant(w, r)
+	if !ok {
+		return
+	}
+	var request archiveLegalHoldRequest
+	if err := decodeBody(r, &request); err != nil {
+		platform.WriteProblem(w, r, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	}
+	if request.Enabled == nil {
+		platform.WriteProblem(w, r, http.StatusBadRequest, "invalid_request", "enabled 为必填")
+		return
+	}
+	request.Reason = strings.TrimSpace(request.Reason)
+	if request.Reason == "" || len(request.Reason) > 500 {
+		platform.WriteProblem(w, r, http.StatusBadRequest, "invalid_request", "reason 为必填且不超过 500 个字符")
+		return
+	}
+	ctx := r.Context()
+	if _, err := s.st.TenantByID(ctx, tenantID); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			platform.WriteProblem(w, r, http.StatusBadRequest, "invalid_request", "租户不存在")
+			return
+		}
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	actorType, actorID := s.adminAuditActor(r)
+	now := s.now().UTC()
+	hold := &store.ArchiveLegalHold{
+		TenantID: tenantID, Enabled: *request.Enabled, Reason: request.Reason,
+		ActorType: actorType, ActorID: actorID, CreatedAt: now, UpdatedAt: now,
+	}
+	action := "archive.legal_hold.disabled"
+	if hold.Enabled {
+		action = "archive.legal_hold.enabled"
+	}
+	err := s.st.InTx(ctx, func(tx *store.Store) error {
+		if err := tx.SetArchiveLegalHold(ctx, hold); err != nil {
+			return err
+		}
+		return s.appendAudit(ctx, tx, r, auditInput{
+			TenantID: &tenantID, ActorType: actorType, ActorID: actorID,
+			Action: action, TargetType: "archive_legal_hold", TargetID: tenantID.String(),
+			Outcome: "success", Detail: map[string]any{"reason": request.Reason, "enabled": hold.Enabled},
+		})
+	})
+	if err != nil {
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	if saved, err := s.st.ArchiveLegalHold(ctx, tenantID); err == nil {
+		hold = saved
+	}
+	platform.WriteJSON(w, http.StatusOK, hold)
+}
+
 func (s *Server) adminAudit(w http.ResponseWriter, r *http.Request) {
 	principal := principalFrom(r.Context())
 	query := r.URL.Query()

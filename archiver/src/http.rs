@@ -3,8 +3,9 @@
 use std::sync::Arc;
 
 use axum::{
-    extract::{Query, State},
-    http::{HeaderMap, StatusCode},
+    body::Body,
+    extract::{Path, Query, State},
+    http::{header, HeaderMap, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
     routing::get,
     Json, Router,
@@ -45,6 +46,7 @@ pub fn router(state: AppState) -> Router {
         .route("/healthz", get(health))
         .route("/archive/search", get(search))
         .route("/archive/stats", get(stats))
+        .route("/archive/attachment/{event_id}", get(attachment))
         .with_state(state)
 }
 
@@ -159,6 +161,120 @@ async fn search(
         .into_response()
 }
 
+fn sanitize_filename(filename: Option<&str>) -> String {
+    filename
+        .unwrap_or("attachment")
+        .chars()
+        .map(|ch| match ch {
+            '"' | '\r' | '\n' | '\\' => '_',
+            _ => ch,
+        })
+        .collect()
+}
+
+/// Percent-encodes a filename for the RFC 5987 `filename*` parameter, keeping the header
+/// ASCII-only even for non-Latin names.
+fn encode_filename(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+            out.push(byte as char);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+async fn attachment(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(event_id): Path<String>,
+) -> Response {
+    if !authorised(&headers, &state.config.api_token) {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"error": "缺少有效凭据"})),
+        )
+            .into_response();
+    }
+    let archived = match state.store.attachment(state.tenant_id, &event_id).await {
+        Ok(Some(archived)) => archived,
+        Ok(None) => {
+            return (StatusCode::NOT_FOUND, Json(json!({"error": "附件不存在"}))).into_response()
+        }
+        Err(error) => {
+            tracing::error!(%error, event_id = %event_id, "读取归档附件失败");
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"error": "读取附件失败"})),
+            )
+                .into_response();
+        }
+    };
+    if archived.status != "stored" || archived.content.is_none() {
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({
+                "error": "附件下载失败，未保存内容",
+                "detail": archived.error,
+            })),
+        )
+            .into_response();
+    }
+    let detail = json!({
+        "tenant_id": archived.tenant_id,
+        "event_id": archived.event_id,
+        "room_id": archived.room_id,
+        "sender": archived.sender,
+        "sent_at": archived.sent_at,
+        "message_type": archived.message_type,
+        "filename": archived.filename,
+        "content_type": archived.content_type,
+        "media_url": archived.media_url,
+        "size_bytes": archived.size_bytes,
+    });
+    if let Err(error) = audit::record(
+        &state.config,
+        "archive.attachment.read",
+        "archive",
+        &archived.event_id,
+        detail,
+    )
+    .await
+    {
+        tracing::error!(%error, "审计写入失败，拒绝返回归档附件");
+        return (
+            StatusCode::BAD_GATEWAY,
+            Json(json!({"error": "审计通道不可用，归档附件不返回"})),
+        )
+            .into_response();
+    }
+    let filename = sanitize_filename(archived.filename.as_deref());
+    let disposition = HeaderValue::from_str(&format!(
+        "attachment; filename*=UTF-8''{}",
+        encode_filename(&filename)
+    ))
+    .unwrap_or_else(|_| HeaderValue::from_static("attachment"));
+    let content_type = archived
+        .content_type
+        .as_deref()
+        .unwrap_or("application/octet-stream")
+        .parse::<mime::Mime>()
+        .unwrap_or(mime::APPLICATION_OCTET_STREAM);
+    let mut response = Response::new(Body::from(archived.content.unwrap_or_default()));
+    *response.status_mut() = StatusCode::OK;
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_str(content_type.as_ref())
+            .unwrap_or_else(|_| HeaderValue::from_static("application/octet-stream")),
+    );
+    response
+        .headers_mut()
+        .insert(header::CONTENT_DISPOSITION, disposition);
+    response
+}
+
 async fn stats(State(state): State<AppState>, headers: HeaderMap) -> Response {
     if !authorised(&headers, &state.config.api_token) {
         return (
@@ -182,8 +298,15 @@ async fn stats(State(state): State<AppState>, headers: HeaderMap) -> Response {
 
 #[cfg(test)]
 mod tests {
-    use super::authorised;
+    use super::{authorised, encode_filename, sanitize_filename};
     use axum::http::{HeaderMap, HeaderValue};
+
+    #[test]
+    fn attachment_filename_cannot_inject_headers() {
+        assert_eq!(sanitize_filename(Some("a\"b\r\nc")), "a_b__c");
+        assert_eq!(sanitize_filename(None), "attachment");
+        assert_eq!(encode_filename("预算 1.txt"), "%E9%A2%84%E7%AE%97%201.txt");
+    }
 
     #[test]
     fn bearer_token_is_checked() {
