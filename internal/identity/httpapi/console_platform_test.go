@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -92,6 +93,24 @@ func TestConsolePlatformRoutesRefuseTenantAdministrator(t *testing.T) {
 			!strings.Contains(recorder.Body.String(), "Missing permission platform.identity.manage") {
 			t.Fatalf("%s body is not a localized permission alert: %s", test.name, recorder.Body.String())
 		}
+	}
+}
+
+func TestConsolePlatformIdentityHrefKeepsFilters(t *testing.T) {
+	href := consolePlatformIdentityHref("alice@example.test", "suspended", "cursor-1")
+	parsed, err := url.Parse(href)
+	if err != nil {
+		t.Fatalf("href parse: %v", err)
+	}
+	if parsed.Path != "/console/platform/identities" {
+		t.Fatalf("path = %q", parsed.Path)
+	}
+	query := parsed.Query()
+	if query.Get("q") != "alice@example.test" || query.Get("status") != "suspended" || query.Get("cursor") != "cursor-1" {
+		t.Fatalf("next page drops filters: %s", href)
+	}
+	if got := consolePlatformIdentityHref("", "", ""); got != "/console/platform/identities" {
+		t.Fatalf("reset href = %q", got)
 	}
 }
 

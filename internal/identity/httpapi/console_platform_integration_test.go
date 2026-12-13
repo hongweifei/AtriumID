@@ -154,6 +154,9 @@ func TestConsolePlatformIdentityRoutes(t *testing.T) {
 		!strings.Contains(body, "/console/platform/identities/"+sourceIdentity.ID.String()) {
 		t.Fatalf("list page missing directory data: %s", body)
 	}
+	if !strings.Contains(body, `<a class="btn ghost" href="/console/platform/identities">Clear</a>`) {
+		t.Fatalf("clear link keeps filters: %s", body)
+	}
 
 	// Detail renders the membership table.
 	recorder = consolePlatformServe(server, consolePlatformRequest(server, platformSession, http.MethodGet, "/console/platform/identities/"+targetIdentity.ID.String(), nil))
@@ -243,9 +246,22 @@ func TestConsolePlatformIdentityRoutes(t *testing.T) {
 	if recorder.Code != http.StatusFound {
 		t.Fatalf("merge status = %d: %s", recorder.Code, recorder.Body.String())
 	}
+	location := recorder.Header().Get("Location")
+	targetPath := "/console/platform/identities/" + targetIdentity.ID.String()
+	if !strings.HasPrefix(location, targetPath+"?notice=") {
+		t.Fatalf("merge redirect = %q, want target %s", location, targetPath)
+	}
 	mergedSource, err := st.PlatformIdentityByID(ctx, sourceIdentity.ID)
 	if err != nil || mergedSource.Status != "merged" || mergedSource.MergedInto == nil || *mergedSource.MergedInto != targetIdentity.ID {
 		t.Fatalf("source after merge = %+v, %v", mergedSource, err)
+	}
+	recorder = consolePlatformServe(server, consolePlatformRequest(server, platformSession, http.MethodGet, location, nil))
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("target detail status = %d: %s", recorder.Code, recorder.Body.String())
+	}
+	targetBody := recorder.Body.String()
+	if !strings.Contains(targetBody, platformAdmin.Email) || !strings.Contains(targetBody, "Platform identity merged:") {
+		t.Fatalf("merge landing page lacks target or notice: %s", targetBody)
 	}
 	recorder = consolePlatformServe(server, consolePlatformRequest(server, platformSession, http.MethodGet,
 		"/console/platform/identities/"+sourceIdentity.ID.String(), nil))
@@ -259,6 +275,9 @@ func TestConsolePlatformIdentityRoutes(t *testing.T) {
 		consolePlatformForm(server, platformSession, map[string]string{"target_id": targetIdentity.ID.String()})))
 	if recorder.Code != http.StatusFound {
 		t.Fatalf("idempotent merge status = %d: %s", recorder.Code, recorder.Body.String())
+	}
+	if got := recorder.Header().Get("Location"); !strings.HasPrefix(got, targetPath+"?notice=") {
+		t.Fatalf("idempotent merge redirect = %q, want target %s", got, targetPath)
 	}
 	recorder = consolePlatformServe(server, consolePlatformRequest(server, platformSession, http.MethodPost,
 		"/console/platform/identities/"+sourceIdentity.ID.String()+"/merge",

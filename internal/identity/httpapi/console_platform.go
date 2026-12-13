@@ -129,7 +129,7 @@ func (s *Server) consolePlatformIdentities(w http.ResponseWriter, r *http.Reques
 		Query:         query,
 		Status:        status,
 		NextHref:      nextHref,
-		ResetHref:     consolePlatformIdentityHref(query, status, ""),
+		ResetHref:     "/console/platform/identities",
 		StatusOptions: []string{"", "active", "suspended", "merged"},
 	})
 }
@@ -358,7 +358,7 @@ func (s *Server) consolePlatformIdentityMerge(w http.ResponseWriter, r *http.Req
 	}
 	if identity.Status == "merged" {
 		if identity.MergedInto != nil && *identity.MergedInto == targetID {
-			consoleRedirect(w, r, "/console/platform/identities/"+identity.ID.String(), "该平台身份已合并到目标")
+			consoleRedirect(w, r, "/console/platform/identities/"+targetID.String(), "该平台身份已合并到目标")
 			return
 		}
 		s.consolePlatformIdentityPage(w, r, http.StatusConflict, identity, "源平台身份已合并到其他目标")
@@ -385,5 +385,5 @@ func (s *Server) consolePlatformIdentityMerge(w http.ResponseWriter, r *http.Req
 	}
 	notice := i18n.FromContext(ctx).Tf("平台身份已合并：迁移 %d 个成员关系，冲突 %d 个。",
 		merged.MovedMembers, merged.Conflicts)
-	consoleRedirect(w, r, "/console/platform/identities/"+identity.ID.String(), notice)
+	consoleRedirect(w, r, "/console/platform/identities/"+targetID.String(), notice)
 }
