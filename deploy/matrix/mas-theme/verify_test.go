@@ -64,8 +64,13 @@ func TestSetupCaddyBrandRoutes(t *testing.T) {
 
 func TestAtriumTemplateWiring(t *testing.T) {
 	base := read(t, filepath.Join("..", "mas-templates", "templates", "base.html"))
-	if !strings.Contains(base, `href="/_atrium/mas-brand.css"`) {
-		t.Fatal("base.html 未加载 Atrium 样式表")
+	for _, want := range []string{`href="/_atrium/mas-brand.css"`, `src="/_atrium/mas-brand.js"`} {
+		if !strings.Contains(base, want) {
+			t.Fatalf("base.html 缺少 %q", want)
+		}
+	}
+	if got := strings.Count(base, `src="/_atrium/mas-brand.js"`); got != 1 {
+		t.Fatalf("base.html 品牌脚本数量 = %d", got)
 	}
 	if !strings.Contains(base, "atrium-header") || !strings.Contains(base, "branding.service_name") {
 		t.Fatal("base.html 缺少 Atrium 品牌页头/名称")
@@ -76,6 +81,9 @@ func TestAtriumTemplateWiring(t *testing.T) {
 		if !strings.Contains(app, want) {
 			t.Fatalf("app.html 缺少 %q", want)
 		}
+	}
+	if got := strings.Count(app, `src="/_atrium/mas-brand.js"`); got != 1 {
+		t.Fatalf("app.html 品牌脚本数量 = %d", got)
 	}
 
 	setup := read(t, filepath.Join("..", "setup.sh"))

@@ -9,7 +9,11 @@
 
   var mappingVersion = "2026-12-13-mas-1.31.0";
   var root = typeof document !== "undefined" ? document.getElementById("root") : null;
+  var brandNode = typeof document !== "undefined" ? document.querySelector(".atrium-brand-name") : null;
   var brand = root ? (root.getAttribute("data-service-name") || "").trim() : "";
+  if (!brand && brandNode) {
+    brand = (brandNode.textContent || "").trim();
+  }
   if (!brand) {
     brand = "Atrium";
   }
@@ -35,6 +39,7 @@
   };
   var attributeKeys = ["placeholder", "title", "aria-label", "alt"];
   var attributeFilter = ["placeholder", "title", "aria-label", "alt"];
+  var rawMatrixID = /^@[^\s:]+:[^\s]+$/;
 
   function replaceWords(value, item) {
     return value.replace(item.re, function (match, offset, whole) {
@@ -68,6 +73,21 @@
     );
   }
 
+  // Visible-ID normalisation is DOM-only. It replaces an entire raw Matrix ID
+  // text node (for example an account ID line or a register username hint) with
+  // the organization-account label. Protocol attributes and scripts are never
+  // touched.
+  function rewriteVisibleText(value) {
+    if (!value) {
+      return value;
+    }
+    var trimmed = value.trim();
+    if (rawMatrixID.test(trimmed)) {
+      return value.replace(trimmed, "组织账号");
+    }
+    return rewriteBrandText(value);
+  }
+
   function isSkippedTextNode(node) {
     var inTitle = false;
     var inHead = false;
@@ -91,10 +111,18 @@
       return;
     }
     var value = node.nodeValue;
-    if (!value || !/\S/.test(value) || isSkippedTextNode(node) || looksOpaque(value.trim())) {
+    if (!value || !/\S/.test(value) || isSkippedTextNode(node)) {
       return;
     }
-    var next = rewriteBrandText(value);
+    var trimmed = value.trim();
+    if (rawMatrixID.test(trimmed)) {
+      node.nodeValue = value.replace(trimmed, "组织账号");
+      return;
+    }
+    if (looksOpaque(trimmed)) {
+      return;
+    }
+    var next = rewriteVisibleText(value);
     if (next !== value) {
       node.nodeValue = next;
     }
@@ -172,6 +200,7 @@
   var api = {
     version: mappingVersion,
     rewrite: rewriteBrandText,
+    text: rewriteVisibleText,
     opaque: looksOpaque,
     apply: applyTree,
   };

@@ -74,9 +74,10 @@ sudo ./setup.sh
 
 `/account/*` 是 MAS 预编译的 React 账号应用。账号服务器的 `/self-service/` 只有口令、MFA、语言与登录历史，不提供 Matrix 会话/设备管理，因此不把 `/account*` 路由到账号服务器。React 源码不在本仓库，无法在不重建上游前端的情况下改成模板；保留页面并采用唯一例外：
 
-- 自定义 `templates/app.html` 作为品牌壳，加载 `/_atrium/mas-brand.css` 与 `/_atrium/mas-brand.js`。
-- 受控脚本只在账号页启用，按固定映射改写可见文本与 `placeholder`/`title`/`aria-label`/`alt`；使用 `MutationObserver` 处理 React 重渲染，只在新值不同时写 `nodeValue`/属性，不移动节点、不写 `element.value`、不碰 React 状态、表单值、`href`/`src`/`action`、`@user:server` 或 `/_matrix/*`。
-- 该脚本是模板化品牌层之外**唯一**的 DOM 文案例外；其他页面不再经过 HTML 文本替换代理。
+- `templates/base.html` 与 `templates/app.html` 各加载一次 `/_atrium/mas-brand.js`；继承 base 的页面与账号页都恰好只有一个脚本标签，不重复。
+- 受控脚本不是 HTML 重写代理，而是同一份文档级品牌脚本：按固定映射改写可见文本与 `placeholder`/`title`/`aria-label`/`alt`，并把**整段文本节点**刚好是原始 Matrix ID（`^@[^\s:]+:[^\s]+$`，例如 `@alice:matrix.example.com`）的行替换为“组织账号”。这是可见 ID 归一化，不是协议重写。
+- 使用 `MutationObserver` 处理 React 重渲染与后续 ID 行，只在新值不同时写 `nodeValue`/属性，不移动节点、不写 `element.value`、不碰 React 状态、表单值、`href`/`src`/`action` 或 `/_matrix/*`。显示名（如 `Alice`）保持不变。
+- 该脚本是所有页面**唯一**的 DOM 文案例外；不存在服务端 HTML 文本替换代理。
 
 Caddy 路由：
 
@@ -87,7 +88,7 @@ Caddy 路由：
 验证范围：
 
 - `mas-cli templates check` 对完整模板/翻译树通过（固定镜像 1.31.0）。
-- 真实浏览器验收：Playwright 1.66 Chromium headless 与 Firefox 161/geckodriver 分别访问同一套固定 MAS 1.31.0 + PostgreSQL + Caddy。注册、登录、登录后 `/account/`、同意、设备码 link、设备同意、恢复、404 错误页均渲染成功且标题含 Atrium；可见文本无 `Matrix`、`Matrix ID`、`homeserver`，品牌名/logo/主色变量正确；登录表单提交后获得 `session` Cookie，设备码表单提交后 303 到 `/device/<id>`。账号 React 页等待 React 根内容、尝试 network idle 并断言动态文案与受控脚本生效。唯一浏览器控制台 404 是验收主动访问的不存在页面。MAS 无 CSP，未出现 CSP 拒绝。
+- 真实浏览器验收：Playwright 1.66 Chromium headless 与 Firefox 161/geckodriver 分别访问同一套固定 MAS 1.31.0 + PostgreSQL + Caddy。注册、登录、登录后 `/account/`、同意、设备码 link、设备同意、恢复、404 错误页均渲染成功且标题含 Atrium；可见文本无 `Matrix`、`Matrix ID`、`homeserver`、原始 `@user:server` 或 `matrix.<domain>`，品牌名/logo/主色变量正确；登录表单提交后获得 `session` Cookie，设备码表单提交后 303 到 `/device/<id>`。账号 React 页等待 React 根内容、尝试 network idle 并断言动态文案与受控脚本生效。唯一浏览器控制台 404 是验收主动访问的不存在页面。MAS 无 CSP，未出现 CSP 拒绝。
 - MAS 仍不发送 `Content-Security-Policy`；`X-Frame-Options: DENY` 保留，因此不需要调整 CSP。
 - 浏览器验收为覆盖注册 React 模板，仅在临时测试配置启用 `account.password_registration_enabled`；生产 `setup.sh` 保持 `passwords.enabled: false`，`/register` 不提供本地注册，账号由账号服务器创建。恢复页在测试环境因未配置邮件传输显示 “Account recovery is disabled”，但品牌模板与页头页脚已覆盖。
 - 账户拦截页（locked/deactivated/logged out）、恢复流程其余步骤与邮件模板由同一套模板继承，`templates check` 已全部渲染；真实浏览器仅覆盖上述主路径。
@@ -98,7 +99,7 @@ Caddy 路由：
 - `/_matrix/client/*` 与 `/_matrix/*` 客户端 API、OIDC discovery/JWKS 中的 `matrix_authentication_service` 声明、`urn:matrix:*` 授权类型与所有 Matrix 客户端/机器人。
 - Matrix 用户标识 `@localpart:server`、房间别名、端到端加密与设备验证流程；这些是协议契约，不能用文案层隐藏。
 - Synapse 联邦与 `/_synapse/*` 管理端点。
-- 账号 React 页面内已编译的英文文案由 DOM 脚本改写，但 React 内部状态、预编译 JS 源码与协议标识保持原样；上游前端升级后需重新核对脚本映射版本。
+- 账号 React 页面内已编译的英文文案与原始 ID 行由 DOM 脚本改写，但 React 内部状态、预编译 JS 源码、`href`/`src`/`action`、输入值与协议标识保持原样；上游前端升级后需重新核对脚本映射版本。
 
 ## Web 客户端
 
