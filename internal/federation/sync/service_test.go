@@ -53,4 +53,13 @@ func TestHandlerNameIsBounded(t *testing.T) {
 	if !known[handlerName("some.future.kind")] {
 		t.Fatal("unhandled kinds must map to noop")
 	}
+	for _, kind := range []string{
+		events.KindPlatformIdentityLinked, events.KindPlatformIdentityUnlinked,
+		events.KindPlatformIdentitySuspended, events.KindPlatformIdentityActivated,
+		events.KindPlatformIdentityMerged,
+	} {
+		if got := handlerName(kind); got != "noop" {
+			t.Fatalf("platform event %s routed to %q, want noop", kind, got)
+		}
+	}
 }

@@ -151,13 +151,16 @@ erDiagram
   collaboration_space ||--o{ space_binding : maps
   app_tenant ||--o{ audit_log : records
   app_tenant ||--o{ domain_event : publishes
+  platform_identity ||--o{ platform_identity_member : correlates
+  app_tenant ||--o{ platform_identity_member : owns
+  app_user ||--o{ platform_identity_member : links
 ```
 
 ## 安全设计
 
 - 口令：Argon2id（64 MiB、三轮、四并行），PHC 字符串存储；策略校验包含长度、字符类别、账号属性包含、历史重用、泄露库比对与内置弱口令表。泄露库不可达时拒绝修改口令。
 - 多因素：TOTP 使用 RFC 6238 与三十年步长，拒绝重复步长；恢复码单次使用；WebAuthn 注册与断言由 `go-webauthn` 完成，私钥不离开验证器。
-- 令牌：访问令牌 RS256 或 ES256 签名，携带 `sid`、`tenant_id`、`scope`、`amr`、`acr` 与 `e2ee`；ID 令牌受众为客户端标识，并默认携带授权视图 `roles`、`groups`、`org_units` 与 `permissions`。发现文档不发布 `none`。
+- 令牌：访问令牌 RS256 或 ES256 签名，携带 `sid`、`tenant_id`、`platform_id`、`scope`、`amr`、`acr` 与 `e2ee`；ID 令牌受众为客户端标识，并默认携带授权视图 `roles`、`groups`、`org_units` 与 `permissions`。发现文档不发布 `none`。
 - 会话：浏览器会话标识由 HMAC 签名，空闲与绝对双时限；撤销会同步撤销刷新令牌并触发后通道登出。
 - 审计：字段按长度前缀编码后哈希，链接到前一条记录的哈希；数据库触发器阻止更新与删除。
 - 密钥：签名密钥从文件目录加载，目录内全部密钥进入 JWKS，最新修改时间者签名；字段密钥来自环境或密钥管理注入，不落盘。
@@ -195,6 +198,19 @@ ID 令牌与 `/userinfo` 在标准 OpenID Connect 声明之外，按 `ATRIUM_AUT
 切换模式不会改变已签发的令牌；需要在下次签发或刷新后生效。大型组织应优先使用 `scope` 模式，避免 ID 令牌膨胀。
 
 这些声明会明显增大 ID 令牌（组织路径与权限较多时可达数 KiB），下游应避免把令牌放进 URL 或日志。下游应用可以直接用声明做路由与界面授权，高风险操作仍应回到服务端校验。
+
+
+## 平台身份目录
+
+`platform_identity` 是跨租户的持久人员目录，`platform_identity_member` 把一个 `(tenant_id, user_id)` 账号关联到该目录。邮箱以 `lower(btrim(email))` 归一化；活跃行（`status <> 'merged'`）的归一化邮箱唯一。迁移 0020 按邮箱为已有非归档账号回填目录行，ID 由 `md5(归一化邮箱)` 稳定派生，因此重复部署得到相同标识；归档账号与 `archived-*` 占位邮箱不会自动关联。
+
+所有创建账号的路径（平台与租户管理、自助注册、bootstrap、JML、外部身份）都在创建事务内按邮箱自动关联；已有关联时复用，不存在时创建。账号改名只有在其它活跃成员都使用同一新邮箱且该邮箱未被其他目录行占用时才推进规范邮箱；归档账号只保留成员关系，不删除目录行。租户迁移通过 `app_user.tenant_id` 触发器同步成员关系的 `tenant_id`。
+
+管理 API 位于 `/platform/v1`，要求服务管理令牌或平台权限 `platform.identity.read` / `platform.identity.manage`，租户管理员的租户权限目录不包含这两个键。读接口列出与查询目录、读取成员关系；管理接口建立/解除成员关系、停用/激活与合并。分页游标为目录主键 UUID，不含租户。合并把源成员关系迁入目标（目标优先、冲突计数回报），源行标记 `merged` 并保留 `merged_into`。
+
+停用目录行只阻塞新的令牌签发与 `/userinfo`，不会静默禁用租户账号、撤销会话或修改密码与 MFA。所有写操作写入审计链，并以 `tenant_id = NULL` 发布 `platform.identity.linked`、`.unlinked`、`.suspended`、`.activated`、`.merged` 领域事件；同步消费者对未知平台事件按 `noop` 处理。
+
+访问令牌、ID 令牌与 `/userinfo` 携带 `platform_id`，同一自然人在不同租户下保持一致；`sub` 仍是租户账号标识。账号没有可用目录关联或目录行被停用时，签发与 `/userinfo` 显式失败，而不是省略或猜测声明。该目录不统一口令、MFA 因子或会话：这些仍是租户账号的认证属性。
 
 
 ## 账号生命周期

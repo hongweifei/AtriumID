@@ -11,34 +11,40 @@ import (
 
 // Event kinds published to the change stream.
 const (
-	KindUserCreated            = "iam.user.created"
-	KindUserMoved              = "iam.user.moved"
-	KindUserDisabled           = "iam.user.disabled"
-	KindUserArchived           = "iam.user.archived"
-	KindUserProfileUpdated     = "iam.user.profile.updated"
-	KindRoleCreated            = "iam.role.created"
-	KindRoleUpdated            = "iam.role.updated"
-	KindRolePermissionsChanged = "iam.role.permissions.changed"
-	KindRoleDeleted            = "iam.role.deleted"
-	KindRoleBindingCreated     = "iam.role.binding.created"
-	KindRoleBindingRemoved     = "iam.role.binding.removed"
-	KindGroupMemberChanged     = "iam.group.member.changed"
-	KindSessionRevoked         = "iam.session.revoked"
-	KindE2EEPolicyChanged      = "policy.e2ee.changed"
-	KindMFAPolicyChanged       = "policy.mfa.changed"
-	KindSpaceCreated           = "collab.space.created"
-	KindSpaceUpdated           = "collab.space.updated"
+	KindUserCreated               = "iam.user.created"
+	KindUserMoved                 = "iam.user.moved"
+	KindUserDisabled              = "iam.user.disabled"
+	KindUserArchived              = "iam.user.archived"
+	KindUserProfileUpdated        = "iam.user.profile.updated"
+	KindRoleCreated               = "iam.role.created"
+	KindRoleUpdated               = "iam.role.updated"
+	KindRolePermissionsChanged    = "iam.role.permissions.changed"
+	KindRoleDeleted               = "iam.role.deleted"
+	KindRoleBindingCreated        = "iam.role.binding.created"
+	KindRoleBindingRemoved        = "iam.role.binding.removed"
+	KindGroupMemberChanged        = "iam.group.member.changed"
+	KindSessionRevoked            = "iam.session.revoked"
+	KindE2EEPolicyChanged         = "policy.e2ee.changed"
+	KindMFAPolicyChanged          = "policy.mfa.changed"
+	KindSpaceCreated              = "collab.space.created"
+	KindSpaceUpdated              = "collab.space.updated"
+	KindPlatformIdentityLinked    = "platform.identity.linked"
+	KindPlatformIdentityUnlinked  = "platform.identity.unlinked"
+	KindPlatformIdentitySuspended = "platform.identity.suspended"
+	KindPlatformIdentityActivated = "platform.identity.activated"
+	KindPlatformIdentityMerged    = "platform.identity.merged"
 )
 
 // Aggregate types carried by the change stream.
 const (
-	AggregateUser        = "user"
-	AggregateRole        = "role"
-	AggregateRoleBinding = "role_binding"
-	AggregateGroup       = "group"
-	AggregateSession     = "session"
-	AggregatePolicy      = "policy"
-	AggregateSpace       = "space"
+	AggregateUser             = "user"
+	AggregateRole             = "role"
+	AggregateRoleBinding      = "role_binding"
+	AggregateGroup            = "group"
+	AggregateSession          = "session"
+	AggregatePolicy           = "policy"
+	AggregateSpace            = "space"
+	AggregatePlatformIdentity = "platform_identity"
 )
 
 // UserCreated announces a joiner.
@@ -147,6 +153,33 @@ type SpaceUpdated struct {
 	SpaceID  uuid.UUID `json:"space_id"`
 	TenantID uuid.UUID `json:"tenant_id"`
 	Reason   string    `json:"reason"`
+}
+
+// PlatformIdentityLinked announces a directory membership gain or loss. The event carries
+// no tenant_id (it is a platform aggregate); tenant_id is only a payload reference.
+type PlatformIdentityLinked struct {
+	PlatformIdentityID uuid.UUID `json:"platform_identity_id"`
+	TenantID           uuid.UUID `json:"tenant_id"`
+	UserID             uuid.UUID `json:"user_id"`
+	LinkSource         string    `json:"link_source,omitempty"`
+}
+
+// PlatformIdentityStatusChanged announces a suspension or reactivation.
+type PlatformIdentityStatusChanged struct {
+	PlatformIdentityID uuid.UUID `json:"platform_identity_id"`
+	Status             string    `json:"status"`
+	Previous           string    `json:"previous"`
+	ActorID            string    `json:"actor_id"`
+}
+
+// PlatformIdentityMerged announces the directory consolidation result.
+type PlatformIdentityMerged struct {
+	SourceID         uuid.UUID `json:"source_id"`
+	TargetID         uuid.UUID `json:"target_id"`
+	MovedMemberships int       `json:"moved_memberships"`
+	Conflicts        int       `json:"conflicts"`
+	CanonicalEmail   string    `json:"canonical_email"`
+	ActorID          string    `json:"actor_id"`
 }
 
 // Encode marshals a payload.

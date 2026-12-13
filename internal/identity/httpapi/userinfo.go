@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"errors"
 	"net/http"
 	"strings"
 
@@ -65,8 +66,21 @@ func (s *Server) userinfo(w http.ResponseWriter, r *http.Request) {
 		platform.WriteProblem(w, r, http.StatusUnauthorized, "invalid_token", "访问令牌与账号租户不匹配")
 		return
 	}
+	identity, err := s.platformIdentityForToken(r.Context(), user.TenantID, user.ID)
+	if err != nil {
+		switch {
+		case errors.Is(err, errPlatformIdentityMissing):
+			platform.WriteProblem(w, r, http.StatusUnauthorized, "invalid_token", "账号当前未关联平台身份")
+		case errors.Is(err, errPlatformIdentityInactive):
+			platform.WriteProblem(w, r, http.StatusUnauthorized, "invalid_token", "账号的平台身份不可用")
+		default:
+			platform.InternalError(w, r, s.log, err)
+		}
+		return
+	}
 	body := map[string]any{
 		"sub":                user.ID.String(),
+		"platform_id":        identity.ID.String(),
 		"name":               user.DisplayName,
 		"preferred_username": user.Username,
 		"tenant_id":          user.TenantID.String(),

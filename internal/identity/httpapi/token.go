@@ -145,7 +145,9 @@ func (s *Server) exchangeCode(w http.ResponseWriter, r *http.Request, client *st
 	}
 	accessToken, idToken, expiresIn, err := s.issueTokens(ctx, user, client, request.Scopes, request.SessionID.String(), authTime, request.AMR, request.ACR, request.Nonce, level)
 	if err != nil {
-		platform.InternalError(w, r, s.log, err)
+		if !writePlatformIdentityCredentialError(w, r, err) {
+			platform.InternalError(w, r, s.log, err)
+		}
 		return
 	}
 	response := tokenResponse{
@@ -214,21 +216,26 @@ func (s *Server) handleCodeReplay(ctx context.Context, r *http.Request, client *
 
 func (s *Server) issueTokens(ctx context.Context, user *store.User, client *store.Client, scopes []string, sessionID string, authTime time.Time, amr []string, acr string, nonce string, level policy.Level) (string, string, int, error) {
 	now := s.now().UTC()
+	identity, err := s.platformIdentityForToken(ctx, user.TenantID, user.ID)
+	if err != nil {
+		return "", "", 0, err
+	}
 	accessExpiry := now.Add(s.cfg.Token.AccessTTL)
 	access := oidc.AccessClaims{
-		Subject:   user.ID.String(),
-		Audience:  []string{"atrium"},
-		Expiry:    accessExpiry.Unix(),
-		IssuedAt:  now.Unix(),
-		NotBefore: now.Unix(),
-		JTI:       uuid.NewString(),
-		SessionID: sessionID,
-		TenantID:  user.TenantID.String(),
-		ClientID:  client.ClientID,
-		Scope:     scopeString(scopes),
-		AMR:       amr,
-		ACR:       acr,
-		E2EE:      string(level),
+		Subject:    user.ID.String(),
+		Audience:   []string{"atrium"},
+		Expiry:     accessExpiry.Unix(),
+		IssuedAt:   now.Unix(),
+		NotBefore:  now.Unix(),
+		JTI:        uuid.NewString(),
+		SessionID:  sessionID,
+		TenantID:   user.TenantID.String(),
+		PlatformID: identity.ID.String(),
+		ClientID:   client.ClientID,
+		Scope:      scopeString(scopes),
+		AMR:        amr,
+		ACR:        acr,
+		E2EE:       string(level),
 	}
 	accessToken, err := s.issuer.SignAccess(access)
 	if err != nil {
@@ -250,6 +257,7 @@ func (s *Server) issueTokens(ctx context.Context, user *store.User, client *stor
 			PreferredUsername: user.Username,
 			SessionID:         sessionID,
 			TenantID:          user.TenantID.String(),
+			PlatformID:        identity.ID.String(),
 		}
 		if s.authorizationClaimsIncluded(scopes) {
 			authorization, err := s.authorizationClaims(ctx, user.TenantID, user.ID)
@@ -369,7 +377,9 @@ func (s *Server) exchangeRefresh(w http.ResponseWriter, r *http.Request, client 
 	}
 	accessToken, idToken, expiresIn, err := s.issueTokens(ctx, user, client, record.Scopes, record.SessionID.String(), record.AuthTime, record.AMR, session.ACR, "", level)
 	if err != nil {
-		platform.InternalError(w, r, s.log, err)
+		if !writePlatformIdentityCredentialError(w, r, err) {
+			platform.InternalError(w, r, s.log, err)
+		}
 		return
 	}
 	next, err := randomToken()

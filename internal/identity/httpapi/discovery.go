@@ -34,7 +34,7 @@ func (s *Server) discovery(w http.ResponseWriter, r *http.Request) {
 		"scopes_supported":                              scopes,
 		"claims_supported": []string{
 			"iss", "sub", "aud", "exp", "iat", "auth_time", "nonce", "amr", "acr",
-			"name", "preferred_username", "email", "email_verified", "sid", "tenant_id",
+			"name", "preferred_username", "email", "email_verified", "sid", "tenant_id", "platform_id",
 			"roles", "groups", "org_units", "permissions",
 		},
 		"backchannel_logout_supported":         true,

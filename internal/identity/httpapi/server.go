@@ -289,6 +289,17 @@ func (s *Server) Handler() http.Handler {
 		r.Post("/signing-keys/reload", s.adminReloadSigningKeys)
 	})
 
+	r.Route("/platform/v1", func(r chi.Router) {
+		r.Use(s.adminOnly)
+		r.Get("/identities", s.platformListIdentities)
+		r.Post("/identities/merge", s.platformMergeIdentities)
+		r.Get("/identities/{identityID}", s.platformGetIdentity)
+		r.Get("/identities/{identityID}/memberships", s.platformListMemberships)
+		r.Post("/identities/{identityID}/memberships", s.platformLinkMembership)
+		r.Delete("/identities/{identityID}/memberships/{tenantID}/{userID}", s.platformUnlinkMembership)
+		r.Post("/identities/{identityID}/status", s.platformSetIdentityStatus)
+	})
+
 	r.Route("/self-service", func(r chi.Router) {
 		r.Use(s.sessionOnly)
 		r.Get("/", s.selfServicePage)

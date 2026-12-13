@@ -60,6 +60,7 @@ func TestStandardRelyingPartyInterop(t *testing.T) {
 		Introspection     string   `json:"introspection_endpoint"`
 		Revocation        string   `json:"revocation_endpoint"`
 		BackchannelLogout bool     `json:"backchannel_logout_supported"`
+		ClaimsSupported   []string `json:"claims_supported"`
 	}
 	if err := provider.Claims(&metadata); err != nil {
 		t.Fatalf("metadata: %v", err)
@@ -78,6 +79,15 @@ func TestStandardRelyingPartyInterop(t *testing.T) {
 	if metadata.Introspection == "" || metadata.Revocation == "" || !metadata.BackchannelLogout {
 		t.Fatalf("discovery is missing downstream capabilities: %+v", metadata)
 	}
+	foundPlatform := false
+	for _, claim := range metadata.ClaimsSupported {
+		if claim == "platform_id" {
+			foundPlatform = true
+		}
+	}
+	if !foundPlatform {
+		t.Fatalf("claims_supported omits platform_id: %v", metadata.ClaimsSupported)
+	}
 
 	now := time.Now()
 	idClaims := atriumoidc.IDClaims{
@@ -95,6 +105,7 @@ func TestStandardRelyingPartyInterop(t *testing.T) {
 		EmailVerified:     true,
 		SessionID:         "session-1",
 		TenantID:          "tenant-1",
+		PlatformID:        "person-1",
 	}
 	idClaims.SetAuthorizationClaims(atriumoidc.NewAuthorizationClaims(
 		[]string{"tenant.admin", "member"},
@@ -117,6 +128,7 @@ func TestStandardRelyingPartyInterop(t *testing.T) {
 	var claims struct {
 		SessionID   string   `json:"sid"`
 		TenantID    string   `json:"tenant_id"`
+		PlatformID  string   `json:"platform_id"`
 		Email       string   `json:"email"`
 		Roles       []string `json:"roles"`
 		Groups      []string `json:"groups"`
@@ -126,7 +138,7 @@ func TestStandardRelyingPartyInterop(t *testing.T) {
 	if err := token.Claims(&claims); err != nil {
 		t.Fatalf("claims decode: %v", err)
 	}
-	if claims.SessionID != "session-1" || claims.TenantID != "tenant-1" || claims.Email != "alice@example.test" {
+	if claims.SessionID != "session-1" || claims.TenantID != "tenant-1" || claims.PlatformID != "person-1" || claims.Email != "alice@example.test" {
 		t.Fatalf("custom claims = %+v", claims)
 	}
 	if len(claims.Roles) != 2 || claims.Roles[0] != "member" || claims.Roles[1] != "tenant.admin" {
