@@ -733,3 +733,45 @@ func TestConsumerCursorRewind(t *testing.T) {
 		t.Fatalf("forward rewind = %d, %v", cursor, err)
 	}
 }
+
+func TestConsumerAdvisoryLock(t *testing.T) {
+	st := openStore(t)
+	ctx := context.Background()
+	name := "lock-" + uuid.NewString()[:8]
+	first, err := st.AcquireConsumerLock(ctx, name, false)
+	if err != nil {
+		t.Fatalf("first lock: %v", err)
+	}
+	if _, err := st.AcquireConsumerLock(ctx, name, false); !errors.Is(err, store.ErrConsumerLocked) {
+		t.Fatalf("second lock = %v, want busy", err)
+	}
+	first.Release()
+	third, err := st.AcquireConsumerLock(ctx, name, false)
+	if err != nil {
+		t.Fatalf("lock after release: %v", err)
+	}
+	third.Release()
+}
+
+func TestInConsumerLockTx(t *testing.T) {
+	st := openStore(t)
+	ctx := context.Background()
+	name := "locked-tx-" + uuid.NewString()[:8]
+	err := st.InConsumerLockTx(ctx, name, false, func(tx *store.Store) error {
+		if _, err := tx.ConsumerCursor(ctx, name); err != nil {
+			return err
+		}
+		if _, err := st.AcquireConsumerLock(ctx, name, false); !errors.Is(err, store.ErrConsumerLocked) {
+			t.Fatalf("concurrent lock = %v, want busy", err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("locked tx: %v", err)
+	}
+	lock, err := st.AcquireConsumerLock(ctx, name, false)
+	if err != nil {
+		t.Fatalf("lock after commit: %v", err)
+	}
+	lock.Release()
+}

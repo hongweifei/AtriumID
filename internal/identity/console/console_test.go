@@ -106,6 +106,48 @@ func TestRenderUsesSelectedLocale(t *testing.T) {
 	}
 }
 
+type archivePage struct {
+	Locale    string
+	Title     string
+	Active    string
+	Notice    string
+	Error     string
+	CSRF      string
+	Nav       []rolesNavItem
+	User      *store.User
+	Tenant    *store.Tenant
+	Enabled   bool
+	Reason    string
+	ActorType string
+	ActorID   string
+	UpdatedAt *time.Time
+}
+
+func (p archivePage) LocaleCode() string           { return p.Locale }
+func (p archivePage) Allow(permission string) bool { return permission == "archive.legal_hold.manage" }
+
+func TestRenderArchiveLegalHold(t *testing.T) {
+	bundle, err := i18n.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	renderer, err := New(bundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	recorder := httptest.NewRecorder()
+	renderer.Render(recorder, 200, "console_archive", archivePage{
+		Locale: "en-US", Title: "Archive legal hold", CSRF: "token",
+		User: &store.User{Username: "alice"}, Tenant: &store.Tenant{Name: "Example"},
+		Enabled: true, Reason: "litigation", ActorType: "user", ActorID: "alice", UpdatedAt: &now,
+	})
+	body := recorder.Body.String()
+	if !strings.Contains(body, "Legal hold is active") || !strings.Contains(body, "litigation") {
+		t.Fatalf("archive page missing hold state: %s", body)
+	}
+}
+
 type rolesNavItem struct {
 	Key   string
 	Href  string

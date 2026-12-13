@@ -1,0 +1,33 @@
+{{define "console_archive"}}{{template "console_start" .}}
+<div class="page-head">
+  <div><h1>{{T "归档法律保留"}}</h1><p>{{T "法律保留会阻止归档消息与附件的保留期清理，请先确认合规流程。"}}</p></div>
+</div>
+<div class="split">
+  <section class="panel">
+    <div class="panel-head"><h2>{{T "当前状态"}}</h2></div>
+    <div class="panel-body">
+      <p>{{if .Enabled}}<span class="badge danger">{{T "法律保留已启用"}}</span>{{else}}<span class="badge success">{{T "当前未启用法律保留"}}</span>{{end}}</p>
+      {{if .UpdatedAt}}
+      <dl class="dl">
+        <dt>{{T "原因"}}</dt><dd>{{.Reason}}</dd>
+        <dt>{{T "操作人"}}</dt><dd class="mono">{{.ActorType}}:{{.ActorID}}</dd>
+        <dt>{{T "最近更新"}}</dt><dd>{{timeptr .UpdatedAt}}</dd>
+      </dl>
+      {{end}}
+    </div>
+  </section>
+
+  <section class="panel">
+    <div class="panel-head"><h2>{{T "变更保留状态"}}</h2></div>
+    <div class="panel-body">
+      <form method="post" action="/console/archive/legal-hold">
+        <input type="hidden" name="csrf" value="{{.CSRF}}">
+        <label class="field"><span>{{T "原因"}}</span><textarea name="reason" rows="3" required maxlength="500" {{if not ($.Allow "archive.legal_hold.manage")}}disabled{{end}}>{{.Reason}}</textarea></label>
+        {{if $.Allow "archive.legal_hold.manage"}}
+        <button class="btn {{if .Enabled}}danger{{else}}primary{{end}}" type="submit" name="enabled" value="{{if .Enabled}}false{{else}}true{{end}}">{{if .Enabled}}{{T "解除法律保留"}}{{else}}{{T "启用法律保留"}}{{end}}</button>
+        {{else}}<p class="muted">{{T "当前账号没有修改权限。"}}</p>{{end}}
+      </form>
+    </div>
+  </section>
+</div>
+{{template "console_end" .}}{{end}}

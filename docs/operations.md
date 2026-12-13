@@ -92,7 +92,7 @@ ATRIUM_SECRETS_COMMAND='aws secretsmanager get-secret-value --secret-id atrium/p
 - 合规要求覆盖完整历史时，必须在清理前导出审计记录；被删除前缀无法再从数据库恢复。
 - 归档账号在 `ATRIUM_ARCHIVE_PURGE_AFTER`（默认 90 天）后被匿名化：用户名与邮箱替换为不可反查值，口令置为不可验证明文，其他个人资料清空。审计日志中指向该账号的记录保持可读。
 - `archive_message` 与 `archive_attachment` 共用 `ATRIUM_ARCHIVE_MESSAGE_RETENTION` 保留期，默认 `0` 表示永久保留。守护任务每 5 分钟按 `sent_at` 和 `id` 分批删除超过保留期的消息与附件字节（每批 500 条），并分别记录删除总数与截止时间；该任务只删除归档消息与附件，不删除审计日志。归档内容被删除后无法从数据库恢复，需要更长历史时必须在删除前导出。
-- 租户法律保留由 `archive_legal_hold` 记录。启用后守护任务同时跳过该租户的归档消息与附件清理，直到显式解除；启用与解除都要求提供原因并写入审计。管理接口为 `GET|PUT /admin/v1/archive/legal-hold?tenant_id=<uuid>`，服务凭据可操作任意租户，租户管理员只能操作本租户并需要 `archive.legal_hold.manage` 权限。请求体为 `{"enabled":true|false,"reason":"..."}`。
+- 租户法律保留由 `archive_legal_hold` 记录。启用后守护任务同时跳过该租户的归档消息与附件清理，直到显式解除；启用与解除都要求提供原因并写入审计。管理接口为 `GET|PUT /admin/v1/archive/legal-hold?tenant_id=<uuid>`，服务凭据可操作任意租户，租户管理员只能操作本租户并需要 `archive.legal_hold.manage` 权限。请求体为 `{"enabled":true|false,"reason":"..."}`。租户管理员也可在控制台 `/console/archive` 查看当前状态并启用或解除，页面复用控制台 CSRF、多因素与审计流程。
 - 过期授权请求、授权码、刷新令牌与 WebAuthn 会话由守护任务定期清理。
 
 ## 端到端加密策略语义
@@ -161,8 +161,11 @@ curl -H "Authorization: Bearer $ATRIUM_METRICS_TOKEN" https://id.example.com/met
 死信查询为 `GET /admin/v1/sync/dead-letters?after=<id>&limit=100`（服务凭据可加 `tenant_id`，租户管理员按自身租户过滤），返回 `dead_letters` 与 `next_cursor`。运维确认根因后可以重放或清除：
 
 - `POST /admin/v1/sync/dead-letters/{id}/replay` 把同步消费游标回退到该事件之前（如果游标已经更早则保持不动），删除死信行并写入审计。`syncsd` 下一次拉取会重新处理该事件及之后的事件；已应用事件依靠 `matrix_applied_event` 保持幂等，不会重复产生副作用。
+- `POST /admin/v1/sync/dead-letters/replay` 接受 `{"ids":[...]}`，一次回退到所选事件的最小序号，按事件序号顺序删除并逐条审计。任一条不存在、删除失败或审计失败都会回滚整个请求；单次最多 100 条，重复标识直接拒绝。
 - `DELETE /admin/v1/sync/dead-letters/{id}` 只清除记录，不回退游标；用于确认事件已经成功或决定永久忽略。
-- 两者都需要服务凭据或 `sync.dead_letter.manage` 权限，租户管理员只能操作本租户。接口不提供批量重放；需要重放多个死信时从最早的事件开始逐个执行。
+- 重放与清除都需要服务凭据或 `sync.dead_letter.manage` 权限，租户管理员只能操作本租户。
+
+`syncsd` 的每次 `Drain` 与重放/清除共用 PostgreSQL advisory lock。`syncsd` 获取不到锁时跳过本轮并按轮询间隔重试；管理请求会等待当前批次结束，若请求超时则返回 `409 sync_busy`。该锁把原有的“单一活动实例”约束落实为跨进程互斥，但多实例同时消费仍会放大 Matrix 调用，生产环境应只运行一个活动 `syncsd`。
 
 规则见 `deploy/prometheus/alerts.yaml`。告警通道同时覆盖认证侧的安全信号（暴力破解、凭证填充、多因素失败、异地登录），由账号服务器投递：
 
