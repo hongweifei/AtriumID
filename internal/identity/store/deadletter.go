@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"fmt"
+	"sort"
 	"time"
 
 	"github.com/google/uuid"
@@ -89,6 +90,27 @@ func (s *Store) CountMatrixDeadLetters(ctx context.Context) (int64, error) {
 	return count, nil
 }
 
+// MatrixDeadLettersByIDs resolves a set of recorded failures, optionally scoped to a tenant.
+func (s *Store) MatrixDeadLettersByIDs(ctx context.Context, ids []int64, tenantID *uuid.UUID) ([]MatrixDeadLetter, error) {
+	rows, err := s.q().Query(ctx,
+		`SELECT `+matrixDeadLetterColumns+`
+		   FROM matrix_dead_letter
+		  WHERE id = ANY($1) AND ($2::uuid IS NULL OR tenant_id = $2)`, ids, tenantID)
+	if err != nil {
+		return nil, fmt.Errorf("store: list matrix dead letters by id: %w", err)
+	}
+	defer rows.Close()
+	var out []MatrixDeadLetter
+	for rows.Next() {
+		d, err := scanMatrixDeadLetter(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *d)
+	}
+	return out, rows.Err()
+}
+
 // MatrixDeadLetterByID resolves one recorded failure, optionally scoped to a tenant.
 func (s *Store) MatrixDeadLetterByID(ctx context.Context, id int64, tenantID *uuid.UUID) (*MatrixDeadLetter, error) {
 	return scanMatrixDeadLetter(s.q().QueryRow(ctx,
@@ -106,6 +128,45 @@ func (s *Store) DeleteMatrixDeadLetter(ctx context.Context, id int64, tenantID *
 		return false, fmt.Errorf("store: delete matrix dead letter: %w", err)
 	}
 	return tag.RowsAffected() == 1, nil
+}
+
+// DeadLetterReplayPlan is the deterministic mutation order and single rewind target for a
+// batch of failed events.
+type DeadLetterReplayPlan struct {
+	IDs         []int64
+	MinEventSeq int64
+	Target      int64
+}
+
+// PlanDeadLetterReplay orders selected failures by event sequence and deduplicates them by
+// row ID. The consumer only needs one rewind to the earliest failed event.
+func PlanDeadLetterReplay(deadLetters []MatrixDeadLetter, cursor int64) DeadLetterReplayPlan {
+	seen := make(map[int64]bool, len(deadLetters))
+	unique := make([]MatrixDeadLetter, 0, len(deadLetters))
+	for _, dead := range deadLetters {
+		if seen[dead.ID] {
+			continue
+		}
+		seen[dead.ID] = true
+		unique = append(unique, dead)
+	}
+	sort.Slice(unique, func(i, j int) bool {
+		if unique[i].EventSeq == unique[j].EventSeq {
+			return unique[i].ID < unique[j].ID
+		}
+		return unique[i].EventSeq < unique[j].EventSeq
+	})
+	plan := DeadLetterReplayPlan{IDs: make([]int64, 0, len(unique)), Target: cursor}
+	for index, dead := range unique {
+		plan.IDs = append(plan.IDs, dead.ID)
+		if index == 0 || dead.EventSeq < plan.MinEventSeq {
+			plan.MinEventSeq = dead.EventSeq
+		}
+	}
+	if len(unique) > 0 {
+		plan.Target = RewindCursor(cursor, plan.MinEventSeq)
+	}
+	return plan
 }
 
 // RewindCursor returns the cursor a replay should start from. It never moves a consumer

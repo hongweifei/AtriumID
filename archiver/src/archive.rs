@@ -314,7 +314,7 @@ mod integration_tests {
     use chrono::Utc;
     use uuid::Uuid;
 
-    use super::{ArchiveStore, NewMessage, SearchFilter};
+    use super::{ArchiveStore, NewAttachment, NewMessage, SearchFilter};
 
     #[tokio::test]
     async fn archives_and_searches_within_one_tenant() {
@@ -416,6 +416,108 @@ mod integration_tests {
         let wildcard_hits = store.search(&wildcard).await.expect("检索失败");
         assert_eq!(wildcard_hits.len(), 1, "通配符未被转义");
         assert_eq!(wildcard_hits[0].event_id, first_event);
+
+        admin
+            .execute(
+                "DELETE FROM app_tenant WHERE id = ANY($1)",
+                &[&vec![tenant, other_tenant]],
+            )
+            .await
+            .expect("清理失败");
+    }
+
+    #[tokio::test]
+    async fn archives_attachments_within_one_tenant() {
+        let Ok(dsn) = std::env::var("ATRIUM_ARCHIVER_TEST_DATABASE_URL") else {
+            return;
+        };
+        let store = ArchiveStore::connect(&dsn).await.expect("归档存储连接失败");
+        let admin = store.client();
+        let tenant = Uuid::new_v4();
+        let other_tenant = Uuid::new_v4();
+        for id in [tenant, other_tenant] {
+            admin
+                .execute(
+                    "INSERT INTO app_tenant (id, slug, name, status, created_at, updated_at)
+                     VALUES ($1, $2, '附件测试', 'active', now(), now())",
+                    &[&id, &format!("attachment-{id}")],
+                )
+                .await
+                .expect("插入租户失败");
+        }
+        let event_id = format!("$attachment-{}", Uuid::new_v4());
+        let sent_at = Utc::now();
+        let bytes: &[u8] = b"decrypted media bytes";
+        let attachment = NewAttachment {
+            tenant_id: tenant,
+            room_id: "!room:matrix.test",
+            event_id: &event_id,
+            sender: "@alice:matrix.test",
+            sent_at,
+            message_type: "image",
+            filename: Some("photo.png"),
+            content_type: Some("image/png"),
+            media_url: Some("mxc://matrix.test/photo"),
+            size_bytes: bytes.len() as i64,
+            status: "stored",
+            error: None,
+            content: Some(bytes),
+        };
+        assert!(store
+            .insert_attachment(&attachment)
+            .await
+            .expect("写入附件失败"));
+        assert!(!store
+            .insert_attachment(&attachment)
+            .await
+            .expect("重复写入附件失败"));
+
+        let stored = store
+            .attachment(tenant, &event_id)
+            .await
+            .expect("读取附件失败")
+            .expect("附件不存在");
+        assert_eq!(stored.status, "stored");
+        assert_eq!(stored.filename.as_deref(), Some("photo.png"));
+        assert_eq!(stored.content_type.as_deref(), Some("image/png"));
+        assert_eq!(stored.content.as_deref(), Some(bytes));
+        assert!(
+            store
+                .attachment(other_tenant, &event_id)
+                .await
+                .expect("跨租户读取失败")
+                .is_none(),
+            "跨租户附件泄漏"
+        );
+
+        let failed_event = format!("$attachment-{}", Uuid::new_v4());
+        let failed = NewAttachment {
+            tenant_id: tenant,
+            room_id: "!room:matrix.test",
+            event_id: &failed_event,
+            sender: "@alice:matrix.test",
+            sent_at,
+            message_type: "file",
+            filename: None,
+            content_type: None,
+            media_url: Some("mxc://matrix.test/broken"),
+            size_bytes: 0,
+            status: "failed",
+            error: Some("download failed"),
+            content: None,
+        };
+        assert!(store
+            .insert_attachment(&failed)
+            .await
+            .expect("写入失败附件失败"));
+        let stored_failed = store
+            .attachment(tenant, &failed_event)
+            .await
+            .expect("读取失败附件失败")
+            .expect("失败附件不存在");
+        assert_eq!(stored_failed.status, "failed");
+        assert_eq!(stored_failed.error.as_deref(), Some("download failed"));
+        assert!(stored_failed.content.is_none());
 
         admin
             .execute(

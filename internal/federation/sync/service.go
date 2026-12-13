@@ -49,6 +49,13 @@ func (s *Service) Run(ctx context.Context) {
 			if errors.Is(err, context.Canceled) {
 				return
 			}
+			if errors.Is(err, store.ErrConsumerLocked) {
+				s.log.DebugContext(ctx, "sync consumer lock is held; retrying later")
+				if !sleep(ctx, s.cfg.Sync.PollInterval) {
+					return
+				}
+				continue
+			}
 			s.metrics.failures.Inc()
 			s.log.ErrorContext(ctx, "synchronisation step failed", "error", err)
 			if !sleep(ctx, backoff) {
@@ -77,8 +84,21 @@ func sleep(ctx context.Context, d time.Duration) bool {
 	}
 }
 
-// Drain processes one batch and reports how many events were applied.
+// Drain acquires the consumer lock, then processes one batch. Admin replay/clear uses the
+// same lock so it cannot race a batch that is reading and advancing the cursor.
 func (s *Service) Drain(ctx context.Context) (int, error) {
+	lock, err := s.st.AcquireConsumerLock(ctx, s.cfg.Sync.ConsumerName, false)
+	if err != nil {
+		return 0, err
+	}
+	defer lock.Release()
+	locked := *s
+	locked.st = lock.Store()
+	return locked.drain(ctx)
+}
+
+// drain processes one batch and reports how many events were applied.
+func (s *Service) drain(ctx context.Context) (int, error) {
 	cursor, err := s.st.ConsumerCursor(ctx, s.cfg.Sync.ConsumerName)
 	if err != nil {
 		return 0, err

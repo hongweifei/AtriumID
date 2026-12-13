@@ -1830,6 +1830,15 @@ func (s *Server) adminDeadLetterPermission(w http.ResponseWriter, r *http.Reques
 	return *principal.TenantID, true
 }
 
+// syncMutationError maps consumer-lock contention to a retryable conflict.
+func (s *Server) syncMutationError(w http.ResponseWriter, r *http.Request, err error) bool {
+	if errors.Is(err, store.ErrConsumerLocked) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		platform.WriteProblem(w, r, http.StatusConflict, "sync_busy", "同步消费者正在运行，请稍后重试")
+		return true
+	}
+	return false
+}
+
 func (s *Server) adminClearDeadLetter(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(chi.URLParam(r, "deadLetterID"), 10, 64)
 	if err != nil || id <= 0 {
@@ -1847,7 +1856,7 @@ func (s *Server) adminClearDeadLetter(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	var dead *store.MatrixDeadLetter
-	err = s.st.InTx(ctx, func(tx *store.Store) error {
+	err = s.st.InConsumerLockTx(ctx, s.cfg.Sync.ConsumerName, true, func(tx *store.Store) error {
 		found, err := tx.MatrixDeadLetterByID(ctx, id, tenantFilter)
 		if err != nil {
 			return err
@@ -1873,6 +1882,9 @@ func (s *Server) adminClearDeadLetter(w http.ResponseWriter, r *http.Request) {
 			platform.WriteProblem(w, r, http.StatusNotFound, "not_found", "死信不存在")
 			return
 		}
+		if s.syncMutationError(w, r, err) {
+			return
+		}
 		platform.InternalError(w, r, s.log, err)
 		return
 	}
@@ -1885,6 +1897,52 @@ func (s *Server) adminReplayDeadLetter(w http.ResponseWriter, r *http.Request) {
 		platform.WriteProblem(w, r, http.StatusBadRequest, "invalid_request", "死信标识无效")
 		return
 	}
+	s.replayDeadLetters(w, r, []int64{id})
+}
+
+type deadLetterReplayRequest struct {
+	IDs []int64 `json:"ids"`
+}
+
+func (s *Server) adminReplayDeadLetters(w http.ResponseWriter, r *http.Request) {
+	var request deadLetterReplayRequest
+	if err := decodeBody(r, &request); err != nil {
+		platform.WriteProblem(w, r, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	}
+	ids, err := normalizeDeadLetterIDs(request.IDs)
+	if err != nil {
+		platform.WriteProblem(w, r, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	}
+	s.replayDeadLetters(w, r, ids)
+}
+
+func normalizeDeadLetterIDs(ids []int64) ([]int64, error) {
+	if len(ids) == 0 {
+		return nil, errors.New("ids 不能为空")
+	}
+	if len(ids) > 100 {
+		return nil, errors.New("一次最多重放 100 条死信")
+	}
+	seen := make(map[int64]bool, len(ids))
+	out := make([]int64, 0, len(ids))
+	for _, id := range ids {
+		if id <= 0 {
+			return nil, errors.New("死信标识无效")
+		}
+		if seen[id] {
+			return nil, errors.New("死信标识重复")
+		}
+		seen[id] = true
+		out = append(out, id)
+	}
+	return out, nil
+}
+
+// replayDeadLetters rewinds once to the earliest selected event, then deletes and audits
+// every selected row in one transaction. A missing row or audit failure rolls it all back.
+func (s *Server) replayDeadLetters(w http.ResponseWriter, r *http.Request, ids []int64) {
 	tenantID, ok := s.adminDeadLetterPermission(w, r)
 	if !ok {
 		return
@@ -1895,55 +1953,74 @@ func (s *Server) adminReplayDeadLetter(w http.ResponseWriter, r *http.Request) {
 		tenantFilter = &tenantID
 	}
 	ctx := r.Context()
-	var dead *store.MatrixDeadLetter
+	var plan store.DeadLetterReplayPlan
 	var cursor int64
-	// The cursor rewind, dead-letter deletion and audit entry share one transaction: any
-	// failure rolls the deletion back so the record remains available for a retry.
-	err = s.st.InTx(ctx, func(tx *store.Store) error {
-		found, err := tx.MatrixDeadLetterByID(ctx, id, tenantFilter)
+	err := s.st.InConsumerLockTx(ctx, s.cfg.Sync.ConsumerName, true, func(tx *store.Store) error {
+		found, err := tx.MatrixDeadLettersByIDs(ctx, ids, tenantFilter)
 		if err != nil {
 			return err
 		}
-		dead = found
+		if len(found) != len(ids) {
+			return store.ErrNotFound
+		}
 		current, err := tx.ConsumerCursor(ctx, s.cfg.Sync.ConsumerName)
 		if err != nil {
 			return err
 		}
-		target := store.RewindCursor(current, dead.EventSeq)
-		cursor, err = tx.RewindConsumer(ctx, s.cfg.Sync.ConsumerName, target, s.now().UTC())
+		plan = store.PlanDeadLetterReplay(found, current)
+		cursor, err = tx.RewindConsumer(ctx, s.cfg.Sync.ConsumerName, plan.Target, s.now().UTC())
 		if err != nil {
 			return err
 		}
-		deleted, err := tx.DeleteMatrixDeadLetter(ctx, id, tenantFilter)
-		if err != nil {
-			return err
-		}
-		if !deleted {
-			return store.ErrNotFound
+		byID := make(map[int64]store.MatrixDeadLetter, len(found))
+		for _, dead := range found {
+			byID[dead.ID] = dead
 		}
 		actorType, actorID := s.adminAuditActor(r)
-		return s.appendAudit(ctx, tx, r, auditInput{
-			TenantID: dead.TenantID, ActorType: actorType, ActorID: actorID,
-			Action: "sync.dead_letter.replayed", TargetType: "matrix_dead_letter",
-			TargetID: strconv.FormatInt(dead.ID, 10), Outcome: "success",
-			Detail: map[string]any{
-				"event_seq": dead.EventSeq, "event_id": dead.EventID, "kind": dead.Kind,
-				"handler": dead.Handler, "consumer": s.cfg.Sync.ConsumerName, "cursor": cursor,
-			},
-		})
+		for _, deadID := range plan.IDs {
+			dead := byID[deadID]
+			deleted, err := tx.DeleteMatrixDeadLetter(ctx, deadID, tenantFilter)
+			if err != nil {
+				return err
+			}
+			if !deleted {
+				return store.ErrNotFound
+			}
+			if err := s.appendAudit(ctx, tx, r, auditInput{
+				TenantID: dead.TenantID, ActorType: actorType, ActorID: actorID,
+				Action: "sync.dead_letter.replayed", TargetType: "matrix_dead_letter",
+				TargetID: strconv.FormatInt(dead.ID, 10), Outcome: "success",
+				Detail: map[string]any{
+					"event_seq": dead.EventSeq, "event_id": dead.EventID, "kind": dead.Kind,
+					"handler": dead.Handler, "consumer": s.cfg.Sync.ConsumerName, "cursor": cursor,
+					"batch_size": len(plan.IDs),
+				},
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			platform.WriteProblem(w, r, http.StatusNotFound, "not_found", "死信不存在")
+			platform.WriteProblem(w, r, http.StatusNotFound, "not_found", "选定死信不存在或已被处理")
+			return
+		}
+		if s.syncMutationError(w, r, err) {
 			return
 		}
 		platform.InternalError(w, r, s.log, err)
 		return
 	}
-	platform.WriteJSON(w, http.StatusOK, map[string]any{
-		"replayed": true, "dead_letter_id": dead.ID, "event_seq": dead.EventSeq,
+	response := map[string]any{
+		"replayed": true, "dead_letter_ids": plan.IDs, "min_event_seq": plan.MinEventSeq,
 		"consumer": s.cfg.Sync.ConsumerName, "cursor": cursor,
-	})
+	}
+	if len(plan.IDs) == 1 {
+		response["dead_letter_id"] = plan.IDs[0]
+		response["event_seq"] = plan.MinEventSeq
+	}
+	platform.WriteJSON(w, http.StatusOK, response)
 }
 
 // adminArchiveLegalHoldTenant resolves and authorises the tenant of a legal-hold request.
@@ -2034,31 +2111,10 @@ func (s *Server) adminSetArchiveLegalHold(w http.ResponseWriter, r *http.Request
 		return
 	}
 	actorType, actorID := s.adminAuditActor(r)
-	now := s.now().UTC()
-	hold := &store.ArchiveLegalHold{
-		TenantID: tenantID, Enabled: *request.Enabled, Reason: request.Reason,
-		ActorType: actorType, ActorID: actorID, CreatedAt: now, UpdatedAt: now,
-	}
-	action := "archive.legal_hold.disabled"
-	if hold.Enabled {
-		action = "archive.legal_hold.enabled"
-	}
-	err := s.st.InTx(ctx, func(tx *store.Store) error {
-		if err := tx.SetArchiveLegalHold(ctx, hold); err != nil {
-			return err
-		}
-		return s.appendAudit(ctx, tx, r, auditInput{
-			TenantID: &tenantID, ActorType: actorType, ActorID: actorID,
-			Action: action, TargetType: "archive_legal_hold", TargetID: tenantID.String(),
-			Outcome: "success", Detail: map[string]any{"reason": request.Reason, "enabled": hold.Enabled},
-		})
-	})
+	hold, err := s.saveArchiveLegalHold(ctx, r, tenantID, *request.Enabled, request.Reason, actorType, actorID)
 	if err != nil {
 		platform.InternalError(w, r, s.log, err)
 		return
-	}
-	if saved, err := s.st.ArchiveLegalHold(ctx, tenantID); err == nil {
-		hold = saved
 	}
 	platform.WriteJSON(w, http.StatusOK, hold)
 }
