@@ -1,0 +1,117 @@
+
+
+
+
+
+
+
+
+
+
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Link a device • localhost:8008</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <!--- include_asset src/entrypoints/vendor.css -->
+    <!--- include_asset src/entrypoints/shared.css -->
+    <!--- include_asset src/entrypoints/templates.css -->
+    <!--- include_asset src/entrypoints/templates.ts -->
+    
+  </head>
+  <body>
+    <div class="layout-container">
+      
+  <header class="page-heading">
+    <div class="icon">
+      
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" fill="currentColor" viewBox="0 0 24 24"><path d="M7 23q-.824 0-1.412-.587A1.93 1.93 0 0 1 5 21V3q0-.824.588-1.412A1.93 1.93 0 0 1 7 1h10q.824 0 1.413.587Q19 2.176 19 3v18q0 .824-.587 1.413A1.93 1.93 0 0 1 17 23zm0-5h10V6H7z"/></svg>
+
+    </div>
+
+    <div class="header">
+      <h1 class="title">Link a new device to your account</h1>
+      <p class="text">Enter the security code shown on your other device</p>
+    </div>
+  </header>
+
+  <section class="flex flex-col gap-5">
+    <form method="POST" class="cpd-form-root">
+      
+
+      <input type="hidden" name="csrf" value="fake_csrf_token" />
+      
+  
+  
+
+  
+  
+
+  <div class="cpd-form-field mb-4 self-center">
+    
+      <label class="cpd-form-label" for="form-1">Verification code</label>
+
+      
+        <div class="cpd-mfa-container">
+          <input name="code" id="form-1"
+            id="mfa-code-input"
+            type="text"
+            minlength="0"
+            maxlength="6"
+            autocapitalize="characters"
+            autocorrect="off"
+            autocomplete="off"
+            spellcheck="false"
+            class="cpd-mfa-control uppercase"
+            required>
+
+          
+          <div class="cpd-mfa-digit" aria-hidden="true"></div>
+          
+          <div class="cpd-mfa-digit" aria-hidden="true"></div>
+          
+          <div class="cpd-mfa-digit" aria-hidden="true"></div>
+          
+          <div class="cpd-mfa-digit" aria-hidden="true"></div>
+          
+          <div class="cpd-mfa-digit" aria-hidden="true"></div>
+          
+          <div class="cpd-mfa-digit" aria-hidden="true"></div>
+          
+        </div>
+      
+    
+
+
+    
+
+    
+  </div>
+
+
+      
+  <button
+    name=""
+    value=""
+    type="submit"
+    
+    class="cpd-button "
+    data-kind="primary"
+    data-size="lg"
+    
+    
+    
+  >Continue</button>
+
+    </form>
+
+    
+  <a class="cpd-button " data-kind="tertiary" data-size="lg" href="&#x2f;">Cancel</a>
+
+  </section>
+
+      <footer class="legal-footer"></footer>
+    </div>
+  </body>
+</html>
