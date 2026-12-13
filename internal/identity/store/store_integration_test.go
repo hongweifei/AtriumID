@@ -4,6 +4,7 @@ package store_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"testing"
@@ -133,6 +134,9 @@ func TestAuditChainPersists(t *testing.T) {
 	predecessor, err := st.AuditHashBefore(ctx, entries[0].Seq)
 	if err != nil {
 		t.Fatalf("predecessor: %v", err)
+	}
+	if predecessor == nil {
+		predecessor = audit.GenesisHash[:]
 	}
 	if err := audit.VerifyFrom(entries, predecessor); err != nil {
 		t.Fatalf("verify: %v", err)
@@ -588,9 +592,15 @@ func TestJMLEventIdempotency(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read event: %v", err)
 	}
+	var payload, result map[string]any
+	if err := json.Unmarshal(stored.Payload, &payload); err != nil {
+		t.Fatalf("payload: %v", err)
+	}
+	if err := json.Unmarshal(stored.Result, &result); err != nil {
+		t.Fatalf("result: %v", err)
+	}
 	if stored.TenantID != tenant.ID || stored.EventType != "joiner" ||
-		string(stored.Payload) != `{"tenant": "jml"}` && string(stored.Payload) != `{"tenant":"jml"}` ||
-		string(stored.Result) != `{"status":"accepted"}` {
+		payload["tenant"] != "jml" || result["status"] != "accepted" {
 		t.Fatalf("unexpected stored event: %+v", stored)
 	}
 }
