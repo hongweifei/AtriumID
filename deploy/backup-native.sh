@@ -18,9 +18,17 @@ mkdir -p "$OUT"
 
 echo "导出数据库…"
 pg_dump --clean --if-exists "$ATRIUM_DATABASE_URL" | gzip > "$OUT/database.sql.gz"
+gzip -t "$OUT/database.sql.gz"
 
 echo "打包配置与密钥…"
 tar -C / --exclude='var/lib/atrium/logs' -czf "$OUT/config-data.tar.gz" etc/atrium var/lib/atrium
+tar -tzf "$OUT/config-data.tar.gz" >/dev/null
+if command -v sha256sum >/dev/null 2>&1; then
+  HASH=(sha256sum)
+else
+  HASH=(shasum -a 256)
+fi
+(cd "$OUT" && "${HASH[@]}" database.sql.gz config-data.tar.gz > SHA256SUMS)
 
 cat <<INFO
 备份完成：$OUT

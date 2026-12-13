@@ -61,6 +61,7 @@ services:
       - "443:443"
     volumes:
       - ./data/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./data/landing.html:/srv/landing.html:ro
       - ../secrets/tls:/etc/caddy/tls:ro
     depends_on:
       - mas

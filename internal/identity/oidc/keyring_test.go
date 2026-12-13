@@ -111,3 +111,19 @@ func TestIssuerReloadKeepsOldKeys(t *testing.T) {
 		t.Fatalf("jwks keys = %d, want 2", got)
 	}
 }
+
+func TestLoadKeyringFileUsesTimestampPrefix(t *testing.T) {
+	dir := t.TempDir()
+	writeKey(t, dir, "20260102T030405Z-signing.pem", time.Now())
+	keyring, err := LoadKeyringFile(filepath.Join(dir, "20260102T030405Z-signing.pem"))
+	if err != nil {
+		t.Fatalf("load file: %v", err)
+	}
+	if len(keyring.Keys()) != 1 {
+		t.Fatalf("keys = %d, want 1", len(keyring.Keys()))
+	}
+	want := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	if !keyring.Active().NotBefore.Equal(want) {
+		t.Fatalf("not before = %s", keyring.Active().NotBefore)
+	}
+}

@@ -125,9 +125,14 @@ docker compose --env-file atrium.env -f compose.yaml -f compose.postgres.yaml lo
 # 备份（数据库、密钥、归档状态）
 ./backup.sh
 
-# 升级
+# 升级与回滚（会校验快照、检查迁移状态并保留升级前数据库）
+./upgrade.sh status
+./upgrade.sh apply --yes
+./upgrade.sh rollback backups/upgrade-<时间戳>
+
+# 手工等价命令
 ./backup.sh
-docker compose --env-file atrium.env -f compose.yaml -f compose.postgres.yaml run --rm identityd /usr/local/bin/identityd migrate
+docker compose --env-file atrium.env -f compose.yaml -f compose.postgres.yaml run --rm identityd /usr/local/bin/identityd migrate status --require-current
 docker compose --env-file atrium.env -f compose.yaml -f compose.postgres.yaml up -d --build
 ```
 

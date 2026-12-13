@@ -8,6 +8,8 @@
 
 文件名以基本格式时间戳开头（`20060102T150405Z`，后接 `-` 与任意说明）时按该时间排序；否则按文件修改时间排序。容器镜像中的文件修改时间不可靠，因此生产环境一律使用时间戳前缀。
 
+只挂载单个密钥文件时设置 `ATRIUM_SIGNING_KEY_FILE`，它优先于目录；同一套时间戳规则按文件名（不含路径）判断。
+
 轮换步骤：
 
 1. 在目录中新增一把密钥文件，时间戳晚于现有全部密钥，例如 `20270101T000000Z-signing.pem`。
@@ -24,6 +26,40 @@
 ### 服务凭据
 
 `ATRIUM_ADMIN_TOKEN_SHA256` 是引导管理令牌的摘要。管理接口同时接受携带 `atrium.admin` 权限范围的账号访问令牌，租户管理员的日常操作应使用后者；引导令牌只用于创建租户与初始客户端。
+
+### 密钥提供者
+
+敏感配置统一由 `ATRIUM_SECRETS_PROVIDER` 选择来源，默认 `env`，保持既有环境变量行为：
+
+| 提供者 | 配置 | 行为 |
+|---|---|---|
+| `env` | 默认 | 只读取进程环境变量 |
+| `file` | `ATRIUM_SECRETS_FILE=/path` | 读取 `KEY=VALUE` 行或 JSON 对象；同名值覆盖环境变量 |
+| `command` | `ATRIUM_SECRETS_COMMAND='...'` | 执行外部程序，解析其标准输出的 `KEY=VALUE` 行或 JSON 对象；非零退出、超时或格式错误时拒绝启动 |
+
+`file`/`command` 是覆盖层：未提供的键仍回落到环境变量，因此可以只迁移一部分密钥。文件或命令中显式写空值会清除该键。`ATRIUM_SECRETS_COMMAND_TIMEOUT` 默认 15 秒；`ATRIUM_SECRETS_STRICT_PERMISSIONS=true` 会拒绝权限宽于 0600 的密钥文件（Docker secret 通常以 0444 挂载，此时保持默认 false）。
+
+文件示例（建议 0600）：
+
+```text
+ATRIUM_FIELD_KEY=...
+ATRIUM_ADMIN_TOKEN_SHA256=...
+ATRIUM_JML_SECRET=...
+ATRIUM_SMTP_PASSWORD=...
+```
+
+命令示例（凭据由云厂商 SDK/实例角色提供，Atrium 不保存云凭据）：
+
+```bash
+ATRIUM_SECRETS_PROVIDER=command
+ATRIUM_SECRETS_COMMAND='aws secretsmanager get-secret-value --secret-id atrium/prod --query SecretString --output text'
+```
+
+该命令的 `SecretString` 是包含 `ATRIUM_FIELD_KEY` 等键的 JSON 对象，可直接解析。Vault、GCP Secret Manager 或本地 KMS 代理若输出层级结构，需要一个只输出扁平 `KEY=VALUE`/JSON 的包装程序。命令在服务启动时执行一次，环境变量按原样继承。
+
+可由提供者解析的键：`ATRIUM_DATABASE_URL`、`ATRIUM_ADMIN_TOKEN_SHA256`、`ATRIUM_METRICS_TOKEN_SHA256`、`ATRIUM_FIELD_KEY`、`ATRIUM_SIGNING_KEY_DIR`、`ATRIUM_SIGNING_KEY_FILE`、`ATRIUM_SMTP_USERNAME`、`ATRIUM_SMTP_PASSWORD`、`ATRIUM_JML_SECRET`、`ATRIUM_MATRIX_AS_TOKEN`、`ATRIUM_MATRIX_HS_TOKEN`、`ATRIUM_MATRIX_ADMIN_TOKEN`、`ATRIUM_UPSTREAM_CLIENT_SECRET`、`ATRIUM_GITHUB_CLIENT_SECRET`、`ATRIUM_QQ_APP_KEY`、`ATRIUM_WECHAT_APP_SECRET`、`ATRIUM_ALERT_WEBHOOK_SECRET`。其余配置仍是普通环境变量。
+
+密钥值不会写入日志或错误消息；失败只报告来源路径、键名或命令退出状态。使用 `ATRIUM_SIGNING_KEY_FILE` 时只加载单个 PEM，优先于目录。容器部署需把密钥文件挂载进容器，例如 `./secrets/atrium-secrets:/run/secrets/atrium-secrets:ro`，再设置 `ATRIUM_SECRETS_FILE=/run/secrets/atrium-secrets`。
 
 ## 时钟同步
 
@@ -153,9 +189,43 @@ curl -H "Authorization: Bearer $ATRIUM_METRICS_TOKEN" https://id.example.com/met
 |---|---|---|---|
 | Linux systemd | `backup-native.sh` | `restore-native.sh <目录> [--yes]` | `uninstall-service.sh [--purge]` |
 | Windows 服务 | `backup-native.ps1` | `restore-native.ps1 -Backup <目录>` | `uninstall-service.ps1 [-Purge]` |
-| Docker Compose | `backup.sh` | `restore.sh <目录>` | `docker compose down` 后按需删除卷 |
+| Docker Compose | `backup.sh` | `restore.sh <目录> [--yes] [--no-start]` | `docker compose down` 后按需删除卷 |
 
 原生备份包含 `etc/atrium` 与 `var/lib/atrium`，Windows 包含 `ProgramData\Atrium`；恢复脚本会重建 ACL/属主并重启服务。实际演练至少每季度一次。
+
+## 升级与回滚
+
+迁移是只进不退的前向迁移。`schema_migration` 记录版本与 SQL 校验和；`Migrate` 在应用前校验已记录迁移，文件被改动时直接拒绝启动，不会静默跳过。仓库不提供 `down` 迁移，因为对账号、审计与加密材料执行猜测式的逆向 DDL 可能损坏数据。
+
+升级前先检查状态：
+
+```bash
+./upgrade.sh status                 # 或 docker compose ... run --rm identityd /usr/local/bin/identityd migrate status
+./upgrade.sh status --require-consistent
+```
+
+`status` 的 JSON（`--json`）与文本输出包含：当前版本、已应用、待应用、校验不一致、高于当前二进制。`--require-current` 要求数据库与二进制完全一致；`--require-consistent` 只要求在应用升级前没有漂移或更高版本。
+
+Docker Compose 的安全路径：
+
+```bash
+cd deploy
+./upgrade.sh snapshot          # 导出数据库/密钥/归档，记录迁移状态、镜像与 git 版本，生成 SHA256SUMS
+./upgrade.sh apply --yes       # 先校验状态，再快照、构建、迁移、核对、重启
+./upgrade.sh rollback <目录>   # 校验快照，恢复数据库/密钥/归档并保持服务停止
+```
+
+`apply` 在任何步骤失败都会保留快照路径。`rollback` 只恢复升级前的数据，不会把新二进制重新指向旧库；恢复后必须部署快照 `revision.txt` 对应的旧版本二进制或镜像，再启动服务并执行 `./upgrade.sh status --require-current`。否则新二进制启动时的自动迁移会再次把旧库推进到新版本。
+
+`upgrade.sh` 假定数据库由 `compose.postgres.yaml` 提供。使用外部托管 PostgreSQL 时，用云厂商的快照、时间点恢复或 `pg_dump` 完成同样的“先验证、再恢复”流程，并把迁移状态与快照时间一起记录；恢复后同样先部署匹配的旧二进制。`deploy/distributed.md` 的多节点部署不会自动执行本脚本。
+
+原生部署对等流程：`backup-native.sh` → 停止服务 → 部署旧版本二进制 → `restore-native.sh <目录> --yes` → 启动 → `identityd migrate status --require-current`。Windows 使用 `backup-native.ps1`/`restore-native.ps1 -Backup <目录>`。备份脚本现在会校验 gzip/tar 并生成 `SHA256SUMS`，恢复脚本在删除 schema 前再次校验。
+
+能回滚与不能回滚的边界：
+
+- 能回滚：整个数据库、密钥目录与归档参与者在快照时刻的一致状态；应用二进制与配置版本（配置另有 `.bak` 回滚）。
+- 不能回滚：单条迁移的逆操作、部分 schema、快照之后新写入的数据（恢复会丢失）、已轮换并移除的字段密钥（旧 TOTP 材料仍不可解密）、Matrix/MAS 层数据（由 `deploy/matrix` 独立编排与备份）。
+- 回滚后不要保留新版本写入的数据副本，也不要让新二进制连接旧库；数据库与二进制必须成对恢复。
 
 ## 配置回滚与日志
 
