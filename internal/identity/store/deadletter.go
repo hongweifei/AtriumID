@@ -88,3 +88,52 @@ func (s *Store) CountMatrixDeadLetters(ctx context.Context) (int64, error) {
 	}
 	return count, nil
 }
+
+// MatrixDeadLetterByID resolves one recorded failure, optionally scoped to a tenant.
+func (s *Store) MatrixDeadLetterByID(ctx context.Context, id int64, tenantID *uuid.UUID) (*MatrixDeadLetter, error) {
+	return scanMatrixDeadLetter(s.q().QueryRow(ctx,
+		`SELECT `+matrixDeadLetterColumns+`
+		   FROM matrix_dead_letter
+		  WHERE id = $1 AND ($2::uuid IS NULL OR tenant_id = $2)`, id, tenantID))
+}
+
+// DeleteMatrixDeadLetter removes one failure record and reports whether a row matched.
+func (s *Store) DeleteMatrixDeadLetter(ctx context.Context, id int64, tenantID *uuid.UUID) (bool, error) {
+	tag, err := s.q().Exec(ctx,
+		`DELETE FROM matrix_dead_letter
+		  WHERE id = $1 AND ($2::uuid IS NULL OR tenant_id = $2)`, id, tenantID)
+	if err != nil {
+		return false, fmt.Errorf("store: delete matrix dead letter: %w", err)
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
+// RewindCursor returns the cursor a replay should start from. It never moves a consumer
+// forward past events that have not been processed yet.
+func RewindCursor(current, eventSeq int64) int64 {
+	target := eventSeq - 1
+	if target < 0 {
+		target = 0
+	}
+	if current > target {
+		return target
+	}
+	return current
+}
+
+// RewindConsumer moves a consumer cursor backwards to target and reports the effective
+// sequence. It is a no-op when the consumer is already at or before the target.
+func (s *Store) RewindConsumer(ctx context.Context, name string, target int64, at time.Time) (int64, error) {
+	current, err := s.ConsumerCursor(ctx, name)
+	if err != nil {
+		return 0, err
+	}
+	if current <= target {
+		return current, nil
+	}
+	if _, err := s.q().Exec(ctx,
+		`UPDATE event_consumer SET last_seq = $2, updated_at = $3 WHERE name = $1`, name, target, at); err != nil {
+		return current, fmt.Errorf("store: rewind consumer: %w", err)
+	}
+	return target, nil
+}

@@ -54,6 +54,7 @@
 - 合规要求覆盖完整历史时，必须在清理前导出审计记录；被删除前缀无法再从数据库恢复。
 - 归档账号在 `ATRIUM_ARCHIVE_PURGE_AFTER`（默认 90 天）后被匿名化：用户名与邮箱替换为不可反查值，口令置为不可验证明文，其他个人资料清空。审计日志中指向该账号的记录保持可读。
 - `archive_message` 由 `ATRIUM_ARCHIVE_MESSAGE_RETENTION` 控制保留期，默认 `0` 表示永久保留。守护任务每 5 分钟按 `sent_at` 分批删除超过保留期的消息（每批 500 条），并记录删除总数与截止时间；该任务只删除归档消息，不删除审计日志。归档消息被删除后无法从数据库恢复，需要更长历史时必须在删除前导出。
+- 租户法律保留由 `archive_legal_hold` 记录。启用后守护任务跳过该租户的全部归档消息清理，直到显式解除；启用与解除都要求提供原因并写入审计。管理接口为 `GET|PUT /admin/v1/archive/legal-hold?tenant_id=<uuid>`，服务凭据可操作任意租户，租户管理员只能操作本租户并需要 `archive.legal_hold.manage` 权限。请求体为 `{"enabled":true|false,"reason":"..."}`。
 - 过期授权请求、授权码、刷新令牌与 WebAuthn 会话由守护任务定期清理。
 
 ## 端到端加密策略语义
@@ -81,7 +82,9 @@
 
 访问令牌由运维为该账号单独签发，只授予加入加密房间与读取自身同步流所需权限。归档实例以普通成员身份工作，设备被移除后需要重新登录并重新接收房间密钥。
 
-检索接口要求 `Authorization: Bearer <ATRIUM_ARCHIVER_API_TOKEN>`，每次检索先向账号服务器写入 `archive.search` 审计记录，写入失败时返回 502 且不返回内容。检索按子串匹配并受 `limit` 限制，跨大时间范围的关键词检索应配合 `from`、`to` 与 `room_id` 收窄，避免全表扫描。
+检索接口要求 `Authorization: Bearer <ATRIUM_ARCHIVER_API_TOKEN>`，每次检索先向账号服务器写入 `archive.search` 审计记录，写入失败时返回 502 且不返回内容。检索优先使用 `archive_message.search_vector` 的 GIN 全文索引与 `websearch_to_tsquery('simple', ...)`，同时保留 `body ILIKE` 子串回退以覆盖中文等不被 simple 分词器拆分的文本；空查询不添加过滤条件，结果仍按 `limit` 限制在 1 到 500 条。跨大时间范围的关键词检索应配合 `from`、`to` 与 `room_id` 收窄。
+
+图片、音频、视频与文件消息在归档正文之外下载并用同一设备密钥解密，字节写入 `archive_attachment`；下载失败、超过 100 MiB、5 分钟未完成或解密失败时写入 `status=failed` 与错误原因，不保存外部 URL 作为替代。读取接口 `GET /archive/attachment/{event_id}` 同样要求 Bearer 令牌，按归档租户隔离，并在返回字节前写入 `archive.attachment.read` 审计；失败记录返回 409，不返回内容。附件不会随正文保留期删除任务一起清理，需要按合规流程单独处理。
 
 归档范围从参与者加入房间那一刻开始。加入之前的消息因缺少当时的会话密钥无法解密，这是 Megolm 的设计约束；若机构要求覆盖建群前的历史，需要启用服务端密钥备份并由成员客户端回填。
 
@@ -115,9 +118,13 @@ curl -H "Authorization: Bearer $ATRIUM_METRICS_TOKEN" https://id.example.com/met
 | `atrium_sync_dead_letters_total` | 按事件类型与处理器分组的死信计数 | 5 分钟内出现增长 |
 | `atrium_sync_events_total` | 按类型与结果的事件计数 | 用于容量与异常分析 |
 
-单条变更事件的应用受 `ATRIUM_SYNC_EVENT_TIMEOUT`（默认 30 秒）约束。超时或处理失败时，同步服务把事件序号、事件标识、类型、处理器、错误文本、尝试次数与首次/最近失败时间写入 `matrix_dead_letter`，消费游标停在该事件之前，不会跳过事件。服务按指数退避重试同一事件；每次重试增加 `attempts` 并更新 `last_failed_at`。修复根因后无需人工重放，重启或继续运行 `syncsd` 即会从游标重试。
+单条变更事件的应用受 `ATRIUM_SYNC_EVENT_TIMEOUT`（默认 30 秒）约束。超时或处理失败时，同步服务把事件序号、事件标识、类型、处理器、错误文本、尝试次数与首次/最近失败时间写入 `matrix_dead_letter`，消费游标停在该事件之前，不会跳过事件。服务按指数退避重试同一事件；每次重试增加 `attempts` 并更新 `last_failed_at`。
 
-死信只提供查询，不提供重放或清除接口：使用 `GET /admin/v1/sync/dead-letters?after=<id>&limit=100`（服务凭据可加 `tenant_id`，租户管理员按自身租户过滤）。返回 `dead_letters` 与 `next_cursor`。重放未实现；如需清理历史记录，由运维在确认事件已成功后用 SQL 删除对应 `matrix_dead_letter` 行，审计日志不受影响。
+死信查询为 `GET /admin/v1/sync/dead-letters?after=<id>&limit=100`（服务凭据可加 `tenant_id`，租户管理员按自身租户过滤），返回 `dead_letters` 与 `next_cursor`。运维确认根因后可以重放或清除：
+
+- `POST /admin/v1/sync/dead-letters/{id}/replay` 把同步消费游标回退到该事件之前（如果游标已经更早则保持不动），删除死信行并写入审计。`syncsd` 下一次拉取会重新处理该事件及之后的事件；已应用事件依靠 `matrix_applied_event` 保持幂等，不会重复产生副作用。
+- `DELETE /admin/v1/sync/dead-letters/{id}` 只清除记录，不回退游标；用于确认事件已经成功或决定永久忽略。
+- 两者都需要服务凭据或 `sync.dead_letter.manage` 权限，租户管理员只能操作本租户。接口不提供批量重放；需要重放多个死信时从最早的事件开始逐个执行。
 
 规则见 `deploy/prometheus/alerts.yaml`。告警通道同时覆盖认证侧的安全信号（暴力破解、凭证填充、多因素失败、异地登录），由账号服务器投递：
 

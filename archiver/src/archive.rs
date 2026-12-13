@@ -18,6 +18,40 @@ pub struct NewMessage<'a> {
     pub message_type: &'a str,
 }
 
+/// One media message whose bytes should be archived, even when download fails.
+pub struct NewAttachment<'a> {
+    pub tenant_id: Uuid,
+    pub room_id: &'a str,
+    pub event_id: &'a str,
+    pub sender: &'a str,
+    pub sent_at: DateTime<Utc>,
+    pub message_type: &'a str,
+    pub filename: Option<&'a str>,
+    pub content_type: Option<&'a str>,
+    pub media_url: Option<&'a str>,
+    pub size_bytes: i64,
+    pub status: &'a str,
+    pub error: Option<&'a str>,
+    pub content: Option<&'a [u8]>,
+}
+
+/// One archived attachment returned to an authorised reader.
+pub struct ArchivedAttachment {
+    pub tenant_id: Uuid,
+    pub event_id: String,
+    pub room_id: String,
+    pub sender: String,
+    pub sent_at: DateTime<Utc>,
+    pub message_type: String,
+    pub filename: Option<String>,
+    pub content_type: Option<String>,
+    pub media_url: Option<String>,
+    pub size_bytes: i64,
+    pub status: String,
+    pub error: Option<String>,
+    pub content: Option<Vec<u8>>,
+}
+
 /// Search parameters of the archive API.
 #[derive(Default)]
 pub struct SearchFilter {
@@ -87,12 +121,78 @@ impl ArchiveStore {
         Ok(affected == 1)
     }
 
-    /// Searches the archive of one tenant.
+    /// Inserts attachment metadata and bytes once; a duplicate event identifier is ignored.
+    pub async fn insert_attachment(&self, attachment: &NewAttachment<'_>) -> Result<bool> {
+        let affected = self
+            .client
+            .execute(
+                "INSERT INTO archive_attachment
+                     (tenant_id, room_id, event_id, sender, sent_at, message_type,
+                      filename, content_type, media_url, size_bytes, status, error, content, received_at)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, now())
+                 ON CONFLICT (event_id) DO NOTHING",
+                &[
+                    &attachment.tenant_id,
+                    &attachment.room_id,
+                    &attachment.event_id,
+                    &attachment.sender,
+                    &attachment.sent_at,
+                    &attachment.message_type,
+                    &attachment.filename,
+                    &attachment.content_type,
+                    &attachment.media_url,
+                    &attachment.size_bytes,
+                    &attachment.status,
+                    &attachment.error,
+                    &attachment.content,
+                ],
+            )
+            .await
+            .context("写入归档附件失败")?;
+        Ok(affected == 1)
+    }
+
+    /// Reads one attachment of one tenant. The tenant predicate keeps retrieval isolated.
+    pub async fn attachment(
+        &self,
+        tenant_id: Uuid,
+        event_id: &str,
+    ) -> Result<Option<ArchivedAttachment>> {
+        let row = self
+            .client
+            .query_opt(
+                "SELECT tenant_id, event_id, room_id, sender, sent_at, message_type,
+                        filename, content_type, media_url, size_bytes, status, error, content
+                   FROM archive_attachment
+                  WHERE tenant_id = $1 AND event_id = $2",
+                &[&tenant_id, &event_id],
+            )
+            .await
+            .context("读取归档附件失败")?;
+        Ok(row.map(|row| ArchivedAttachment {
+            tenant_id: row.get(0),
+            event_id: row.get(1),
+            room_id: row.get(2),
+            sender: row.get(3),
+            sent_at: row.get(4),
+            message_type: row.get(5),
+            filename: row.get(6),
+            content_type: row.get(7),
+            media_url: row.get(8),
+            size_bytes: row.get(9),
+            status: row.get(10),
+            error: row.get(11),
+            content: row.get(12),
+        }))
+    }
+
+    /// Searches the archive of one tenant with the generated full-text vector, keeping a
+    /// literal substring fallback for languages the simple tokenizer does not split.
     pub async fn search(&self, filter: &SearchFilter) -> Result<Vec<ArchiveHit>> {
-        let pattern = filter
-            .query
+        let query = normalise_query(filter.query.as_deref());
+        let pattern = query
             .as_deref()
-            .map(|query| format!("%{}%", escape_like(query)));
+            .map(|value| format!("%{}%", escape_like(value)));
         let limit = filter.limit.clamp(1, 500);
         let rows = self
             .client
@@ -100,15 +200,17 @@ impl ArchiveStore {
                 "SELECT event_id, room_id, sender, sent_at, body, message_type
                    FROM archive_message
                   WHERE tenant_id = $1
-                    AND ($2::text IS NULL OR body ILIKE $2 ESCAPE '\\')
-                    AND ($3::text IS NULL OR room_id = $3)
-                    AND ($4::text IS NULL OR sender = $4)
-                    AND ($5::timestamptz IS NULL OR sent_at >= $5)
-                    AND ($6::timestamptz IS NULL OR sent_at <= $6)
+                    AND ($2::text IS NULL OR search_vector @@ websearch_to_tsquery('simple', $2)
+                         OR body ILIKE $3 ESCAPE '\\')
+                    AND ($4::text IS NULL OR room_id = $4)
+                    AND ($5::text IS NULL OR sender = $5)
+                    AND ($6::timestamptz IS NULL OR sent_at >= $6)
+                    AND ($7::timestamptz IS NULL OR sent_at <= $7)
                   ORDER BY sent_at DESC
-                  LIMIT $7",
+                  LIMIT $8",
                 &[
                     &filter.tenant_id,
+                    &query,
                     &pattern,
                     &filter.room_id,
                     &filter.sender,
@@ -165,6 +267,14 @@ impl ArchiveStore {
     }
 }
 
+/// Collapses a blank search term into no filter, which keeps empty queries cheap and safe.
+pub fn normalise_query(value: Option<&str>) -> Option<String> {
+    value
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(ToOwned::to_owned)
+}
+
 /// Escapes LIKE metacharacters so that a search term matches literally.
 pub fn escape_like(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
@@ -182,13 +292,20 @@ pub fn escape_like(value: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::escape_like;
+    use super::{escape_like, normalise_query};
 
     #[test]
     fn escapes_like_metacharacters() {
         assert_eq!(escape_like("50%_done"), "50\\%\\_done");
         assert_eq!(escape_like("plain 中文"), "plain 中文");
         assert_eq!(escape_like("back\\slash"), "back\\\\slash");
+    }
+
+    #[test]
+    fn blank_queries_do_not_filter() {
+        assert_eq!(normalise_query(None), None);
+        assert_eq!(normalise_query(Some("   ")), None);
+        assert_eq!(normalise_query(Some(" 预算 ")), Some("预算".to_string()));
     }
 }
 
