@@ -156,13 +156,13 @@ func (s *Server) upstreamUser(ctx context.Context, request *store.AuthRequest, p
 		return nil, errors.New("外部身份缺少用户标识")
 	}
 	identity.Provider = providerID
-	known, err := s.st.UpstreamIdentity(ctx, providerID, identity.Subject)
+	known, err := s.st.UpstreamIdentity(ctx, request.TenantID, providerID, identity.Subject)
 	if err == nil {
 		user, userErr := s.st.UserByID(ctx, known.UserID)
 		if userErr != nil {
 			return nil, userErr
 		}
-		if user.Status != "active" {
+		if user.TenantID != request.TenantID || user.Status != "active" {
 			return nil, store.ErrNotFound
 		}
 		known.LastLoginAt = s.now().UTC()
@@ -184,6 +184,9 @@ func (s *Server) upstreamUser(ctx context.Context, request *store.AuthRequest, p
 		user, err = s.st.UserByEmail(ctx, request.TenantID, email)
 		if err != nil && err != store.ErrNotFound {
 			return nil, err
+		}
+		if user != nil && user.TenantID != request.TenantID {
+			return nil, store.ErrNotFound
 		}
 	}
 	if user == nil {
@@ -226,7 +229,7 @@ func (s *Server) upstreamUser(ctx context.Context, request *store.AuthRequest, p
 	}
 	now := s.now().UTC()
 	if err := s.st.LinkUpstreamIdentity(ctx, &store.UpstreamIdentity{
-		Provider: providerID, Subject: identity.Subject, UserID: user.ID, Email: email,
+		TenantID: request.TenantID, Provider: providerID, Subject: identity.Subject, UserID: user.ID, Email: email,
 		CreatedAt: now, LastLoginAt: now,
 	}); err != nil {
 		return nil, err

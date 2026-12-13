@@ -131,12 +131,15 @@ func TestBaselinePlanChecksAlteredColumns(t *testing.T) {
 }
 
 func TestBaselinePlanLatestAndUnknown(t *testing.T) {
-	plan, err := PlanMigrationBaseline(migrations.FS, "0018_archive_attachment.sql")
+	plan, err := PlanMigrationBaseline(migrations.FS, "0019_upstream_identity_tenant.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(plan.Future) != 0 {
 		t.Fatalf("latest baseline has future requirements: %#v", plan.Future)
+	}
+	if !columnRequirement(plan.Required, "upstream_identity", "tenant_id") {
+		t.Fatal("upstream_identity.tenant_id not required at the latest baseline")
 	}
 	if _, err := PlanMigrationBaseline(migrations.FS, "9999_missing.sql"); err == nil {
 		t.Fatal("unknown version accepted")
