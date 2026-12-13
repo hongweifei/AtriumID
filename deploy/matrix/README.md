@@ -64,7 +64,7 @@ cd deploy/matrix
 
 - 只处理状态码 2xx 且 `Content-Type: text/html` 的响应；`/assets/*` 直连 MAS，JSON、重定向、`Set-Cookie`、`Location`、`Cache-Control` 与 WebSocket 不经过改写。
 - 在 `<head>` 依次注入 `/_atrium/mas-brand.css` 与 `defer` 的 `/_atrium/mas-brand.js`；样式表与脚本都只使用同源资源，不内联代码。
-- 服务端只改写可见文本节点，以及 `placeholder`、`title`、`aria-label`、`alt`；输入值、`meta` 内容、隐藏字段与表单状态不改写。
+- 服务端只改写可见文本节点，以及 `placeholder`、`title`、`aria-label`、`alt`；输入值、`meta` 内容、隐藏字段（含 CSRF）与表单状态不改写。
 - 不改写 `<script>`、`<style>`、`<pre>`/`<code>`、`href`、`src`、`action`、隐藏字段、JSON、`@localpart:server` 或 URL。
 - 响应已压缩、超过 2 MiB、不是完整文档或解析/序列化失败时，原样返回上游 HTML，不返回空白页。
 - `/_atrium/mas-brand.js` 使用 `Cache-Control: no-store` 与 `X-Atrium-Mas-Brand`，在 DOM ready 后按同一映射改写可见文本和属性，并用 `MutationObserver` 处理 MAS React 账号页的后续渲染；只在新值与旧值不同时写入，避免变更循环。
@@ -90,7 +90,7 @@ Caddy 路由：
 - 从固定镜像渲染 `login`、`account/logged_out`、`consent`、`device_consent`、`device_link`、`registration_token`、`app` 页面并作为代理夹具测试。
 - 在 Docker 中运行固定 MAS 1.31.0 与代理，使用真实登录会话请求 `/login`、`/recover`、`/link`、`/authorize` 重定向后的 `/consent/<id>`、设备码提交后的 `/device/<id>` 以及登录后的 `/account/`。这些页面均为 200，返回 HTML 已注入品牌样式与脚本，可见文本中没有 `Matrix`/`Matrix ID`/`homeserver`；登录表单与设备码表单的 POST、`Set-Cookie`、`303 Location` 均正常。
 - MAS 1.31.0 的响应头中没有 `Content-Security-Policy`，因此没有为真实部署改写 CSP；`X-Frame-Options: DENY` 保留。代理对假设性 CSP 的 `'self'` 补充有单元与集成测试。
-- `/account/` React 页面在 jsdom 中注入模拟 React 渲染内容并触发再次渲染，验证 `MutationObserver` 会改写新增文本/`placeholder`，同时保持 `@user:server`、`/_matrix/*`、`href`、`src`、`action`、隐藏字段与 `<pre>` 不变。没有可用的无头浏览器，因此未在真实 React 运行时执行完整账号页交互。
+- `/account/` React 页面在 jsdom 中注入模拟 React 渲染内容并触发再次渲染，验证 `MutationObserver` 会改写新增文本/`placeholder`，同时保持 `@user:server`、`/_matrix/*`、`href`、`src`、`action`、CSRF/隐藏字段与 `<pre>` 不变。没有可用的无头浏览器，因此未在真实 React 运行时执行完整账号页交互。
 
 仍然保留 Matrix 原生语义的界面：
 
