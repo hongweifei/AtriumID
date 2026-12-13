@@ -138,11 +138,9 @@ if ! [[ "$BRAND_PRIMARY_COLOR" =~ ^#[0-9A-Fa-f]{6}$ ]]; then
   echo "ATRIUM_BRAND_PRIMARY_COLOR 必须是 #RRGGBB" >&2
   exit 1
 fi
-BRANDING_LOGO=""
 BRANDING_POLICY=""
 BRANDING_TOS=""
 BRANDING_IMPRINT=""
-[ -n "$BRAND_LOGO_URI" ] && BRANDING_LOGO="  logo_uri: $(yaml_value "$BRAND_LOGO_URI")"
 [ -n "$BRAND_POLICY_URI" ] && BRANDING_POLICY="  policy_uri: $(yaml_value "$BRAND_POLICY_URI")"
 [ -n "$BRAND_TOS_URI" ] && BRANDING_TOS="  tos_uri: $(yaml_value "$BRAND_TOS_URI")"
 [ -n "$BRAND_IMPRINT" ] && BRANDING_IMPRINT="  imprint: $(yaml_value "$BRAND_IMPRINT")"
@@ -165,7 +163,6 @@ passwords:
   enabled: false
 branding:
   service_name: $(yaml_value "$BRAND_NAME")
-$BRANDING_LOGO
 $BRANDING_POLICY
 $BRANDING_TOS
 $BRANDING_IMPRINT
@@ -244,6 +241,7 @@ docker run --rm -i -v "$DIR:/work" \
   -e BRAND_LOGO_URI="$BRAND_LOGO_URI" \
   -e BRAND_POLICY_URI="$BRAND_POLICY_URI" \
   -e BRAND_TOS_URI="$BRAND_TOS_URI" \
+  -e BRAND_IMPRINT="$BRAND_IMPRINT" \
   -e BRAND_PRIMARY_COLOR="$BRAND_PRIMARY_COLOR" \
   -e HOMESERVER_URL="$CLIENT_HOMESERVER" \
   python:3-alpine python - <<'PY'
@@ -264,8 +262,21 @@ config.update({key: value for key, value in optional.items() if value})
 
 with open("/work/data/client/config.js", "w", encoding="utf-8") as handle:
     handle.write("window.ATRIUM_CLIENT_CONFIG = " + json.dumps(config, ensure_ascii=False, indent=2) + ";\n")
+
+mas_brand = {
+    "brandName": os.environ["BRAND_NAME"],
+    "primaryColor": os.environ["BRAND_PRIMARY_COLOR"],
+    "logoUri": os.environ.get("BRAND_LOGO_URI", ""),
+    "policyUri": os.environ.get("BRAND_POLICY_URI", ""),
+    "tosUri": os.environ.get("BRAND_TOS_URI", ""),
+    "imprint": os.environ.get("BRAND_IMPRINT", ""),
+}
+mas_brand = {key: value for key, value in mas_brand.items() if value}
+with open("/work/data/mas-brand.json", "w", encoding="utf-8") as handle:
+    json.dump(mas_brand, handle, ensure_ascii=False, indent=2)
+    handle.write("\n")
 PY
-chmod 644 "$DIR/data/client/config.js"
+chmod 644 "$DIR/data/client/config.js" "$DIR/data/mas-brand.json"
 
 BRAND_NAME_HTML="$(html_escape "$BRAND_NAME")"
 MATRIX_SERVER_HTML="$(html_escape "$MATRIX_SERVER")"
@@ -335,9 +346,17 @@ https://$MATRIX_SERVER {
         rewrite * /landing.html
         file_server
     }
-    @mas path /login /logout /refresh /account /account/* /consent/* /device/* /upstream/* /assets/*
-    handle @mas {
+    @mas_assets path /assets/*
+    handle @mas_assets {
         reverse_proxy mas:8080
+    }
+    @mas_brand path /_atrium/*
+    handle @mas_brand {
+        reverse_proxy mas-brand:8080
+    }
+    @mas path /login /logout /refresh /account /account/* /consent /consent/* /device /device/* /link /link/* /register /register/* /recover /recover/* /reauth /reauth/* /error /error/* /sso /sso/* /upstream /upstream/*
+    handle @mas {
+        reverse_proxy mas-brand:8080
     }
     @mas_client path_regexp ^/_matrix/client/[^/]+/(login|logout|refresh)(/.*)?$
     handle @mas_client {

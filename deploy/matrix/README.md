@@ -28,16 +28,16 @@ cd deploy/matrix
 3. 用官方镜像生成 MAS 默认配置，再写入 OIDC 上游、品牌信息、Synapse 管理 API、PostgreSQL 与公开地址；监听沿用镜像默认的 web/internal 监听器。
 4. 执行 MAS 数据库迁移。
 5. 用官方镜像生成 Synapse 配置，写入 `matrix_authentication_service.secret_path` 与 appservice 注册。
-6. 渲染 appservice 注册文件、品牌落地页、客户端运行配置 `data/client/config.js`、Caddy 路由与 TLS。
+6. 渲染 appservice 注册文件、品牌落地页、客户端运行配置 `data/client/config.js`、MAS 品牌配置 `data/mas-brand.json`、Caddy 路由与 TLS。
 7. 校验 `config.yaml`、`atrium.yaml`、`homeserver.yaml`、`appservice.yaml` 与密钥文件权限均为 0600（密钥目录 0700），不满足则终止。
-8. 构建并启动 `matrix-postgres`、`mas`、`synapse`、`client`、`matrix-proxy`。
+8. 构建并启动 `matrix-postgres`、`mas`、`mas-brand`、`synapse`、`client`、`matrix-proxy`。
 
 访问：
 
 - 品牌落地页：`https://<matrix 域名>/`
 - Web 客户端：`https://<matrix 域名>/app/`
 - 账号自助服务：`https://<站点域名>/self-service/`
-- MAS 上游页面：`https://<matrix 域名>/login`、`/account`、`/consent/*`、`/device/*`
+- MAS 上游页面：`https://<matrix 域名>/login`、`/account`、`/consent/*`、`/device/*`、`/link`
 - Synapse：`https://<matrix 域名>/_matrix/client/versions`
 - OIDC 上游：`https://<站点域名>/.well-known/openid-configuration`
 
@@ -48,23 +48,56 @@ cd deploy/matrix
 | 变量 | 作用 |
 |---|---|
 | `ATRIUM_BRAND_NAME` | 服务名称，写入 MAS `branding.service_name` 与落地页标题；默认 `Atrium` |
-| `ATRIUM_BRAND_LOGO_URI` | MAS 与落地页 logo 地址；留空则不显示 |
+| `ATRIUM_BRAND_LOGO_URI` | 落地页、Web 客户端与 MAS 品牌样式表使用的 logo 地址；留空则不显示。MAS `1.31.0` 的 `branding` 已不接受 `logo_uri`，因此不再写入 MAS 配置 |
 | `ATRIUM_BRAND_POLICY_URI` / `ATRIUM_BRAND_TOS_URI` | 隐私政策与服务条款，写入 MAS 页脚与 OIDC 元数据 |
 | `ATRIUM_BRAND_IMPRINT` | MAS 页脚法律声明 |
-| `ATRIUM_BRAND_PRIMARY_COLOR` | 落地页与 Web 客户端主色，`#RRGGBB`，默认 `#2563eb` |
+| `ATRIUM_BRAND_PRIMARY_COLOR` | 落地页、Web 客户端与 MAS 品牌样式表主色，`#RRGGBB`，默认 `#2563eb` |
 | `ATRIUM_CLIENT_HOMESERVER_URL` | 可选；Web 客户端访问的 homeserver 地址。留空时使用页面同源地址，适合经 Caddy 反向代理的默认部署 |
 
-原生 MAS 支持的品牌项是 `service_name`、`logo_uri`、`policy_uri`、`tos_uri`、`imprint`，不支持自定义配色或隐藏协议词汇。Atrium 未自定义 MAS 模板，因此 MAS 登录、账号与会话页面仍会出现 Matrix 术语。`/` 是 Atrium 生成的静态品牌落地页，其中“账号管理”链接直接指向账号服务器的 `/self-service/`，不再指向 MAS 的 `/account`；`/app/` 是品牌化 Web 客户端；其余路径保持协议原生。
+`setup.sh` 把品牌项写入 `data/mas-brand.json`（不含密钥），只读挂载给 `mas-brand`。`/` 是 Atrium 生成的静态品牌落地页，“账号管理”指向账号服务器的 `/self-service/`；`/app/` 是品牌化 Web 客户端。
+
+### MAS 原生页面的品牌层
+
+固定的 MAS 镜像为 `1.31.0`（`sha256:6010a050…`）。它原生支持 `branding.service_name`、`policy_uri`、`tos_uri`、`imprint`，但不支持配色、logo，也不能隐藏模板中的协议词汇。该版本也支持 `templates.path` / `templates.translations_path` 整套模板覆盖，但模板加载器要求目录内包含全部模板文件，缺失任何一个都会拒绝启动；Atrium 没有复制整套上游模板，而是在 Caddy 与 MAS 之间增加窄口径 Go 代理 `deploy/matrix/mas-brand`。
+
+代理行为：
+
+- 只处理状态码 2xx 且 `Content-Type: text/html` 的响应；`/assets/*` 直连 MAS，JSON、重定向、`Set-Cookie`、`Location`、`Cache-Control` 与 WebSocket 不经过改写。
+- 在 `<head>` 依次注入 `/_atrium/mas-brand.css` 与 `defer` 的 `/_atrium/mas-brand.js`；样式表与脚本都只使用同源资源，不内联代码。
+- 服务端只改写可见文本节点，以及 `placeholder`、`title`、`aria-label`、`alt`；输入值、`meta` 内容、隐藏字段与表单状态不改写。
+- 不改写 `<script>`、`<style>`、`<pre>`/`<code>`、`href`、`src`、`action`、隐藏字段、JSON、`@localpart:server` 或 URL。
+- 响应已压缩、超过 2 MiB、不是完整文档或解析/序列化失败时，原样返回上游 HTML，不返回空白页。
+- `/_atrium/mas-brand.js` 使用 `Cache-Control: no-store` 与 `X-Atrium-Mas-Brand`，在 DOM ready 后按同一映射改写可见文本和属性，并用 `MutationObserver` 处理 MAS React 账号页的后续渲染；只在新值与旧值不同时写入，避免变更循环。
+- MAS 1.31.0 本身不发送 `Content-Security-Policy`。若上游额外添加了 CSP 且 `script-src`/`style-src` 未允许 `'self'`，代理只为这两类指令追加 `'self'`，保留其余指令，并记录日志；实际 MAS 响应无需调整。若 CSP 使用 `'strict-dynamic'`，追加 `'self'` 不足以授权品牌脚本，代理会明确记录警告，需要额外提供 nonce 或调整该指令。
+- 映射版本为 `2026-12-13-mas-1.31.0`，同时写入响应头 `X-Atrium-Mas-Brand`：
+
+| 原文 | 替换 |
+|---|---|
+| `Matrix Authentication Service` | `ATRIUM_BRAND_NAME` |
+| `Matrix ID` | `组织账号` |
+| `Matrix`（独立单词；`Matrix.org`、`matrix.example.com` 等域名不匹配） | `ATRIUM_BRAND_NAME` |
+| `homeserver`、`Homeserver`、`Home server` | `服务地址` |
+
+Caddy 路由：
+
+- `/login`、`/logout`、`/refresh`、`/account`、`/account/*`、`/consent`、`/consent/*`、`/device`、`/device/*`、`/link`、`/link/*`、`/register`、`/register/*`、`/recover`、`/recover/*`、`/reauth`、`/reauth/*`、`/error`、`/error/*`、`/sso`、`/sso/*`、`/upstream`、`/upstream/*` → `mas-brand:8080`。
+- `/_atrium/*`（品牌样式表与 DOM 脚本）→ `mas-brand:8080`。
+- `/assets/*` 与 `/_matrix/client/.../(login|logout|refresh)` → 直连 `mas:8080`；其余 `/_matrix/*` → Synapse。
+- `mas-brand:8080/health` 供 Compose 健康检查；`/_atrium/mas-brand.css` 缓存 5 分钟，`/_atrium/mas-brand.js` 不缓存。
+
+验证范围：
+
+- 从固定镜像渲染 `login`、`account/logged_out`、`consent`、`device_consent`、`device_link`、`registration_token`、`app` 页面并作为代理夹具测试。
+- 在 Docker 中运行固定 MAS 1.31.0 与代理，使用真实登录会话请求 `/login`、`/recover`、`/link`、`/authorize` 重定向后的 `/consent/<id>`、设备码提交后的 `/device/<id>` 以及登录后的 `/account/`。这些页面均为 200，返回 HTML 已注入品牌样式与脚本，可见文本中没有 `Matrix`/`Matrix ID`/`homeserver`；登录表单与设备码表单的 POST、`Set-Cookie`、`303 Location` 均正常。
+- MAS 1.31.0 的响应头中没有 `Content-Security-Policy`，因此没有为真实部署改写 CSP；`X-Frame-Options: DENY` 保留。代理对假设性 CSP 的 `'self'` 补充有单元与集成测试。
+- `/account/` React 页面在 jsdom 中注入模拟 React 渲染内容并触发再次渲染，验证 `MutationObserver` 会改写新增文本/`placeholder`，同时保持 `@user:server`、`/_matrix/*`、`href`、`src`、`action`、隐藏字段与 `<pre>` 不变。没有可用的无头浏览器，因此未在真实 React 运行时执行完整账号页交互。
 
 仍然保留 Matrix 原生语义的界面：
 
-- `/_matrix/client/*` 与 `/_matrix/*` 客户端 API、`/_matrix/client/versions` 与所有 Matrix 客户端/机器人。
-- MAS 的 `/login`、`/logout`、`/refresh`、`/account`、`/account/*`、`/consent/*`、`/device/*`、`/upstream/*` 与 `/assets/*` 由 Caddy 的 `@mas` 匹配转发给 MAS；这些是上游产品页面，Atrium 未自定义模板，文案来自镜像内置默认模板，会显示 “Matrix” 与 “Matrix ID”。其中 `/consent/<grant_id>` 与 `/device/<device_code_id>` 分别支撑 MAS 同意与设备码流程，现已显式代理到 MAS，不再落到 Synapse。Atrium 页面中唯一指向 MAS `/account` 的入口是落地页“账号管理”，现已改为账号服务器 `/self-service/`；MAS `/account` 仍可通过直链访问。`/app/` 自身不展示这些词汇，组织账号登录流程仍会短暂经过 MAS 原生页面。
-- OIDC discovery/JWKS 中的 `matrix_authentication_service` 声明、`urn:matrix:*` 授权类型与 Matrix 客户端使用说明。
+- `/_matrix/client/*` 与 `/_matrix/*` 客户端 API、OIDC discovery/JWKS 中的 `matrix_authentication_service` 声明、`urn:matrix:*` 授权类型与所有 Matrix 客户端/机器人。
 - Matrix 用户标识 `@localpart:server`、房间别名、端到端加密与设备验证流程；这些是协议契约，不能靠品牌层隐藏。
 - Synapse 联邦与 `/_synapse/*` 管理端点（仅回环暴露的部分仍按原样）。
-
-若要求完全移除 Matrix 术语，需要维护与 MAS 版本匹配的自定义模板或改用面向用户的独立门户，并另行验收；本项目没有声称做到完全隔离。
+- `/account/*` 是 MAS 的 React 应用：HTML 由代理注入样式与 DOM 脚本，React 渲染出的可见文本/`placeholder` 等由 `MutationObserver` 改写；`/assets/*` 中已编译的 JS 源码、React 内部状态与协议标识不变。页面文本若由 React 再次写回原生词，观察器会再次改写；脚本只写 `nodeValue` 与白名单属性，不移动节点、不写 `element.value` property，避免破坏 React 状态。
 
 ## Web 客户端
 
@@ -81,7 +114,7 @@ cd deploy/matrix
 限制：
 
 - 安全面板依赖 MAS/Synapse 提供交叉签名与 key backup；首次登录的未验证设备无法自行完成验证，需在已登录设备上进入“安全”接受/发起 SAS。真实跨设备验证与备份恢复未在离线环境执行。
-- MAS 的登录与账号页面由上游镜像的默认模板渲染，其中仍会出现协议术语；Atrium 未自定义 MAS 模板，若需完全隐藏，需要维护与 MAS 版本匹配的自定义模板。
+- MAS 服务端模板页面与 `/account/*` React 页面由 `mas-brand` 的服务端转换与同源 DOM 脚本改写可见术语；品牌映射与 HTML 结构按 MAS `1.31.0` 固定，升级镜像时必须重新核对映射版本与夹具。JS 源码、`@localpart:server`、`/_matrix/*`、表单 action 与 href/src 不在改写范围内。
 - 视频依赖浏览器解码能力；不支持的编码显示“不支持此视频格式”。媒体下载整体保存为 Blob，大视频会占用较多内存；媒体下载依赖 Synapse 认证媒体端点，旧版服务器或未启用认证媒体时会显示加载错误。
 
 ## 请求体上限与媒体上传

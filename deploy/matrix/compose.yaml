@@ -34,6 +34,29 @@ services:
       - default
     restart: unless-stopped
 
+  mas-brand:
+    build:
+      context: ./mas-brand
+      dockerfile: Dockerfile
+    expose:
+      - "8080"
+    environment:
+      MAS_BRAND_CONFIG: "/data/brand.json"
+      MAS_BRAND_UPSTREAM: "http://mas:8080"
+    volumes:
+      - ./data/mas-brand.json:/data/brand.json:ro
+    depends_on:
+      mas:
+        condition: service_started
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+    networks:
+      - default
+    restart: unless-stopped
+
   synapse:
     image: ghcr.io/element-hq/synapse@sha256:e2fe2a5087ace65923dee10611996212f56219bccc56888e3585b95426dd0044
     user: "0:0"
@@ -77,6 +100,7 @@ services:
       - ../secrets/tls:/etc/caddy/tls:ro
     depends_on:
       - mas
+      - mas-brand
       - synapse
       - client
     networks:
