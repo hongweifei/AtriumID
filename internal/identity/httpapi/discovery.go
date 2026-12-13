@@ -4,10 +4,15 @@ import (
 	"net/http"
 
 	"github.com/atrium-platform/atrium/internal/platform"
+	"github.com/atrium-platform/atrium/internal/platform/config"
 )
 
 func (s *Server) discovery(w http.ResponseWriter, r *http.Request) {
 	base := s.issuer.IssuerURL()
+	scopes := []string{"openid", "profile", "email", "offline_access", "atrium.admin"}
+	if s.authorizationClaimsMode() == config.AuthorizationClaimsScope {
+		scopes = append(scopes, AuthorizationScope)
+	}
 	document := map[string]any{
 		"issuer":                                        base,
 		"authorization_endpoint":                        base + "/authorize",
@@ -26,10 +31,11 @@ func (s *Server) discovery(w http.ResponseWriter, r *http.Request) {
 		"introspection_endpoint_auth_methods_supported": []string{"client_secret_basic", "client_secret_post"},
 		"revocation_endpoint_auth_methods_supported":    []string{"client_secret_basic", "client_secret_post"},
 		"code_challenge_methods_supported":              []string{"S256"},
-		"scopes_supported":                              []string{"openid", "profile", "email", "offline_access", "atrium.admin"},
+		"scopes_supported":                              scopes,
 		"claims_supported": []string{
 			"iss", "sub", "aud", "exp", "iat", "auth_time", "nonce", "amr", "acr",
 			"name", "preferred_username", "email", "email_verified", "sid", "tenant_id",
+			"roles", "groups", "org_units", "permissions",
 		},
 		"backchannel_logout_supported":         true,
 		"backchannel_logout_session_supported": true,

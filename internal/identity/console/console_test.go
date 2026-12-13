@@ -45,6 +45,9 @@ func TestLabels(t *testing.T) {
 	if got := actionName(localizer, "custom.vendor.action"); got != "custom.vendor.action" {
 		t.Fatalf("unknown action = %q", got)
 	}
+	if got := scopeName(localizer, "authorization"); got != "Access role and permission claims" {
+		t.Fatalf("authorization scope label = %q", got)
+	}
 }
 
 func TestEveryTemplateMessageHasEnglishTranslation(t *testing.T) {

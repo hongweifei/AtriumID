@@ -7,7 +7,43 @@ import (
 
 	"github.com/atrium-platform/atrium/internal/identity/oidc"
 	"github.com/atrium-platform/atrium/internal/identity/store"
+	"github.com/atrium-platform/atrium/internal/platform/config"
 )
+
+// AuthorizationScope is the custom scope that requests the authorisation view
+// when ATRIUM_AUTHORIZATION_CLAIMS=scope. Clients must register it and the user
+// must consent to it before the claims are attached.
+const AuthorizationScope = "authorization"
+
+// authorizationClaimsIncluded reports whether the token scopes qualify for the
+// authorisation view. Empty or unknown modes fail safe to the historical always
+// behaviour; config validation only permits always or scope.
+func authorizationClaimsIncluded(mode string, scopes []string) bool {
+	if mode == config.AuthorizationClaimsScope {
+		return hasScope(scopes, AuthorizationScope)
+	}
+	return true
+}
+
+// authorizationClaimsIncluded applies the configured mode to the token scopes.
+func (s *Server) authorizationClaimsIncluded(scopes []string) bool {
+	return authorizationClaimsIncluded(s.authorizationClaimsMode(), scopes)
+}
+
+// authorizationClaimsMode returns the configured policy, defaulting to always
+// for servers assembled without configuration (tests and discovery probes).
+func (s *Server) authorizationClaimsMode() string {
+	if s.cfg == nil {
+		return config.AuthorizationClaimsAlways
+	}
+	return s.cfg.Token.AuthorizationClaims
+}
+
+// parseTenantClaim validates the access token tenant claim.
+func parseTenantClaim(claim string) (uuid.UUID, bool) {
+	tenantID, err := uuid.Parse(claim)
+	return tenantID, err == nil
+}
 
 // groupKeysForTenant keeps only groups owned by the token's tenant.
 func groupKeysForTenant(groups []store.Group, tenantID uuid.UUID) []string {
