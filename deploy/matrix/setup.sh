@@ -304,8 +304,8 @@ footer a { color: inherit; text-decoration: none; }
 <main>
 ${BRAND_LOGO_HTML}
 <h1>${BRAND_NAME_HTML}</h1>
-<p>组织通信与协作门户</p>
-<a class="button" href="https://${MATRIX_SERVER_HTML}/login">登录</a>
+<p>组织通信门户</p>
+<a class="button" href="https://${MATRIX_SERVER_HTML}/app/">登录</a>
 <a class="button secondary" href="https://${MATRIX_SERVER_HTML}/account">账号管理</a>
 ${BRAND_FOOTER}
 </main>
