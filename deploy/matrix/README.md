@@ -69,6 +69,7 @@ sudo ./setup.sh
 - 注册（React）、恢复、同意、设备码、link、错误、登出页均使用同一品牌壳；表单 action、路由、错误码和 i18n 不变。
 - `translations/*.json` 中可见的 `Matrix`/`homeserver` 文案改为组织账号/组织服务表述；同意与设备同意页不再显示 Matrix 服务域名。
 - `mas-theme/render.py` 根据 `ATRIUM_BRAND_PRIMARY_COLOR`、`ATRIUM_BRAND_LOGO_URI` 生成主色、logo 与字体主题；CSS 覆盖 Compound 变量和布局，不内联脚本。
+- 除模板引用的同源 `/_atrium/mas-brand.css` 与 `/_atrium/mas-brand.js` 外，不改写或替代其他脚本与样式；MAS 的 `/assets/*`、协议 URL、表单 `action` 与 CSRF/隐藏字段保持原样。
 
 ### 账号 React 页面
 
