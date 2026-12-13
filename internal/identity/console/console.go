@@ -224,6 +224,7 @@ func navIcon(key string) template.HTML {
 	icons := map[string]string{
 		"dashboard":    `<path d="M3 3h7v7H3zM14 3h7v4h-7zM14 11h7v10h-7zM3 14h7v7H3z"/>`,
 		"users":        `<circle cx="9" cy="8" r="3"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><circle cx="17" cy="9" r="2.5"/><path d="M15 20c0-2.8 1.8-5 4.5-5"/>`,
+		"roles":        `<path d="M12 3l7 3v6c0 4.4-3 7.2-7 9-4-1.8-7-4.6-7-9V6z"/><circle cx="12" cy="10" r="2.5"/><path d="M10.3 12.7L9 15M14 21v-2"/>`,
 		"directory":    `<path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z"/>`,
 		"policies":     `<path d="M12 3l8 3v6c0 5-3.4 8.2-8 10-4.6-1.8-8-5-8-10V6z"/><path d="M9 12l2 2 4-4"/>`,
 		"clients":      `<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 9h8M8 13h5"/>`,

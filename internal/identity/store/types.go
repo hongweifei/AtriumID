@@ -70,6 +70,18 @@ type Role struct {
 	CreatedAt       time.Time
 }
 
+// TenantDefined reports whether a tenant owns the role and may therefore edit it.
+// Platform-wide and platform-managed rows form the immutable builtin catalogue.
+func (r *Role) TenantDefined() bool {
+	return r.TenantID != nil && !r.PlatformManaged
+}
+
+// Permission is an assignable permission key together with its catalogue description.
+type Permission struct {
+	Key         string `json:"key"`
+	Description string `json:"description"`
+}
+
 // Binding grants a role to a subject within a scope.
 type Binding struct {
 	ID          uuid.UUID  `json:"id"`

@@ -2,10 +2,14 @@ package console
 
 import (
 	"net/http/httptest"
+	"time"
+
+	"github.com/google/uuid"
 	"regexp"
 	"strings"
 	"testing"
 
+	"github.com/atrium-platform/atrium/internal/identity/store"
 	"github.com/atrium-platform/atrium/internal/platform/i18n"
 )
 
@@ -93,5 +97,65 @@ func TestRenderUsesSelectedLocale(t *testing.T) {
 	body := recorder.Body.String()
 	if !strings.Contains(body, "Check your email") || !strings.Contains(body, "Verification email sent") {
 		t.Fatalf("page is not localized: %s", body)
+	}
+}
+
+type rolesNavItem struct {
+	Key   string
+	Href  string
+	Label string
+}
+
+type rolesRow struct {
+	Role     store.Role
+	Perms    []string
+	Editable bool
+}
+
+type rolesPage struct {
+	Locale      string
+	Title       string
+	Active      string
+	CSRF        string
+	Notice      string
+	Error       string
+	Nav         []rolesNavItem
+	User        *store.User
+	Tenant      *store.Tenant
+	Roles       []rolesRow
+	Builtin     []rolesRow
+	Permissions []store.Permission
+}
+
+func (p rolesPage) LocaleCode() string { return p.Locale }
+
+func (p rolesPage) Allow(permission string) bool { return true }
+
+func TestRenderRolesPage(t *testing.T) {
+	bundle, err := i18n.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	renderer, err := New(bundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	recorder := httptest.NewRecorder()
+	renderer.Render(recorder, 200, "console_roles", rolesPage{
+		Locale: "en-US", Title: "Roles", Active: "roles", CSRF: "token",
+		User: &store.User{ID: uuid.New(), Username: "admin"},
+		Roles: []rolesRow{{
+			Role:  store.Role{ID: uuid.New(), Key: "billing.viewer", Name: "Billing viewer", Description: "Read-only billing", CreatedAt: now},
+			Perms: []string{"identity.user.read"}, Editable: true,
+		}},
+		Builtin:     []rolesRow{{Role: store.Role{ID: uuid.New(), Key: "member", Name: "Member", CreatedAt: now}}},
+		Permissions: []store.Permission{{Key: "identity.user.read", Description: "Read users"}},
+	})
+	body := recorder.Body.String()
+	for _, want := range []string{"billing.viewer", "Create role", "Save permissions", "Built-in platform roles", "member"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("roles page missing %q: %s", want, body)
+		}
 	}
 }
