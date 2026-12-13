@@ -61,6 +61,18 @@ func newHandler(cfg brandConfig) (http.Handler, error) {
 		w.Header().Set("X-Atrium-Mas-Brand", brandMappingVersion)
 		_, _ = io.WriteString(w, cfg.stylesheet())
 	})
+	script := brandScript(cfg)
+	mux.HandleFunc(brandScriptPath, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			w.Header().Set("Allow", "GET, HEAD")
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Atrium-Mas-Brand", brandMappingVersion)
+		_, _ = io.WriteString(w, script)
+	})
 	mux.Handle("/", proxy)
 	return mux, nil
 }
@@ -149,6 +161,7 @@ func modifyHTMLResponse(resp *http.Response, cfg brandConfig) error {
 	resp.Header.Set("Content-Length", strconv.Itoa(len(transformed)))
 	resp.Header.Del("Content-Encoding")
 	resp.Header.Set("X-Atrium-Mas-Brand", brandMappingVersion)
+	ensureCSPAllowsBrand(resp)
 	return nil
 }
 
@@ -161,6 +174,7 @@ func isUIPath(path string) bool {
 	for _, prefix := range []string{
 		"/account/", "/consent/", "/device/", "/upstream/", "/login/",
 		"/logout/", "/refresh/", "/recover/", "/register/", "/link/",
+		"/reauth/", "/error/", "/sso/",
 	} {
 		if strings.HasPrefix(path, prefix) {
 			return true

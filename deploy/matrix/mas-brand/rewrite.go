@@ -2,23 +2,10 @@ package main
 
 import (
 	"bytes"
-	"regexp"
 	"strings"
 
 	"golang.org/x/net/html"
 )
-
-var (
-	reMatrixAuthenticationService = regexp.MustCompile(`Matrix Authentication Service`)
-	reMatrixID                    = regexp.MustCompile(`\bMatrix ID\b`)
-	reMatrix                      = regexp.MustCompile(`\bMatrix\b`)
-	reHomeserver                  = regexp.MustCompile(`\bHomeserver\b`)
-	reHomeserverLower             = regexp.MustCompile(`\bhomeserver\b`)
-	reHomeServer                  = regexp.MustCompile(`\bHome [Ss]erver\b`)
-)
-
-const replacementOrganizationAccount = "组织账号"
-const replacementServerAddress = "服务地址"
 
 // rewriteBrandText only rewrites human-visible brand terms. It never receives
 // URL, form-action or script/style content from the caller.
@@ -26,36 +13,45 @@ func rewriteBrandText(value string, brand string) string {
 	if value == "" {
 		return value
 	}
-	value = reMatrixAuthenticationService.ReplaceAllLiteralString(value, brand)
-	value = reMatrixID.ReplaceAllLiteralString(value, replacementOrganizationAccount)
-	value = replaceMatrixTokens(value, brand)
-	value = reHomeserver.ReplaceAllLiteralString(value, replacementServerAddress)
-	value = reHomeserverLower.ReplaceAllLiteralString(value, replacementServerAddress)
-	value = reHomeServer.ReplaceAllLiteralString(value, replacementServerAddress)
+	for _, item := range brandLiteralReplacements {
+		value = strings.ReplaceAll(value, item.Find, resolveReplacement(item.Replace, brand))
+	}
+	for _, item := range compiledWordReplacements {
+		value = replaceWordTokens(value, item, brand)
+	}
 	return value
 }
 
-// replaceMatrixTokens avoids turning a host name such as matrix.example.com
-// into a brand host name. Go's regexp engine does not support look-ahead.
-func replaceMatrixTokens(value, brand string) string {
-	matches := reMatrix.FindAllStringIndex(value, -1)
+// replaceWordTokens avoids turning a host name such as matrix.example.com into
+// a brand host name. Go's regexp engine does not support look-ahead, so the
+// trailing dot is checked on the match position instead.
+func replaceWordTokens(value string, item compiledWordReplacement, brand string) string {
+	matches := item.re.FindAllStringIndex(value, -1)
 	if len(matches) == 0 {
 		return value
 	}
+	replacement := resolveReplacement(item.replace, brand)
 	var b strings.Builder
 	b.Grow(len(value))
 	last := 0
 	for _, match := range matches {
 		start, end := match[0], match[1]
-		if end < len(value) && value[end] == '.' {
+		if item.excludeTrailingDot && end < len(value) && value[end] == '.' {
 			continue
 		}
 		b.WriteString(value[last:start])
-		b.WriteString(brand)
+		b.WriteString(replacement)
 		last = end
 	}
 	b.WriteString(value[last:])
 	return b.String()
+}
+
+func resolveReplacement(value, brand string) string {
+	if value == "" {
+		return brand
+	}
+	return value
 }
 
 func transformHTML(input []byte, cfg brandConfig) ([]byte, bool) {
@@ -72,7 +68,7 @@ func transformHTML(input []byte, cfg brandConfig) ([]byte, bool) {
 		return input, false
 	}
 
-	injectStylesheet(head)
+	injectBrandAssets(head)
 	rewriteTree(doc, cfg.BrandName)
 
 	var output bytes.Buffer
@@ -90,23 +86,46 @@ func looksLikeFullDocument(input []byte) bool {
 		bytes.Contains(lower, []byte("</html>"))
 }
 
-func injectStylesheet(head *html.Node) {
-	for child := head.FirstChild; child != nil; child = child.NextSibling {
-		if child.Type != html.ElementNode || child.Data != "link" {
-			continue
+func injectBrandAssets(head *html.Node) {
+	stylesheet := headAsset(head, "link", brandStylesheetPath)
+	script := headAsset(head, "script", brandScriptPath)
+
+	if stylesheet == nil {
+		stylesheet = &html.Node{
+			Type: html.ElementNode,
+			Data: "link",
+			Attr: []html.Attribute{
+				{Key: "rel", Val: "stylesheet"},
+				{Key: "href", Val: brandStylesheetPath},
+			},
 		}
-		if attribute(child, "href") == brandStylesheetPath {
-			return
+		if script != nil {
+			head.InsertBefore(stylesheet, script)
+		} else {
+			head.AppendChild(stylesheet)
 		}
 	}
-	head.AppendChild(&html.Node{
-		Type: html.ElementNode,
-		Data: "link",
-		Attr: []html.Attribute{
-			{Key: "rel", Val: "stylesheet"},
-			{Key: "href", Val: brandStylesheetPath},
-		},
-	})
+	if script == nil {
+		head.AppendChild(&html.Node{
+			Type: html.ElementNode,
+			Data: "script",
+			Attr: []html.Attribute{
+				{Key: "src", Val: brandScriptPath},
+				{Key: "defer", Val: ""},
+			},
+		})
+	}
+}
+
+func headAsset(head *html.Node, tag, path string) *html.Node {
+	for child := head.FirstChild; child != nil; child = child.NextSibling {
+		if child.Type == html.ElementNode && child.Data == tag {
+			if attribute(child, "href") == path || attribute(child, "src") == path {
+				return child
+			}
+		}
+	}
+	return nil
 }
 
 func rewriteTree(root *html.Node, brand string) {
@@ -161,24 +180,7 @@ func rewriteElementAttributes(n *html.Node, brand string) {
 		switch strings.ToLower(attr.Key) {
 		case "placeholder", "title", "aria-label", "alt":
 			attr.Val = rewriteBrandText(attr.Val, brand)
-		case "value":
-			if n.Data == "input" && inputValueIsVisible(n) {
-				attr.Val = rewriteBrandText(attr.Val, brand)
-			}
-		case "content":
-			if n.Data == "meta" && strings.EqualFold(attribute(n, "name"), "description") {
-				attr.Val = rewriteBrandText(attr.Val, brand)
-			}
 		}
-	}
-}
-
-func inputValueIsVisible(n *html.Node) bool {
-	switch strings.ToLower(attribute(n, "type")) {
-	case "", "text", "search", "email", "tel", "url":
-		return true
-	default:
-		return false
 	}
 }
 

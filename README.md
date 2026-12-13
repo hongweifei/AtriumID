@@ -76,7 +76,7 @@ Linux 原生服务部署：执行 `make build-linux`，把 `dist/atrium-linux-am
 
 Windows 服务器：在仓库根目录执行 `.\build-windows.ps1`，把 `dist/atrium-windows-amd64` 复制到服务器，以管理员身份运行 `install-service.ps1`，浏览器完成首次安装。`-Zip` 同时生成压缩包。详见 `deploy/windows.md`。
 
-一条命令完成密钥生成、数据库启动、迁移、租户与管理员创建、账号服务器启动。启用 Matrix 使用 `./up.sh matrix`，启用归档使用 `./up.sh archive`，具体字段见 `deploy/README.md`。Matrix 层同时提供品牌化 Web 客户端，入口为 `https://<matrix 域名>/app/`；MAS 的登录、同意与设备码服务端页面经窄口径 `mas-brand` 代理注入品牌样式并改写可见术语，账号自助服务 React 应用内已编译 JS 文案除外。客户端安全面板支持 SAS 设备验证与恢复密钥/密钥备份，时间线支持加密图片、文件、音频与视频附件（上限 200 MiB），并可新建私密加密会话；详见 `client/README.md` 与 `deploy/matrix/README.md`。
+一条命令完成密钥生成、数据库启动、迁移、租户与管理员创建、账号服务器启动。启用 Matrix 使用 `./up.sh matrix`，启用归档使用 `./up.sh archive`，具体字段见 `deploy/README.md`。Matrix 层同时提供品牌化 Web 客户端，入口为 `https://<matrix 域名>/app/`；MAS 的登录、同意与设备码服务端页面经窄口径 `mas-brand` 代理注入品牌样式并改写可见术语，账号自助服务 React 页面的动态可见文本由同源 DOM 脚本覆盖。客户端安全面板支持 SAS 设备验证与恢复密钥/密钥备份，时间线支持加密图片、文件、音频与视频附件（上限 200 MiB），并可新建私密加密会话；详见 `client/README.md` 与 `deploy/matrix/README.md`。
 
 配置 `ATRIUM_REGISTRATION_TENANT` 后，登录页提供自助注册与找回密码入口。GitHub、QQ 与微信登录可在管理后台“安装配置”页填写，回调地址由站点域名自动生成；通用 OIDC 使用 `ATRIUM_UPSTREAM_*` 环境变量配置。管理后台“品牌”页可以为每个租户设置独立的登录品牌。部署完成后，浏览器打开 `https://<域名>/console/`；站点域名为 `localhost` 时使用 `https://localhost:8443/console/`。使用 `bootstrap.json` 中的租户标识与管理员账号登录管理控制台。用户、组织单元、组、角色、加密与多因素策略、OIDC 客户端、空间与审计日志都可以在控制台完成。
 

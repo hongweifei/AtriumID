@@ -15,8 +15,8 @@ const (
 	defaultBrandName    = "Atrium"
 	defaultPrimaryColor = "#2563eb"
 	maxBrandNameLength  = 80
-	brandMappingVersion = "2026-12-13-mas-1.31.0"
 	brandStylesheetPath = "/_atrium/mas-brand.css"
+	brandScriptPath     = "/_atrium/mas-brand.js"
 )
 
 var primaryColorPattern = regexp.MustCompile(`^#[0-9A-Fa-f]{6}$`)

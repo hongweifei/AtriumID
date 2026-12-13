@@ -63,10 +63,12 @@ cd deploy/matrix
 代理行为：
 
 - 只处理状态码 2xx 且 `Content-Type: text/html` 的响应；`/assets/*` 直连 MAS，JSON、重定向、`Set-Cookie`、`Location`、`Cache-Control` 与 WebSocket 不经过改写。
-- 在 `<head>` 注入 `/_atrium/mas-brand.css`；该样式表由代理按 `ATRIUM_BRAND_PRIMARY_COLOR` 与 `ATRIUM_BRAND_LOGO_URI` 生成，只改 Compound CSS 变量与 logo，不内联脚本。
-- 只改写可见文本节点，以及 `placeholder`、`title`、`aria-label`、`alt`、可见文本输入框 `value`、`meta[name=description]` 的 `content`。
+- 在 `<head>` 依次注入 `/_atrium/mas-brand.css` 与 `defer` 的 `/_atrium/mas-brand.js`；样式表与脚本都只使用同源资源，不内联代码。
+- 服务端只改写可见文本节点，以及 `placeholder`、`title`、`aria-label`、`alt`；输入值、`meta` 内容、隐藏字段与表单状态不改写。
 - 不改写 `<script>`、`<style>`、`<pre>`/`<code>`、`href`、`src`、`action`、隐藏字段、JSON、`@localpart:server` 或 URL。
 - 响应已压缩、超过 2 MiB、不是完整文档或解析/序列化失败时，原样返回上游 HTML，不返回空白页。
+- `/_atrium/mas-brand.js` 使用 `Cache-Control: no-store` 与 `X-Atrium-Mas-Brand`，在 DOM ready 后按同一映射改写可见文本和属性，并用 `MutationObserver` 处理 MAS React 账号页的后续渲染；只在新值与旧值不同时写入，避免变更循环。
+- MAS 1.31.0 本身不发送 `Content-Security-Policy`。若上游额外添加了 CSP 且 `script-src`/`style-src` 未允许 `'self'`，代理只为这两类指令追加 `'self'`，保留其余指令，并记录日志；实际 MAS 响应无需调整。若 CSP 使用 `'strict-dynamic'`，追加 `'self'` 不足以授权品牌脚本，代理会明确记录警告，需要额外提供 nonce 或调整该指令。
 - 映射版本为 `2026-12-13-mas-1.31.0`，同时写入响应头 `X-Atrium-Mas-Brand`：
 
 | 原文 | 替换 |
@@ -78,19 +80,24 @@ cd deploy/matrix
 
 Caddy 路由：
 
-- `/login`、`/logout`、`/refresh`、`/account`、`/account/*`、`/consent/*`、`/device/*`、`/link`、`/link/*`、`/upstream/*` → `mas-brand:8080`。
-- `/_atrium/*`（品牌样式表）→ `mas-brand:8080`。
+- `/login`、`/logout`、`/refresh`、`/account`、`/account/*`、`/consent/*`、`/device/*`、`/link`、`/link/*`、`/register`、`/register/*`、`/recover`、`/recover/*`、`/reauth`、`/error`、`/sso`、`/sso/*`、`/upstream/*` → `mas-brand:8080`。
+- `/_atrium/*`（品牌样式表与 DOM 脚本）→ `mas-brand:8080`。
 - `/assets/*` 与 `/_matrix/client/.../(login|logout|refresh)` → 直连 `mas:8080`；其余 `/_matrix/*` → Synapse。
-- `mas-brand:8080/health` 供 Compose 健康检查；`/_atrium/mas-brand.css` 由代理直接返回，缓存 5 分钟。
+- `mas-brand:8080/health` 供 Compose 健康检查；`/_atrium/mas-brand.css` 缓存 5 分钟，`/_atrium/mas-brand.js` 不缓存。
 
-验证范围：已从固定镜像渲染 `login`、`account/logged_out`、`consent`、`device_consent`、`device_link`、`registration_token` 页面并作为代理夹具测试；在 Docker 中运行固定 MAS 1.31.0 与代理，对比 `/login` 的状态码、`Set-Cookie`、`X-Frame-Options` 与 HTML 文本。未在真实浏览器中完成完整 OAuth 同意/设备码交互。
+验证范围：
+
+- 从固定镜像渲染 `login`、`account/logged_out`、`consent`、`device_consent`、`device_link`、`registration_token`、`app` 页面并作为代理夹具测试。
+- 在 Docker 中运行固定 MAS 1.31.0 与代理，使用真实登录会话请求 `/login`、`/recover`、`/link`、`/authorize` 重定向后的 `/consent/<id>`、设备码提交后的 `/device/<id>` 以及登录后的 `/account/`。这些页面均为 200，返回 HTML 已注入品牌样式与脚本，可见文本中没有 `Matrix`/`Matrix ID`/`homeserver`；登录表单与设备码表单的 POST、`Set-Cookie`、`303 Location` 均正常。
+- MAS 1.31.0 的响应头中没有 `Content-Security-Policy`，因此没有为真实部署改写 CSP；`X-Frame-Options: DENY` 保留。代理对假设性 CSP 的 `'self'` 补充有单元与集成测试。
+- `/account/` React 页面在 jsdom 中注入模拟 React 渲染内容并触发再次渲染，验证 `MutationObserver` 会改写新增文本/`placeholder`，同时保持 `@user:server`、`/_matrix/*`、`href`、`src`、`action`、隐藏字段与 `<pre>` 不变。没有可用的无头浏览器，因此未在真实 React 运行时执行完整账号页交互。
 
 仍然保留 Matrix 原生语义的界面：
 
 - `/_matrix/client/*` 与 `/_matrix/*` 客户端 API、OIDC discovery/JWKS 中的 `matrix_authentication_service` 声明、`urn:matrix:*` 授权类型与所有 Matrix 客户端/机器人。
 - Matrix 用户标识 `@localpart:server`、房间别名、端到端加密与设备验证流程；这些是协议契约，不能靠品牌层隐藏。
 - Synapse 联邦与 `/_synapse/*` 管理端点（仅回环暴露的部分仍按原样）。
-- `/account/*` 是 MAS 的 React 应用：代理会为它的 HTML 注入品牌样式，但 `/assets/*` 中已编译的 JS 文案不解析。账号删除确认等弹窗仍可能出现上游的 `Matrix ID`；这是当前代理方案的明确残留。
+- `/account/*` 是 MAS 的 React 应用：HTML 由代理注入样式与 DOM 脚本，React 渲染出的可见文本/`placeholder` 等由 `MutationObserver` 改写；`/assets/*` 中已编译的 JS 源码、React 内部状态与协议标识不变。页面文本若由 React 再次写回原生词，观察器会再次改写；脚本只写 `nodeValue` 与白名单属性，不移动节点、不写 `element.value` property，避免破坏 React 状态。
 
 ## Web 客户端
 
@@ -107,7 +114,7 @@ Caddy 路由：
 限制：
 
 - 安全面板依赖 MAS/Synapse 提供交叉签名与 key backup；首次登录的未验证设备无法自行完成验证，需在已登录设备上进入“安全”接受/发起 SAS。真实跨设备验证与备份恢复未在离线环境执行。
-- MAS 服务端模板页面由 `mas-brand` 代理注入品牌样式并改写可见术语；品牌映射与 HTML 结构按 MAS `1.31.0` 固定，升级镜像时必须重新核对映射版本与夹具。`/account/*` React 应用中的 JS 文案不在改写范围内。
+- MAS 服务端模板页面与 `/account/*` React 页面由 `mas-brand` 的服务端转换与同源 DOM 脚本改写可见术语；品牌映射与 HTML 结构按 MAS `1.31.0` 固定，升级镜像时必须重新核对映射版本与夹具。JS 源码、`@localpart:server`、`/_matrix/*`、表单 action 与 href/src 不在改写范围内。
 - 视频依赖浏览器解码能力；不支持的编码显示“不支持此视频格式”。媒体下载整体保存为 Blob，大视频会占用较多内存；媒体下载依赖 Synapse 认证媒体端点，旧版服务器或未启用认证媒体时会显示加载错误。
 
 ## 请求体上限与媒体上传
