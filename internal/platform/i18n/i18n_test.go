@@ -21,8 +21,37 @@ func TestNegotiate(t *testing.T) {
 		{"de-DE", "zh-CN", "zh-CN", "zh-CN"},
 	}
 	for _, test := range cases {
-		if got := bundle.Negotiate(test.explicit, test.accept, test.fallback); got != test.want {
+		var preferences []string
+		if test.explicit != "" {
+			preferences = append(preferences, test.explicit)
+		}
+		if got := bundle.Negotiate(preferences, test.accept, test.fallback); got != test.want {
 			t.Fatalf("Negotiate(%q, %q, %q) = %q, want %q", test.explicit, test.accept, test.fallback, got, test.want)
+		}
+	}
+}
+
+func TestNegotiatePrecedence(t *testing.T) {
+	bundle, err := New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		preferences []string
+		accept      string
+		fallback    string
+		want        string
+	}{
+		{[]string{"en-US", "zh-CN"}, "zh-CN", "zh-CN", "en-US"},
+		{[]string{"de-DE", "en-US"}, "zh-CN", "zh-CN", "en-US"},
+		{[]string{"", "en-US", "zh-CN"}, "zh-CN", "zh-CN", "en-US"},
+		{[]string{"de-DE"}, "en-US", "zh-CN", "en-US"},
+		{[]string{"de-DE"}, "de-DE", "en-US", "en-US"},
+		{nil, "de-DE", "zh-CN", "zh-CN"},
+	}
+	for _, test := range cases {
+		if got := bundle.Negotiate(test.preferences, test.accept, test.fallback); got != test.want {
+			t.Fatalf("Negotiate(%v, %q, %q) = %q, want %q", test.preferences, test.accept, test.fallback, got, test.want)
 		}
 	}
 }
@@ -87,6 +116,48 @@ func TestCookieOverridesAcceptLanguage(t *testing.T) {
 	})
 	handler.Middleware(next).ServeHTTP(httptest.NewRecorder(), request)
 	if got != "zh-CN" {
+		t.Fatalf("locale = %q", got)
+	}
+}
+
+func TestSignedInPreferencesBeatAcceptLanguage(t *testing.T) {
+	bundle, err := New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := Handler{
+		Bundle: bundle, Default: "zh-CN", CookieName: CookieName,
+		Preferences: func(*http.Request) (string, string) { return "en-US", "zh-CN" },
+	}
+	request := httptest.NewRequest("GET", "/", nil)
+	request.Header.Set("Accept-Language", "zh-CN")
+	var got string
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = FromContext(r.Context()).Locale()
+	})
+	handler.Middleware(next).ServeHTTP(httptest.NewRecorder(), request)
+	if got != "en-US" {
+		t.Fatalf("locale = %q", got)
+	}
+}
+
+func TestTenantPreferenceBeatsAcceptLanguage(t *testing.T) {
+	bundle, err := New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := Handler{
+		Bundle: bundle, Default: "zh-CN", CookieName: CookieName,
+		Preferences: func(*http.Request) (string, string) { return "", "en-US" },
+	}
+	request := httptest.NewRequest("GET", "/", nil)
+	request.Header.Set("Accept-Language", "zh-CN")
+	var got string
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = FromContext(r.Context()).Locale()
+	})
+	handler.Middleware(next).ServeHTTP(httptest.NewRecorder(), request)
+	if got != "en-US" {
 		t.Fatalf("locale = %q", got)
 	}
 }

@@ -10,6 +10,12 @@
       <label class="field"><span>{{T "上传 Logo（支持 PNG、JPEG、WebP、GIF，自动缩放压缩）"}}</span><input type="file" name="logo" accept="image/png,image/jpeg,image/webp,image/gif" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
       {{if .LogoData}}<label class="inline"><input type="checkbox" name="remove_logo"> {{T "移除当前 Logo"}}</label>{{end}}
       <label class="field"><span>{{T "支持邮箱"}}</span><input name="support_email" type="email" value="{{.SupportEmail}}" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
+      <label class="field"><span>{{T "默认语言"}}</span>
+        <select name="locale" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}>
+          {{range .Locales}}<option value="{{.Code}}" {{if eq .Code $.TenantLocale}}selected{{end}}>{{.Name}}</option>{{end}}
+        </select>
+        <span class="muted">{{T "未登录页与未设置语言偏好的账号使用该语言。"}}</span>
+      </label>
       {{if .Allow "deployment.settings.write"}}<button class="btn primary" type="submit">{{T "保存品牌"}}</button>{{else}}<p class="muted">{{T "当前账号没有修改权限。"}}</p>{{end}}
     </form>
   </div>

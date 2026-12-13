@@ -98,10 +98,14 @@ func (b *Bundle) Supports(code string) bool {
 	return ok
 }
 
-// Negotiate chooses a supported locale from an explicit value, a cookie and Accept-Language.
-func (b *Bundle) Negotiate(explicit, acceptLanguage, fallback string) string {
-	if explicit != "" && b.Supports(explicit) {
-		return explicit
+// Negotiate chooses the first supported preference, then a signed-in preference supplied
+// through preferences (the account locale, then the tenant locale), then Accept-Language,
+// and finally the deployment fallback.
+func (b *Bundle) Negotiate(preferences []string, acceptLanguage, fallback string) string {
+	for _, candidate := range preferences {
+		if candidate != "" && b.Supports(candidate) {
+			return candidate
+		}
 	}
 	if acceptLanguage != "" {
 		if code := b.fromAcceptLanguage(acceptLanguage); code != "" {
@@ -283,6 +287,9 @@ type Handler struct {
 	Default      string
 	CookieName   string
 	CookieMaxAge int
+	// Preferences resolves signed-in language preferences in priority order: the
+	// account locale, then the tenant locale. Missing values must be empty.
+	Preferences func(*http.Request) (userLocale, tenantLocale string)
 }
 
 // Middleware localizes one request and redirects language switches to the clean URL.
@@ -298,13 +305,23 @@ func (h Handler) Middleware(next http.Handler) http.Handler {
 		if cookie != nil {
 			cookieValue = cookie.Value
 		}
-		locale := h.Bundle.Negotiate(explicit, r.Header.Get("Accept-Language"), h.Default)
-		if explicit == "" && cookieValue != "" && h.Bundle.Supports(cookieValue) {
-			locale = cookieValue
+		preferences := make([]string, 0, 4)
+		if explicit != "" {
+			preferences = append(preferences, explicit)
 		}
-		if locale == "" {
-			locale = DefaultLocale
+		if cookieValue != "" {
+			preferences = append(preferences, cookieValue)
 		}
+		if h.Preferences != nil {
+			userLocale, tenantLocale := h.Preferences(r)
+			if userLocale != "" {
+				preferences = append(preferences, userLocale)
+			}
+			if tenantLocale != "" {
+				preferences = append(preferences, tenantLocale)
+			}
+		}
+		locale := h.Bundle.Negotiate(preferences, r.Header.Get("Accept-Language"), h.Default)
 		if explicit != "" && h.Bundle.Supports(explicit) {
 			http.SetCookie(w, &http.Cookie{
 				Name: h.CookieName, Value: locale, Path: "/", MaxAge: h.cookieAge(),

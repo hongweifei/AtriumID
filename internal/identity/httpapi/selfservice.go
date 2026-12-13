@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"net/http"
+	"net/url"
 	"sort"
 	"strings"
 	"time"
@@ -57,32 +58,82 @@ func (s *Server) selfServicePage(w http.ResponseWriter, r *http.Request) {
 	}
 	localizer := i18n.FromContext(ctx)
 	data := selfServiceData{
-		Locale:          localizer.Locale(),
-		Title:           localizer.T("账号自助服务"),
-		Username:        user.Username,
-		DisplayName:     user.DisplayName,
-		Email:           user.Email,
-		TOTPEnabled:     hasTOTP,
-		RecoveryCodes:   remaining,
-		Passkeys:        credentials,
-		PasswordChanged: user.PasswordUpdatedAt,
+		Locale:           localizer.Locale(),
+		Title:            localizer.T("账号自助服务"),
+		Notice:           localizer.T(r.URL.Query().Get("notice")),
+		CSRF:             s.publicCSRF(w),
+		Username:         user.Username,
+		DisplayName:      user.DisplayName,
+		Email:            user.Email,
+		LocalePreference: user.Locale,
+		Locales:          s.supportedLocales(),
+		TOTPEnabled:      hasTOTP,
+		RecoveryCodes:    remaining,
+		Passkeys:         credentials,
+		PasswordChanged:  user.PasswordUpdatedAt,
 	}
 	s.console.Render(w, http.StatusOK, "selfservice", data)
 }
 
 type selfServiceData struct {
-	Locale          string
-	Title           string
-	Username        string
-	DisplayName     string
-	Email           string
-	TOTPEnabled     bool
-	RecoveryCodes   int
-	Passkeys        []store.WebAuthnCredential
-	PasswordChanged time.Time
+	Locale           string
+	Title            string
+	Notice           string
+	CSRF             string
+	Username         string
+	DisplayName      string
+	Email            string
+	LocalePreference string
+	Locales          []i18n.Locale
+	TOTPEnabled      bool
+	RecoveryCodes    int
+	Passkeys         []store.WebAuthnCredential
+	PasswordChanged  time.Time
 }
 
 func (d selfServiceData) LocaleCode() string { return d.Locale }
+
+func (s *Server) selfServiceLocale(w http.ResponseWriter, r *http.Request) {
+	session, ok := s.requireSession(w, r)
+	if !ok {
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		platform.WriteProblem(w, r, http.StatusBadRequest, "invalid_request", "表单无法解析")
+		return
+	}
+	if !s.verifyPublicCSRF(r, r.PostFormValue("csrf")) {
+		platform.WriteProblem(w, r, http.StatusForbidden, "invalid_request", "页面已过期，请重新打开。")
+		return
+	}
+	locale := strings.TrimSpace(r.PostFormValue("locale"))
+	if locale != "" && !s.i18n.Bundle.Supports(locale) {
+		platform.WriteProblem(w, r, http.StatusBadRequest, "invalid_request", "不支持的语言")
+		return
+	}
+	ctx := r.Context()
+	user, err := s.st.UserByID(ctx, session.UserID)
+	if err != nil {
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	now := s.now().UTC()
+	if err := s.st.InTx(ctx, func(tx *store.Store) error {
+		if err := tx.UpdateUserLocale(ctx, user.ID, locale, now); err != nil {
+			return err
+		}
+		return s.appendAudit(ctx, tx, r, auditInput{
+			TenantID: &user.TenantID, ActorType: "user", ActorID: user.ID.String(),
+			Action: "selfservice.locale.changed", TargetType: "user", TargetID: user.ID.String(),
+			Outcome: "success", Detail: map[string]any{"locale": locale},
+		})
+	}); err != nil {
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	s.setLocaleCookie(w, locale)
+	http.Redirect(w, r, "/self-service/?notice="+url.QueryEscape("语言偏好已保存"), http.StatusFound)
+}
 
 func (s *Server) selfServiceLoginHistory(w http.ResponseWriter, r *http.Request) {
 	session, ok := s.requireSession(w, r)

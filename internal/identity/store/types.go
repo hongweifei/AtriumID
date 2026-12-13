@@ -16,6 +16,7 @@ type Tenant struct {
 	BrandColor   string    `json:"brand_color"`
 	LogoData     string    `json:"logo_data"`
 	SupportEmail string    `json:"support_email"`
+	Locale       string    `json:"locale"`
 	CreatedAt    time.Time `json:"created_at"`
 	UpdatedAt    time.Time `json:"updated_at"`
 }
@@ -47,6 +48,7 @@ type User struct {
 	Username          string
 	Email             string
 	DisplayName       string
+	Locale            string
 	Status            string
 	PasswordHash      string
 	PasswordUpdatedAt time.Time
