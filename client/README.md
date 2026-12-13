@@ -35,7 +35,7 @@ npm run build
 
 - 邀请可直接接受或拒绝；拒绝后邀请从列表移除。
 - `m.image`、`m.audio`、`m.video` 与 `m.file` 通过认证媒体接口下载；加密附件（含视频）由官方 `EncryptedAttachment` / `Attachment` 解密后渲染，密文不会作为文本显示。图片内联、音频与视频提供浏览器播放控件，文件提供下载。
-- 视频使用 `<video controls playsinline preload="metadata">` 播放；浏览器无法解码或加载格式时会清除播放器并显示“不支持此视频格式”，不会留下损坏播放器。
+- 视频使用 `<video controls playsinline preload="metadata">` 播放；媒体获取失败显示“无法加载附件。”，解密失败显示“无法解密附件；可能缺少本设备密钥。”，只有浏览器编解码或容器错误显示“不支持此视频格式。”并清除播放器，不会留下损坏播放器。
 - 发送附件使用文件选择器，图片、音频、视频与其他文件都会按 MIME 归类；加密房间先由官方 `Attachment.encrypt` 加密后上传，上传中/成功/失败都在输入区就地显示。发送成功后刷新房间列表与时间线。
 - 附件上限为 **200 MiB**（209715200 字节），超限在读取文件内容或上传前拒绝。
 - “新建会话”支持名称、组织账号邀请与私密房间（创建时启用端到端加密），成功后刷新并打开新会话。
@@ -51,9 +51,11 @@ npm run build
 
 ## 部署限制
 
-- nginx `client_max_body_size` 为 `201m`，`setup.sh` 向 Synapse `homeserver.yaml` 写入 `max_upload_size: 209715200`；重新运行 setup 后生效。
-- Caddy 未配置请求体上限，上传大小由 nginx 与 Synapse 共同约束。
-- 浏览器实际可播放的编码取决于内核（常见为 MP4/H.264/AAC 与 WebM/VP8/VP9/Opus）；不支持时显示明确错误。
+- Caddy 站点块使用 `request_body { max_size 201MiB }`（210763776 字节），是整个 `https://<matrix 域名>` 站点的代理层请求体上限；超限时 Caddy 在转发前返回 413。
+- nginx `client_max_body_size 201m` 只约束发往 `client:8080` 的 `/app/*` 静态客户端请求；Matrix 媒体上传由 Caddy 直接转发到 Synapse，不经过该 nginx，因此该值不参与媒体上传判定。
+- Synapse `homeserver.yaml` 的 `max_upload_size: 209715200`（200 MiB）才是实际生效的 Matrix 媒体上传上限；超过时 Synapse 返回 `M_TOO_LARGE`。修改后需重新运行 `setup.sh` 生成配置并重建/重启 Synapse。
+- Caddy 的 `max_size` 由 go-humanize 解析：`MB` 是十进制（1 MB = 1000000 字节），`MiB` 才是二进制。必须写 `201MiB`；`201MB` 会得到 201000000 字节，低于 Synapse 的 200 MiB 上限，导致合法附件被 Caddy 误拒。`request_body` 需要 Caddy 2.10+（2.10 中标记为实验性），升级镜像前需确认支持。
+- 浏览器实际可播放的编码取决于内核（常见为 MP4/H.264/AAC 与 WebM/VP8/VP9/Opus）；编解码或容器不兼容时显示“不支持此视频格式。”，网络/解密失败仍分别显示加载或解密错误。
 
 ## 测试边界
 
