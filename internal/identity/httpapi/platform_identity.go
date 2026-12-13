@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -74,6 +75,160 @@ func parsePlatformIdentityStatus(raw string) (string, bool) {
 	default:
 		return "", false
 	}
+}
+
+// platformDirectoryActor identifies who mutated the directory. The management API passes
+// the authenticated principal; the console passes the signed-in operator.
+type platformDirectoryActor struct {
+	Type string
+	ID   string
+}
+
+func platformDirectoryActorFromRequest(r *http.Request) platformDirectoryActor {
+	return platformDirectoryActor{Type: actorType(r), ID: actorID(r)}
+}
+
+// normalizePlatformLinkSource applies the store's default so the audit detail records the
+// source that was actually persisted.
+func normalizePlatformLinkSource(source string) string {
+	source = strings.TrimSpace(source)
+	if source == "" {
+		return "manual"
+	}
+	return source
+}
+
+// Link target refusals shared by the management API and the console, so a missing tenant,
+// a mismatched tenant and an archived account produce identical semantics on both surfaces.
+var (
+	errPlatformLinkTenantMismatch = errors.New("server: platform link account belongs to another tenant")
+	errPlatformLinkUserArchived   = errors.New("server: archived account cannot link a platform identity")
+)
+
+func platformLinkTargetError(tenantID uuid.UUID, user *store.User) error {
+	if user.TenantID != tenantID {
+		return errPlatformLinkTenantMismatch
+	}
+	if user.Status == "archived" {
+		return errPlatformLinkUserArchived
+	}
+	return nil
+}
+
+// linkPlatformIdentityMember persists one link and records the audit entry and domain
+// event inside the caller's transaction. changed is false for an idempotent relink.
+func (s *Server) linkPlatformIdentityMember(ctx context.Context, r *http.Request, tx *store.Store, actor platformDirectoryActor, identityID, tenantID, userID uuid.UUID, source string, now time.Time) (bool, error) {
+	source = normalizePlatformLinkSource(source)
+	changed, err := tx.LinkPlatformIdentityMember(ctx, identityID, tenantID, userID, source, now)
+	if err != nil {
+		return false, err
+	}
+	if err := s.appendAudit(ctx, tx, r, auditInput{
+		ActorType: actor.Type, ActorID: actor.ID,
+		Action: "platform.identity.member.linked", TargetType: "platform_identity",
+		TargetID: identityID.String(), Outcome: "success",
+		Detail: map[string]any{
+			"tenant_id": tenantID, "user_id": userID,
+			"link_source": source, "changed": changed,
+		},
+	}); err != nil {
+		return false, err
+	}
+	if !changed {
+		return false, nil
+	}
+	if err := s.publish(tx, events.KindPlatformIdentityLinked, events.AggregatePlatformIdentity,
+		identityID, nil, events.PlatformIdentityLinked{
+			PlatformIdentityID: identityID, TenantID: tenantID,
+			UserID: userID, LinkSource: source,
+		}); err != nil {
+		return true, err
+	}
+	return true, nil
+}
+
+// unlinkPlatformIdentityMember removes one link and records the audit entry and domain
+// event inside the caller's transaction. removed is false when the link was already gone.
+func (s *Server) unlinkPlatformIdentityMember(ctx context.Context, r *http.Request, tx *store.Store, actor platformDirectoryActor, identityID, tenantID, userID uuid.UUID) (bool, error) {
+	removed, err := tx.UnlinkPlatformIdentityMember(ctx, identityID, tenantID, userID)
+	if err != nil {
+		return false, err
+	}
+	if !removed {
+		return false, nil
+	}
+	if err := s.appendAudit(ctx, tx, r, auditInput{
+		ActorType: actor.Type, ActorID: actor.ID,
+		Action: "platform.identity.member.unlinked", TargetType: "platform_identity",
+		TargetID: identityID.String(), Outcome: "success",
+		Detail: map[string]any{"tenant_id": tenantID, "user_id": userID},
+	}); err != nil {
+		return true, err
+	}
+	return true, s.publish(tx, events.KindPlatformIdentityUnlinked, events.AggregatePlatformIdentity,
+		identityID, nil, events.PlatformIdentityLinked{
+			PlatformIdentityID: identityID, TenantID: tenantID, UserID: userID,
+		})
+}
+
+// transitionPlatformIdentityStatus applies active/suspended and records the audit entry and
+// domain event inside the caller's transaction. changed is false when the state was equal.
+func (s *Server) transitionPlatformIdentityStatus(ctx context.Context, r *http.Request, tx *store.Store, actor platformDirectoryActor, identity *store.PlatformIdentity, status string, now time.Time) (bool, error) {
+	changed := identity.Status != status
+	if changed {
+		if err := tx.SetPlatformIdentityStatus(ctx, identity.ID, status, now); err != nil {
+			return false, err
+		}
+	}
+	if err := s.appendAudit(ctx, tx, r, auditInput{
+		ActorType: actor.Type, ActorID: actor.ID,
+		Action:     "platform.identity." + map[string]string{"active": "activated", "suspended": "suspended"}[status],
+		TargetType: "platform_identity", TargetID: identity.ID.String(), Outcome: "success",
+		Detail: map[string]any{"previous": identity.Status, "status": status, "changed": changed},
+	}); err != nil {
+		return changed, err
+	}
+	if !changed {
+		return false, nil
+	}
+	kind := events.KindPlatformIdentityActivated
+	if status == "suspended" {
+		kind = events.KindPlatformIdentitySuspended
+	}
+	if err := s.publish(tx, kind, events.AggregatePlatformIdentity, identity.ID, nil,
+		events.PlatformIdentityStatusChanged{
+			PlatformIdentityID: identity.ID, Status: status,
+			Previous: identity.Status, ActorID: actor.ID,
+		}); err != nil {
+		return true, err
+	}
+	return true, nil
+}
+
+// mergePlatformIdentities merges source into target and records the audit entry and domain
+// event inside the caller's transaction.
+func (s *Server) mergePlatformIdentities(ctx context.Context, r *http.Request, tx *store.Store, actor platformDirectoryActor, sourceID, targetID uuid.UUID, now time.Time) (store.PlatformIdentityMergeResult, error) {
+	merged, err := tx.MergePlatformIdentities(ctx, sourceID, targetID, now)
+	if err != nil {
+		return merged, err
+	}
+	if err := s.appendAudit(ctx, tx, r, auditInput{
+		ActorType: actor.Type, ActorID: actor.ID,
+		Action: "platform.identity.merged", TargetType: "platform_identity",
+		TargetID: targetID.String(), Outcome: "success",
+		Detail: map[string]any{
+			"source_id": sourceID, "moved_memberships": merged.MovedMembers,
+			"conflicts": merged.Conflicts, "canonical_email": merged.CanonicalEmail,
+		},
+	}); err != nil {
+		return merged, err
+	}
+	return merged, s.publish(tx, events.KindPlatformIdentityMerged, events.AggregatePlatformIdentity,
+		targetID, nil, events.PlatformIdentityMerged{
+			SourceID: sourceID, TargetID: targetID,
+			MovedMemberships: merged.MovedMembers, Conflicts: merged.Conflicts,
+			CanonicalEmail: merged.CanonicalEmail, ActorID: actor.ID,
+		})
 }
 
 func (s *Server) platformListIdentities(w http.ResponseWriter, r *http.Request) {
@@ -197,41 +352,22 @@ func (s *Server) platformLinkMembership(w http.ResponseWriter, r *http.Request) 
 		platform.InternalError(w, r, s.log, err)
 		return
 	}
-	if user.TenantID != request.TenantID {
+	err = platformLinkTargetError(request.TenantID, user)
+	if errors.Is(err, errPlatformLinkTenantMismatch) {
 		platform.WriteProblem(w, r, http.StatusBadRequest, "invalid_request", "账号不属于该租户")
 		return
 	}
-	if user.Status == "archived" {
+	if errors.Is(err, errPlatformLinkUserArchived) {
 		platform.WriteProblem(w, r, http.StatusConflict, "invalid_state", "已归档账号不能关联平台身份")
 		return
 	}
 	now := s.now().UTC()
+	actor := platformDirectoryActorFromRequest(r)
 	var linked bool
 	err = s.st.InTx(ctx, func(tx *store.Store) error {
-		changed, err := tx.LinkPlatformIdentityMember(ctx, identityID, request.TenantID, request.UserID, request.LinkSource, now)
-		if err != nil {
-			return err
-		}
+		changed, err := s.linkPlatformIdentityMember(ctx, r, tx, actor, identityID, request.TenantID, request.UserID, request.LinkSource, now)
 		linked = changed
-		if err := s.appendAudit(ctx, tx, r, auditInput{
-			ActorType: actorType(r), ActorID: actorID(r),
-			Action: "platform.identity.member.linked", TargetType: "platform_identity",
-			TargetID: identityID.String(), Outcome: "success",
-			Detail: map[string]any{
-				"tenant_id": request.TenantID, "user_id": request.UserID,
-				"link_source": request.LinkSource, "changed": changed,
-			},
-		}); err != nil {
-			return err
-		}
-		if !changed {
-			return nil
-		}
-		return s.publish(tx, events.KindPlatformIdentityLinked, events.AggregatePlatformIdentity,
-			identityID, nil, events.PlatformIdentityLinked{
-				PlatformIdentityID: identityID, TenantID: request.TenantID,
-				UserID: request.UserID, LinkSource: request.LinkSource,
-			})
+		return err
 	})
 	if err != nil {
 		if errors.Is(err, store.ErrPlatformIdentityMembershipConflict) {
@@ -274,28 +410,12 @@ func (s *Server) platformUnlinkMembership(w http.ResponseWriter, r *http.Request
 		return
 	}
 	ctx := r.Context()
+	actor := platformDirectoryActorFromRequest(r)
 	var removed bool
 	err := s.st.InTx(ctx, func(tx *store.Store) error {
-		changed, err := tx.UnlinkPlatformIdentityMember(ctx, identityID, tenantID, userID)
-		if err != nil {
-			return err
-		}
+		changed, err := s.unlinkPlatformIdentityMember(ctx, r, tx, actor, identityID, tenantID, userID)
 		removed = changed
-		if !changed {
-			return nil
-		}
-		if err := s.appendAudit(ctx, tx, r, auditInput{
-			ActorType: actorType(r), ActorID: actorID(r),
-			Action: "platform.identity.member.unlinked", TargetType: "platform_identity",
-			TargetID: identityID.String(), Outcome: "success",
-			Detail: map[string]any{"tenant_id": tenantID, "user_id": userID},
-		}); err != nil {
-			return err
-		}
-		return s.publish(tx, events.KindPlatformIdentityUnlinked, events.AggregatePlatformIdentity,
-			identityID, nil, events.PlatformIdentityLinked{
-				PlatformIdentityID: identityID, TenantID: tenantID, UserID: userID,
-			})
+		return err
 	})
 	if err != nil {
 		platform.InternalError(w, r, s.log, err)
@@ -340,33 +460,10 @@ func (s *Server) platformSetIdentityStatus(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	now := s.now().UTC()
-	changed := identity.Status != request.Status
+	actor := platformDirectoryActorFromRequest(r)
 	err = s.st.InTx(ctx, func(tx *store.Store) error {
-		if changed {
-			if err := tx.SetPlatformIdentityStatus(ctx, identityID, request.Status, now); err != nil {
-				return err
-			}
-		}
-		if err := s.appendAudit(ctx, tx, r, auditInput{
-			ActorType: actorType(r), ActorID: actorID(r),
-			Action:     "platform.identity." + map[string]string{"active": "activated", "suspended": "suspended"}[request.Status],
-			TargetType: "platform_identity", TargetID: identityID.String(), Outcome: "success",
-			Detail: map[string]any{"previous": identity.Status, "status": request.Status, "changed": changed},
-		}); err != nil {
-			return err
-		}
-		if !changed {
-			return nil
-		}
-		kind := events.KindPlatformIdentityActivated
-		if request.Status == "suspended" {
-			kind = events.KindPlatformIdentitySuspended
-		}
-		return s.publish(tx, kind, events.AggregatePlatformIdentity, identityID, nil,
-			events.PlatformIdentityStatusChanged{
-				PlatformIdentityID: identityID, Status: request.Status,
-				Previous: identity.Status, ActorID: actorID(r),
-			})
+		_, err := s.transitionPlatformIdentityStatus(ctx, r, tx, actor, identity, request.Status, now)
+		return err
 	})
 	if err != nil {
 		if errors.Is(err, store.ErrPlatformIdentityMerged) {
@@ -434,28 +531,10 @@ func (s *Server) platformMergeIdentities(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	now := s.now().UTC()
+	actor := platformDirectoryActorFromRequest(r)
 	err = s.st.InTx(ctx, func(tx *store.Store) error {
-		merged, err := tx.MergePlatformIdentities(ctx, request.SourceID, request.TargetID, now)
-		if err != nil {
-			return err
-		}
-		if err := s.appendAudit(ctx, tx, r, auditInput{
-			ActorType: actorType(r), ActorID: actorID(r),
-			Action: "platform.identity.merged", TargetType: "platform_identity",
-			TargetID: request.TargetID.String(), Outcome: "success",
-			Detail: map[string]any{
-				"source_id": request.SourceID, "moved_memberships": merged.MovedMembers,
-				"conflicts": merged.Conflicts, "canonical_email": merged.CanonicalEmail,
-			},
-		}); err != nil {
-			return err
-		}
-		return s.publish(tx, events.KindPlatformIdentityMerged, events.AggregatePlatformIdentity,
-			request.TargetID, nil, events.PlatformIdentityMerged{
-				SourceID: request.SourceID, TargetID: request.TargetID,
-				MovedMemberships: merged.MovedMembers, Conflicts: merged.Conflicts,
-				CanonicalEmail: merged.CanonicalEmail, ActorID: actorID(r),
-			})
+		_, err := s.mergePlatformIdentities(ctx, r, tx, actor, request.SourceID, request.TargetID, now)
+		return err
 	})
 	if err != nil {
 		switch {

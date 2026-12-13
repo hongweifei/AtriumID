@@ -165,7 +165,7 @@ func statusTone(status string) string {
 		return "success"
 	case "disabled", "archived", "failure", "error":
 		return "danger"
-	case "pending", "warning":
+	case "pending", "warning", "suspended":
 		return "warning"
 	default:
 		return "neutral"
@@ -179,6 +179,7 @@ func statusName(localizer *i18n.Localizer, value string) string {
 		"failure": "失败", "error": "错误", "denied": "拒绝",
 		"revoked": "已撤销", "created": "已创建", "provisioning": "开通中",
 		"failed": "失败", "running": "进行中", "cancelled": "已取消",
+		"suspended": "已暂停", "merged": "已合并",
 	}
 	if label, ok := labels[value]; ok {
 		return localizer.T(label)
@@ -301,6 +302,7 @@ func navIcon(key string) template.HTML {
 		"installation": `<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/>`,
 		"spaces":       `<path d="M4 5h16v14H4z"/><path d="M4 9h16M9 9v10"/>`,
 		"audit":        `<path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5M9 12h6M9 16h6"/>`,
+		"platform":     `<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/>`,
 	}
 	path, ok := icons[key]
 	if !ok {

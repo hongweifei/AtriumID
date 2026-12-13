@@ -157,6 +157,39 @@ func (s *Store) PlatformIdentityMemberships(ctx context.Context, identityID uuid
 	return out, rows.Err()
 }
 
+// PlatformIdentityMembershipCounts counts the accounts linked to each requested directory
+// row in one round trip. Identifiers without memberships are absent from the map.
+func (s *Store) PlatformIdentityMembershipCounts(ctx context.Context, identityIDs []uuid.UUID) (map[uuid.UUID]int, error) {
+	counts := make(map[uuid.UUID]int, len(identityIDs))
+	if len(identityIDs) == 0 {
+		return counts, nil
+	}
+	placeholders := make([]string, len(identityIDs))
+	args := make([]any, len(identityIDs))
+	for index, identityID := range identityIDs {
+		placeholders[index] = fmt.Sprintf("$%d", index+1)
+		args[index] = identityID
+	}
+	rows, err := s.q().Query(ctx,
+		`SELECT platform_identity_id, count(*)
+		   FROM platform_identity_member
+		  WHERE platform_identity_id IN (`+strings.Join(placeholders, ",")+`)
+		  GROUP BY platform_identity_id`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("store: count platform identity memberships: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var identityID uuid.UUID
+		var count int
+		if err := rows.Scan(&identityID, &count); err != nil {
+			return nil, err
+		}
+		counts[identityID] = count
+	}
+	return counts, rows.Err()
+}
+
 // PlatformIdentityMembership resolves one enriched membership.
 func (s *Store) PlatformIdentityMembership(ctx context.Context, identityID, tenantID, userID uuid.UUID) (*PlatformIdentityMember, error) {
 	return scanPlatformIdentityMember(s.q().QueryRow(ctx,
