@@ -169,6 +169,8 @@ func runMigrate(ctx context.Context, st *store.Store, args []string, log *slog.L
 	jsonOutput := flags.Bool("json", false, "以 JSON 输出 status")
 	requireCurrent := flags.Bool("require-current", false, "status 发现待应用、校验不一致或版本高于二进制时返回错误")
 	requireConsistent := flags.Bool("require-consistent", false, "status 发现校验不一致或版本高于二进制时返回错误")
+	baselineVersion := flags.String("version", "", "baseline 要记录的精确迁移版本（如 0003_seed.sql）")
+	baselineYes := flags.Bool("yes", false, "确认写入迁移基线")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -209,8 +211,22 @@ func runMigrate(ctx context.Context, st *store.Store, args []string, log *slog.L
 			return errors.New("identityd migrate: 数据库迁移与当前二进制不一致")
 		}
 		return nil
+	case "baseline":
+		if strings.TrimSpace(*baselineVersion) == "" {
+			return errors.New("identityd migrate: baseline 需要 --version <已发布迁移文件名>")
+		}
+		if !*baselineYes {
+			return errors.New("identityd migrate: baseline 会写入 schema_migration，追加 --yes 确认")
+		}
+		result, err := st.MigrateBaseline(ctx, migrations.FS, *baselineVersion)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("迁移基线已写入：%s（记录 %d 项，当前版本 %s）\n", result.Version, len(result.Applied), result.CurrentVersion)
+		fmt.Println("下一步：运行 identityd migrate up，继续应用该版本之后的迁移。")
+		return nil
 	default:
-		return fmt.Errorf("identityd migrate: 未知操作 %q（支持 up、status）", action)
+		return fmt.Errorf("identityd migrate: 未知操作 %q（支持 up、status、baseline）", action)
 	}
 }
 

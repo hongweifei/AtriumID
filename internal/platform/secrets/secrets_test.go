@@ -2,11 +2,14 @@ package secrets
 
 import (
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 // TestSecretsCommandHelper is a subprocess target, not an ordinary test. The command
@@ -157,5 +160,122 @@ func TestSplitCommandPreservesWindowsPaths(t *testing.T) {
 	}
 	if len(args) != 4 || args[0] != `C:\Program Files\kms.exe` || args[3] != "a b" {
 		t.Fatalf("args = %#v", args)
+	}
+}
+
+func TestVaultProviderDefaultsMountAndPath(t *testing.T) {
+	var gotPath, gotToken, gotNamespace string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		gotToken = r.Header.Get("X-Vault-Token")
+		gotNamespace = r.Header.Get("X-Vault-Namespace")
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"data":{"data":{"ATRIUM_FIELD_KEY":"vault-field-key","matrix_as_token":"vault-as"}},"metadata":{"version":1}}`)
+	}))
+	defer server.Close()
+	resolver, err := New(Options{Provider: Vault, VaultAddress: server.URL, VaultToken: "vault-token-value", VaultTimeout: 2 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotPath != "/v1/secret/data/atrium" {
+		t.Fatalf("path = %q", gotPath)
+	}
+	if gotToken != "vault-token-value" || gotNamespace != "" {
+		t.Fatalf("headers token=%q namespace=%q", gotToken, gotNamespace)
+	}
+	if got := resolver.Get(FieldKey); got != "vault-field-key" {
+		t.Fatalf("field key = %q", got)
+	}
+	if got := resolver.Get(MatrixASToken); got != "vault-as" {
+		t.Fatalf("matrix token = %q", got)
+	}
+}
+
+func TestVaultProviderNamespaceAndPath(t *testing.T) {
+	var gotPath, gotNamespace string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		gotNamespace = r.Header.Get("X-Vault-Namespace")
+		fmt.Fprint(w, `{"data":{"data":{"ATRIUM_JML_SECRET":"jml"}}}`)
+	}))
+	defer server.Close()
+	resolver, err := New(Options{
+		Provider: Vault, VaultAddress: server.URL, VaultToken: "token",
+		VaultMount: "kv", VaultPath: "team/atrium", VaultNamespace: "team-a",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotPath != "/v1/kv/data/team/atrium" || gotNamespace != "team-a" {
+		t.Fatalf("path=%q namespace=%q", gotPath, gotNamespace)
+	}
+	if got := resolver.Get(JMLSecret); got != "jml" {
+		t.Fatalf("jml = %q", got)
+	}
+}
+
+func TestVaultProviderForbiddenDoesNotLeakBodyToken(t *testing.T) {
+	const token = "vault-token-that-must-not-appear"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		fmt.Fprint(w, `{"errors":["ATRIUM_FIELD_KEY=leaked-secret"]}`)
+	}))
+	defer server.Close()
+	_, err := New(Options{Provider: Vault, VaultAddress: server.URL, VaultToken: token})
+	if err == nil {
+		t.Fatal("403 response accepted")
+	}
+	if !strings.Contains(err.Error(), "403") {
+		t.Fatalf("error = %v", err)
+	}
+	if strings.Contains(err.Error(), token) || strings.Contains(err.Error(), "leaked-secret") {
+		t.Fatalf("error leaks secret: %v", err)
+	}
+}
+
+func TestVaultProviderTimeout(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(150 * time.Millisecond)
+		fmt.Fprint(w, `{"data":{"data":{}}}`)
+	}))
+	defer server.Close()
+	_, err := New(Options{Provider: Vault, VaultAddress: server.URL, VaultToken: "token", VaultTimeout: 25 * time.Millisecond})
+	if err == nil {
+		t.Fatal("timeout accepted")
+	}
+}
+
+func TestVaultProviderMalformedPayload(t *testing.T) {
+	for _, body := range []string{
+		`{"data":`,
+		`{"data":{"metadata":{}}}`,
+		`{"data":{"data":{"ATRIUM_FIELD_KEY":42}}}`,
+		`{"data":{"data":{"ATRIUM_FIELD_KEY":null}}}`,
+	} {
+		t.Run(body, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				fmt.Fprint(w, body)
+			}))
+			defer server.Close()
+			if _, err := New(Options{Provider: Vault, VaultAddress: server.URL, VaultToken: "token"}); err == nil {
+				t.Fatal("malformed payload accepted")
+			}
+		})
+	}
+}
+
+func TestVaultProviderRejectsInvalidConfiguration(t *testing.T) {
+	cases := []Options{
+		{Provider: Vault, VaultToken: "token"},
+		{Provider: Vault, VaultAddress: "ftp://vault.example", VaultToken: "token"},
+		{Provider: Vault, VaultAddress: "https://vault.example", VaultToken: "token", VaultMount: "a/b"},
+		{Provider: Vault, VaultAddress: "https://vault.example", VaultToken: "token", VaultPath: "a/../b"},
+		{Provider: Vault, VaultAddress: "https://vault.example"},
+		{Provider: Vault, VaultAddress: "https://vault.example", VaultToken: "bad\nnewline"},
+	}
+	for _, opts := range cases {
+		if _, err := New(opts); err == nil {
+			t.Fatalf("invalid options accepted: %+v", opts)
+		}
 	}
 }

@@ -36,8 +36,26 @@
 | `env` | 默认 | 只读取进程环境变量 |
 | `file` | `ATRIUM_SECRETS_FILE=/path` | 读取 `KEY=VALUE` 行或 JSON 对象；同名值覆盖环境变量 |
 | `command` | `ATRIUM_SECRETS_COMMAND='...'` | 执行外部程序，解析其标准输出的 `KEY=VALUE` 行或 JSON 对象；非零退出、超时或格式错误时拒绝启动 |
+| `vault` | `ATRIUM_VAULT_ADDRESS`、`ATRIUM_VAULT_TOKEN` | 原生读取 HashiCorp Vault KV v2 的 `data.data`；非 200、超时或格式错误时拒绝启动 |
 
-`file`/`command` 是覆盖层：未提供的键仍回落到环境变量，因此可以只迁移一部分密钥。文件或命令中显式写空值会清除该键。`ATRIUM_SECRETS_COMMAND_TIMEOUT` 默认 15 秒；`ATRIUM_SECRETS_STRICT_PERMISSIONS=true` 会拒绝权限宽于 0600 的密钥文件（Docker secret 通常以 0444 挂载，此时保持默认 false）。
+`file`/`command`/`vault` 是覆盖层：未提供的键仍回落到环境变量，因此可以只迁移一部分密钥。文件或命令中显式写空值会清除该键。`ATRIUM_SECRETS_COMMAND_TIMEOUT` 默认 15 秒；`ATRIUM_SECRETS_STRICT_PERMISSIONS=true` 会拒绝权限宽于 0600 的密钥文件（Docker secret 通常以 0444 挂载，此时保持默认 false）。
+
+### Vault KV v2
+
+`provider=vault` 在启动时请求：
+
+```text
+GET <ATRIUM_VAULT_ADDRESS>/v1/<ATRIUM_VAULT_MOUNT>/data/<ATRIUM_VAULT_PATH>
+X-Vault-Token: <ATRIUM_VAULT_TOKEN>
+X-Vault-Namespace: <ATRIUM_VAULT_NAMESPACE>   # 仅非空时发送
+```
+
+- `ATRIUM_VAULT_MOUNT` 默认 `secret`，`ATRIUM_VAULT_PATH` 默认 `atrium`，`ATRIUM_VAULT_TIMEOUT` 默认 10 秒。
+- 只读取 KV v2 响应的 `data.data`，值的名称可用 `ATRIUM_FIELD_KEY` 或 `field_key`，统一归一化为逻辑键。
+- 地址必须是 `http(s)` 且不能携带用户信息、查询参数或 fragment；mount/path 会被校验并逐段转义，不能改变请求主机。
+- 不跟随重定向；非 200、超时、非字符串值、缺失 `data.data` 或名称非法均使服务拒绝启动。响应正文和令牌不会写入日志或错误消息。
+- `ATRIUM_VAULT_TOKEN` 留空时回退到常规 `VAULT_TOKEN`，地址留空时回退到 `VAULT_ADDR`，命名空间留空时回退到 `VAULT_NAMESPACE`。
+- Vault 的 AppRole、Kubernetes 或云 IAM 登录应由 Vault Agent 或部署方完成并写入令牌环境；Atrium 不保存 Vault 登录凭据，也不会自动续期。
 
 文件示例（建议 0600）：
 
@@ -48,14 +66,25 @@ ATRIUM_JML_SECRET=...
 ATRIUM_SMTP_PASSWORD=...
 ```
 
-命令示例（凭据由云厂商 SDK/实例角色提供，Atrium 不保存云凭据）：
+Vault 示例：
+
+```bash
+ATRIUM_SECRETS_PROVIDER=vault
+ATRIUM_VAULT_ADDRESS=https://vault.example.com:8200
+ATRIUM_VAULT_TOKEN=...            # 由部署方注入，禁止提交
+ATRIUM_VAULT_MOUNT=secret
+ATRIUM_VAULT_PATH=atrium
+# ATRIUM_VAULT_NAMESPACE=team-a
+```
+
+命令示例（AWS/GCP 等云凭据由云厂商 SDK/实例角色提供，Atrium 不保存云凭据）：
 
 ```bash
 ATRIUM_SECRETS_PROVIDER=command
 ATRIUM_SECRETS_COMMAND='aws secretsmanager get-secret-value --secret-id atrium/prod --query SecretString --output text'
 ```
 
-该命令的 `SecretString` 是包含 `ATRIUM_FIELD_KEY` 等键的 JSON 对象，可直接解析。Vault、GCP Secret Manager 或本地 KMS 代理若输出层级结构，需要一个只输出扁平 `KEY=VALUE`/JSON 的包装程序。命令在服务启动时执行一次，环境变量按原样继承。
+该命令的 `SecretString` 是包含 `ATRIUM_FIELD_KEY` 等键的 JSON 对象，可直接解析。GCP Secret Manager 或层级化的本地 KMS 代理若输出层级结构，需要一个只输出扁平 `KEY=VALUE`/JSON 的包装程序。命令在服务启动时执行一次，环境变量按原样继承。
 
 可由提供者解析的键：`ATRIUM_DATABASE_URL`、`ATRIUM_ADMIN_TOKEN_SHA256`、`ATRIUM_METRICS_TOKEN_SHA256`、`ATRIUM_FIELD_KEY`、`ATRIUM_SIGNING_KEY_DIR`、`ATRIUM_SIGNING_KEY_FILE`、`ATRIUM_SMTP_USERNAME`、`ATRIUM_SMTP_PASSWORD`、`ATRIUM_JML_SECRET`、`ATRIUM_MATRIX_AS_TOKEN`、`ATRIUM_MATRIX_HS_TOKEN`、`ATRIUM_MATRIX_ADMIN_TOKEN`、`ATRIUM_UPSTREAM_CLIENT_SECRET`、`ATRIUM_GITHUB_CLIENT_SECRET`、`ATRIUM_QQ_APP_KEY`、`ATRIUM_WECHAT_APP_SECRET`、`ATRIUM_ALERT_WEBHOOK_SECRET`。其余配置仍是普通环境变量。
 
@@ -192,6 +221,37 @@ curl -H "Authorization: Bearer $ATRIUM_METRICS_TOKEN" https://id.example.com/met
 | Docker Compose | `backup.sh` | `restore.sh <目录> [--yes] [--no-start]` | `docker compose down` 后按需删除卷 |
 
 原生备份包含 `etc/atrium` 与 `var/lib/atrium`，Windows 包含 `ProgramData\Atrium`；恢复脚本会重建 ACL/属主并重启服务。实际演练至少每季度一次。
+
+## 迁移基线（旧版数据库）
+
+早期部署可能已有账号、审计与归档表，却没有 `schema_migration` 表。直接运行 `migrate` 会把所有迁移重新执行并因对象已存在而失败。先建立基线，再正常前向迁移：
+
+```bash
+# 1. 快照并停止服务（升级脚本或 backup.sh）
+./upgrade.sh snapshot
+docker compose --env-file atrium.env -f compose.yaml -f compose.postgres.yaml stop identityd syncsd
+
+# 2. 确认 schema_migration 不存在或为空
+docker compose ... run --rm identityd /usr/local/bin/identityd migrate status
+
+# 3. 选择与现有库结构完全一致的、已发布的迁移文件名
+docker compose ... run --rm identityd /usr/local/bin/identityd migrate baseline \
+  --version 0003_seed.sql --yes
+
+# 4. 复核并继续
+docker compose ... run --rm identityd /usr/local/bin/identityd migrate status
+docker compose ... run --rm identityd /usr/local/bin/identityd migrate up
+docker compose ... run --rm identityd /usr/local/bin/identityd migrate status --require-current
+```
+
+`baseline` 的安全条件：
+
+- `schema_migration` 必须不存在或为空；已有任何版本记录时拒绝执行。
+- `--version` 必须是当前二进制内嵌的精确文件名，例如 `0003_seed.sql`，不能只写 `0003`。
+- 从迁移 SQL 中解析并核验该版本之前创建的全部表、`ALTER TABLE ... ADD COLUMN` 列；同时核验后续迁移的表/列尚不存在。缺失或“未来对象已存在”都视为歧义并拒绝。
+- `--yes` 是显式确认；命令只写入 `schema_migration` 行和对应 SQL 的 SHA-256，不执行 DDL、不修改业务表。
+- 基线无法证明种子 INSERT（权限、角色等）已经执行。操作员必须依据旧版发布记录或结构对比选择版本；不确定时先恢复快照，不要猜测更晚的版本。
+- 写入后由普通 `identityd migrate up` 继续应用后续迁移；也可由服务启动时的自动迁移继续。
 
 ## 升级与回滚
 
