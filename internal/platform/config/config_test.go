@@ -131,3 +131,40 @@ func TestAuthorizationClaimsMode(t *testing.T) {
 		t.Fatal("invalid claims mode accepted")
 	}
 }
+
+func TestValidateSyncReplayBatchLimit(t *testing.T) {
+	for _, limit := range []int{1, 100, 1000} {
+		if err := validateSyncReplayBatchLimit(limit); err != nil {
+			t.Fatalf("limit %d rejected: %v", limit, err)
+		}
+	}
+	for _, limit := range []int{-1, 0, 1001} {
+		if err := validateSyncReplayBatchLimit(limit); err == nil {
+			t.Fatalf("limit %d accepted", limit)
+		}
+	}
+}
+
+func TestLoadRejectsInvalidReplayBatchLimit(t *testing.T) {
+	setMinimalConfigEnv(t)
+	t.Setenv("ATRIUM_SYNC_REPLAY_BATCH_LIMIT", "1001")
+	if _, err := Load(); err == nil {
+		t.Fatal("invalid replay batch limit accepted")
+	}
+	t.Setenv("ATRIUM_SYNC_REPLAY_BATCH_LIMIT", "250")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Sync.ReplayBatchLimit != 250 {
+		t.Fatalf("limit = %d", cfg.Sync.ReplayBatchLimit)
+	}
+	t.Setenv("ATRIUM_SYNC_REPLAY_BATCH_LIMIT", "")
+	cfg, err = Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Sync.ReplayBatchLimit != 100 {
+		t.Fatalf("default limit = %d", cfg.Sync.ReplayBatchLimit)
+	}
+}
