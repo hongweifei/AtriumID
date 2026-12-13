@@ -145,21 +145,7 @@ func (s *Server) platformGetIdentity(w http.ResponseWriter, r *http.Request) {
 		platform.InternalError(w, r, s.log, err)
 		return
 	}
-	memberships, err := s.st.PlatformIdentityMemberships(r.Context(), identityID)
-	if err != nil {
-		platform.InternalError(w, r, s.log, err)
-		return
-	}
-	platform.WriteJSON(w, http.StatusOK, map[string]any{
-		"id":            identity.ID,
-		"primary_email": identity.PrimaryEmail,
-		"display_name":  identity.DisplayName,
-		"status":        identity.Status,
-		"merged_into":   identity.MergedInto,
-		"created_at":    identity.CreatedAt,
-		"updated_at":    identity.UpdatedAt,
-		"memberships":   memberships,
-	})
+	platform.WriteJSON(w, http.StatusOK, identity)
 }
 
 func (s *Server) platformListMemberships(w http.ResponseWriter, r *http.Request) {

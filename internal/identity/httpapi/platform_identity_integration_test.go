@@ -211,18 +211,17 @@ func TestPlatformIdentityAPIAuthorizationAndAudit(t *testing.T) {
 	}
 	recorder = httptest.NewRecorder()
 	server.platformGetIdentity(recorder, platformTestRequest(http.MethodGet, "/platform/v1/identities/"+identity.ID.String(), "", map[string]string{"identityID": identity.ID.String()}, platformUserPrincipal(platformAdmin)))
-	var detail struct {
-		store.PlatformIdentity
-		Memberships []store.PlatformIdentityMember `json:"memberships"`
-	}
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("detail status = %d: %s", recorder.Code, recorder.Body.String())
 	}
+	if strings.Contains(recorder.Body.String(), `"memberships"`) {
+		t.Fatalf("detail leaked memberships: %s", recorder.Body.String())
+	}
+	var detail store.PlatformIdentity
 	if err := json.Unmarshal(recorder.Body.Bytes(), &detail); err != nil {
 		t.Fatalf("detail body: %v", err)
 	}
-	if detail.ID != identity.ID || len(detail.Memberships) != 2 || detail.Memberships[0].TenantSlug == "" ||
-		detail.Memberships[0].Username == "" || detail.Memberships[0].UserStatus == "" {
+	if detail.ID != identity.ID || detail.PrimaryEmail != identity.PrimaryEmail || detail.Status != identity.Status {
 		t.Fatalf("detail = %+v", detail)
 	}
 	recorder = httptest.NewRecorder()
