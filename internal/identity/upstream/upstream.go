@@ -118,6 +118,21 @@ func (p *oidcProvider) Exchange(ctx context.Context, code, verifier, nonce strin
 
 type githubProvider struct {
 	clientID, secret, redirect, label string
+	tokenURL, apiURL                  string
+}
+
+func (p *githubProvider) tokenEndpoint() string {
+	if p.tokenURL != "" {
+		return p.tokenURL
+	}
+	return "https://github.com/login/oauth/access_token"
+}
+
+func (p *githubProvider) apiBase() string {
+	if p.apiURL != "" {
+		return strings.TrimRight(p.apiURL, "/")
+	}
+	return "https://api.github.com"
 }
 
 func (p *githubProvider) ID() string    { return "github" }
@@ -133,7 +148,7 @@ func (p *githubProvider) Exchange(ctx context.Context, code, _, _ string) (Ident
 		AccessToken string `json:"access_token"`
 	}
 	form := url.Values{"client_id": {p.clientID}, "client_secret": {p.secret}, "code": {code}, "redirect_uri": {p.redirect}}
-	if err := postJSON(ctx, "https://github.com/login/oauth/access_token", form, &token); err != nil {
+	if err := postJSON(ctx, p.tokenEndpoint(), form, &token); err != nil {
 		return Identity{}, err
 	}
 	if token.AccessToken == "" {
@@ -145,7 +160,7 @@ func (p *githubProvider) Exchange(ctx context.Context, code, _, _ string) (Ident
 		Name  string `json:"name"`
 		Email string `json:"email"`
 	}
-	if err := getJSON(ctx, "https://api.github.com/user", token.AccessToken, &user); err != nil {
+	if err := getJSON(ctx, p.apiBase()+"/user", token.AccessToken, &user); err != nil {
 		return Identity{}, err
 	}
 	email := user.Email
@@ -155,7 +170,7 @@ func (p *githubProvider) Exchange(ctx context.Context, code, _, _ string) (Ident
 		Primary  bool   `json:"primary"`
 		Verified bool   `json:"verified"`
 	}
-	if err := getJSON(ctx, "https://api.github.com/user/emails", token.AccessToken, &emails); err == nil {
+	if err := getJSON(ctx, p.apiBase()+"/user/emails", token.AccessToken, &emails); err == nil {
 		for _, item := range emails {
 			if item.Primary && item.Verified {
 				email, verified = item.Email, true
@@ -168,6 +183,14 @@ func (p *githubProvider) Exchange(ctx context.Context, code, _, _ string) (Ident
 
 type qqProvider struct {
 	appID, appKey, redirect, label string
+	graphURL                       string
+}
+
+func (p *qqProvider) graphBase() string {
+	if p.graphURL != "" {
+		return strings.TrimRight(p.graphURL, "/")
+	}
+	return "https://graph.qq.com"
 }
 
 func (p *qqProvider) ID() string    { return "qq" }
@@ -187,13 +210,13 @@ func (p *qqProvider) Exchange(ctx context.Context, code, _, _ string) (Identity,
 	var token struct {
 		AccessToken string `json:"access_token"`
 	}
-	if err := getJSON(ctx, "https://graph.qq.com/oauth2.0/token?"+query.Encode(), "", &token); err != nil {
+	if err := getJSON(ctx, p.graphBase()+"/oauth2.0/token?"+query.Encode(), "", &token); err != nil {
 		return Identity{}, err
 	}
 	if token.AccessToken == "" {
 		return Identity{}, fmt.Errorf("qq: 没有返回访问令牌")
 	}
-	openid, err := qqOpenID(ctx, token.AccessToken)
+	openid, err := qqOpenID(ctx, p.graphBase(), token.AccessToken)
 	if err != nil {
 		return Identity{}, err
 	}
@@ -202,7 +225,7 @@ func (p *qqProvider) Exchange(ctx context.Context, code, _, _ string) (Identity,
 		Ret      int    `json:"ret"`
 		Nickname string `json:"nickname"`
 	}
-	if err := getJSON(ctx, "https://graph.qq.com/user/get_user_info?"+infoQuery.Encode(), "", &info); err != nil {
+	if err := getJSON(ctx, p.graphBase()+"/user/get_user_info?"+infoQuery.Encode(), "", &info); err != nil {
 		return Identity{}, err
 	}
 	if info.Ret != 0 {
@@ -211,8 +234,8 @@ func (p *qqProvider) Exchange(ctx context.Context, code, _, _ string) (Identity,
 	return Identity{Provider: p.ID(), Subject: openid, Name: info.Nickname, Username: info.Nickname}, nil
 }
 
-func qqOpenID(ctx context.Context, token string) (string, error) {
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://graph.qq.com/oauth2.0/me?access_token="+url.QueryEscape(token)+"&fmt=json", nil)
+func qqOpenID(ctx context.Context, base, token string) (string, error) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/oauth2.0/me?access_token="+url.QueryEscape(token)+"&fmt=json", nil)
 	if err != nil {
 		return "", err
 	}
@@ -235,6 +258,14 @@ func qqOpenID(ctx context.Context, token string) (string, error) {
 
 type wechatProvider struct {
 	appID, secret, redirect, label string
+	apiURL                         string
+}
+
+func (p *wechatProvider) apiBase() string {
+	if p.apiURL != "" {
+		return strings.TrimRight(p.apiURL, "/")
+	}
+	return "https://api.weixin.qq.com"
 }
 
 func (p *wechatProvider) ID() string    { return "wechat" }
@@ -252,7 +283,7 @@ func (p *wechatProvider) Exchange(ctx context.Context, code, _, _ string) (Ident
 		AccessToken string `json:"access_token"`
 		OpenID      string `json:"openid"`
 	}
-	if err := getJSON(ctx, "https://api.weixin.qq.com/sns/oauth2/access_token?"+query.Encode(), "", &token); err != nil {
+	if err := getJSON(ctx, p.apiBase()+"/sns/oauth2/access_token?"+query.Encode(), "", &token); err != nil {
 		return Identity{}, err
 	}
 	if token.AccessToken == "" || token.OpenID == "" {
@@ -263,7 +294,7 @@ func (p *wechatProvider) Exchange(ctx context.Context, code, _, _ string) (Ident
 		Nickname string `json:"nickname"`
 		UnionID  string `json:"unionid"`
 	}
-	if err := getJSON(ctx, "https://api.weixin.qq.com/sns/userinfo?"+infoQuery.Encode(), "", &info); err != nil {
+	if err := getJSON(ctx, p.apiBase()+"/sns/userinfo?"+infoQuery.Encode(), "", &info); err != nil {
 		return Identity{}, err
 	}
 	subject := info.UnionID

@@ -228,6 +228,16 @@ curl -H "Authorization: Bearer $ATRIUM_METRICS_TOKEN" https://id.example.com/met
 
 原生备份包含 `etc/atrium` 与 `var/lib/atrium`，Windows 包含 `ProgramData\Atrium`；恢复脚本会重建 ACL/属主并重启服务。实际演练至少每季度一次。
 
+## 迁移 0019 预检（跨租户社交身份）
+
+`0019_upstream_identity_tenant.sql` 需要把每条 `upstream_identity` 记录映射到其本地账号所属租户。升级前可单独运行：
+
+```bash
+docker compose ... run --rm identityd /usr/local/bin/identityd migrate preflight
+```
+
+`migrate up`（包括服务启动时的自动迁移）在应用 0019 前自动执行同一检查；`migrate baseline` 也会先检查。若存在 `user_id` 已无对应账号或账号租户无效的记录，迁移会中止并输出总数以及每条 `provider`、`subject`、`user_id`，不会擅自推测租户。请先恢复相关账号/租户或删除无效绑定，再重试。检查通过时输出 `upstream_identity 预检通过`；该预检不改变任何迁移记录或业务数据。
+
 ## 迁移基线（旧版数据库）
 
 早期部署可能已有账号、审计与归档表，却没有 `schema_migration` 表。直接运行 `migrate` 会把所有迁移重新执行并因对象已存在而失败。先建立基线，再正常前向迁移：

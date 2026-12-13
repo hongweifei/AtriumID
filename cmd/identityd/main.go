@@ -190,6 +190,12 @@ func runMigrate(ctx context.Context, st *store.Store, args []string, log *slog.L
 		}
 		log.Info("migrations applied")
 		return nil
+	case "preflight":
+		if err := upstreamIdentityPreflight(ctx, st); err != nil {
+			return err
+		}
+		fmt.Println("upstream_identity 预检通过：所有外部身份都能映射到有效租户。")
+		return nil
 	case "status":
 		status, err := st.MigrationStatus(ctx, migrations.FS)
 		if err != nil {
@@ -218,6 +224,9 @@ func runMigrate(ctx context.Context, st *store.Store, args []string, log *slog.L
 		if !*baselineYes {
 			return errors.New("identityd migrate: baseline 会写入 schema_migration，追加 --yes 确认")
 		}
+		if err := upstreamIdentityPreflight(ctx, st); err != nil {
+			return err
+		}
 		result, err := st.MigrateBaseline(ctx, migrations.FS, *baselineVersion)
 		if err != nil {
 			return err
@@ -226,8 +235,21 @@ func runMigrate(ctx context.Context, st *store.Store, args []string, log *slog.L
 		fmt.Println("下一步：运行 identityd migrate up，继续应用该版本之后的迁移。")
 		return nil
 	default:
-		return fmt.Errorf("identityd migrate: 未知操作 %q（支持 up、status、baseline）", action)
+		return fmt.Errorf("identityd migrate: 未知操作 %q（支持 up、status、preflight、baseline）", action)
 	}
+}
+
+// upstreamIdentityPreflight blocks the tenant-scoped upstream migration when legacy
+// bindings cannot be mapped to a tenant. It never guesses a tenant.
+func upstreamIdentityPreflight(ctx context.Context, st *store.Store) error {
+	orphans, err := st.UpstreamIdentityPreflight(ctx)
+	if err != nil {
+		return err
+	}
+	if len(orphans) == 0 {
+		return nil
+	}
+	return fmt.Errorf("identityd migrate: %w", store.UpstreamIdentityOrphanError(orphans))
 }
 
 func printMigrationStatus(status store.MigrationStatus) {

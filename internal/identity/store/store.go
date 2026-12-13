@@ -235,6 +235,15 @@ func (s *Store) Migrate(ctx context.Context, migrations fs.FS) error {
 		if err != nil {
 			return fmt.Errorf("store: read %s: %w", name, err)
 		}
+		if name == "0019_upstream_identity_tenant.sql" {
+			orphans, err := upstreamIdentityPreflight(ctx, conn)
+			if err != nil {
+				return fmt.Errorf("store: preflight %s: %w", name, err)
+			}
+			if len(orphans) > 0 {
+				return fmt.Errorf("store: apply %s: %w", name, UpstreamIdentityOrphanError(orphans))
+			}
+		}
 		reader := conn.Conn().PgConn().Exec(ctx, "BEGIN;\n"+string(body)+"\nCOMMIT;")
 		if _, err := reader.ReadAll(); err != nil {
 			_, _ = conn.Conn().PgConn().Exec(ctx, "ROLLBACK").ReadAll()
