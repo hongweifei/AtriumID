@@ -7,6 +7,12 @@ BACKUP="${1:-}"
 CONFIRM="${2:-}"
 [ -n "$BACKUP" ] && [ -d "$BACKUP" ] || { echo "用法：$0 <备份目录> [--yes]" >&2; exit 1; }
 [ -f "$BACKUP/database.sql.gz" ] && [ -f "$BACKUP/config-data.tar.gz" ] || { echo "备份目录不完整" >&2; exit 1; }
+gzip -t "$BACKUP/database.sql.gz"
+tar -tzf "$BACKUP/config-data.tar.gz" >/dev/null
+if [ -f "$BACKUP/SHA256SUMS" ]; then
+  if command -v sha256sum >/dev/null 2>&1; then VERIFY=(sha256sum -c); else VERIFY=(shasum -a 256 -c); fi
+  (cd "$BACKUP" && "${VERIFY[@]}" SHA256SUMS)
+fi
 if [ "$CONFIRM" != "--yes" ]; then
   read -r -p "恢复会覆盖配置、密钥与数据库，确认继续？输入 yes：" answer
   [ "$answer" = "yes" ] || { echo "已取消"; exit 1; }

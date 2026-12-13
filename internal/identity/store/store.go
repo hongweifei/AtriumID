@@ -5,11 +5,14 @@ package store
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
 	"sort"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -85,7 +88,113 @@ func (s *Store) InTx(ctx context.Context, fn func(tx *Store) error) error {
 	return nil
 }
 
-// Migrate applies every embedded migration in lexical order under an advisory lock.
+// MigrationStatus is the forward-only migration state of one database. The account server
+// never runs down migrations; a rollback restores a verified snapshot instead.
+type MigrationStatus struct {
+	CurrentVersion    string
+	SchemaInitialized bool
+	UpToDate          bool
+	Applied           []AppliedMigration
+	Pending           []string
+	Drifted           []string
+	Unknown           []string
+}
+
+// AppliedMigration is one recorded migration row.
+type AppliedMigration struct {
+	Version   string
+	Checksum  string
+	AppliedAt time.Time
+}
+
+// MigrationStatus compares the embedded migrations with schema_migration. Drifted lists
+// migrations whose file changed after being applied; Unknown lists versions applied by a
+// newer binary that this binary does not embed.
+func (s *Store) MigrationStatus(ctx context.Context, migrations fs.FS) (MigrationStatus, error) {
+	names, checksums, err := migrationContents(migrations)
+	if err != nil {
+		return MigrationStatus{}, err
+	}
+	status := MigrationStatus{Applied: []AppliedMigration{}}
+	if err := s.q().QueryRow(ctx, `SELECT to_regclass('public.schema_migration') IS NOT NULL`).Scan(&status.SchemaInitialized); err != nil {
+		return MigrationStatus{}, fmt.Errorf("store: migration state: %w", err)
+	}
+	if !status.SchemaInitialized {
+		status.Pending = names
+		return status, nil
+	}
+	rows, err := s.q().Query(ctx, `SELECT version, checksum, applied_at FROM schema_migration ORDER BY version`)
+	if err != nil {
+		return MigrationStatus{}, fmt.Errorf("store: migration rows: %w", err)
+	}
+	defer rows.Close()
+	applied := map[string]AppliedMigration{}
+	for rows.Next() {
+		var row AppliedMigration
+		if err := rows.Scan(&row.Version, &row.Checksum, &row.AppliedAt); err != nil {
+			return MigrationStatus{}, fmt.Errorf("store: migration row: %w", err)
+		}
+		applied[row.Version] = row
+	}
+	if err := rows.Err(); err != nil {
+		return MigrationStatus{}, fmt.Errorf("store: migration rows: %w", err)
+	}
+	for _, name := range names {
+		row, ok := applied[name]
+		if !ok {
+			status.Pending = append(status.Pending, name)
+			continue
+		}
+		status.Applied = append(status.Applied, row)
+		if row.Checksum != checksums[name] {
+			status.Drifted = append(status.Drifted, name)
+		}
+	}
+	for version := range applied {
+		if _, ok := checksums[version]; !ok {
+			status.Unknown = append(status.Unknown, version)
+		}
+	}
+	sort.Strings(status.Drifted)
+	sort.Strings(status.Unknown)
+	versions := make([]string, 0, len(applied))
+	for version := range applied {
+		versions = append(versions, version)
+	}
+	if len(versions) > 0 {
+		sort.Strings(versions)
+		status.CurrentVersion = versions[len(versions)-1]
+	}
+	status.UpToDate = len(status.Pending) == 0 && len(status.Drifted) == 0 && len(status.Unknown) == 0
+	return status, nil
+}
+
+func migrationContents(migrations fs.FS) ([]string, map[string]string, error) {
+	entries, err := fs.ReadDir(migrations, ".")
+	if err != nil {
+		return nil, nil, fmt.Errorf("store: read migrations: %w", err)
+	}
+	names := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			names = append(names, entry.Name())
+		}
+	}
+	sort.Strings(names)
+	checksums := make(map[string]string, len(names))
+	for _, name := range names {
+		body, err := fs.ReadFile(migrations, name)
+		if err != nil {
+			return nil, nil, fmt.Errorf("store: read %s: %w", name, err)
+		}
+		sum := sha256.Sum256(body)
+		checksums[name] = hex.EncodeToString(sum[:])
+	}
+	return names, checksums, nil
+}
+
+// Migrate applies every embedded migration in lexical order under an advisory lock. An
+// already applied migration whose checksum changed aborts the whole run.
 func (s *Store) Migrate(ctx context.Context, migrations fs.FS) error {
 	if _, err := s.pool.Exec(ctx, `
 		CREATE TABLE IF NOT EXISTS schema_migration (
@@ -106,29 +215,25 @@ func (s *Store) Migrate(ctx context.Context, migrations fs.FS) error {
 	defer func() {
 		_, _ = conn.Exec(context.WithoutCancel(ctx), `SELECT pg_advisory_unlock(hashtext('atrium.migrations'))`)
 	}()
-	entries, err := fs.ReadDir(migrations, ".")
+	names, checksums, err := migrationContents(migrations)
 	if err != nil {
-		return fmt.Errorf("store: read migrations: %w", err)
+		return err
 	}
-	names := make([]string, 0, len(entries))
-	for _, entry := range entries {
-		if !entry.IsDir() {
-			names = append(names, entry.Name())
-		}
-	}
-	sort.Strings(names)
 	for _, name := range names {
+		var stored string
+		err = conn.QueryRow(ctx, `SELECT checksum FROM schema_migration WHERE version = $1`, name).Scan(&stored)
+		switch {
+		case err == nil:
+			if stored != checksums[name] {
+				return fmt.Errorf("store: migration %s checksum mismatch; refusing to continue", name)
+			}
+			continue
+		case !errors.Is(err, pgx.ErrNoRows):
+			return fmt.Errorf("store: migration state: %w", err)
+		}
 		body, err := fs.ReadFile(migrations, name)
 		if err != nil {
 			return fmt.Errorf("store: read %s: %w", name, err)
-		}
-		var applied bool
-		err = conn.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM schema_migration WHERE version = $1)`, name).Scan(&applied)
-		if err != nil {
-			return fmt.Errorf("store: migration state: %w", err)
-		}
-		if applied {
-			continue
 		}
 		reader := conn.Conn().PgConn().Exec(ctx, "BEGIN;\n"+string(body)+"\nCOMMIT;")
 		if _, err := reader.ReadAll(); err != nil {
@@ -136,8 +241,8 @@ func (s *Store) Migrate(ctx context.Context, migrations fs.FS) error {
 			return fmt.Errorf("store: apply %s: %w", name, err)
 		}
 		if _, err := conn.Exec(ctx,
-			`INSERT INTO schema_migration (version, checksum, applied_at) VALUES ($1, encode(sha256(convert_to($2, 'UTF8')), 'hex'), now())`,
-			name, string(body)); err != nil {
+			`INSERT INTO schema_migration (version, checksum, applied_at) VALUES ($1, $2, now())`,
+			name, checksums[name]); err != nil {
 			return fmt.Errorf("store: record %s: %w", name, err)
 		}
 		s.log.InfoContext(ctx, "migration applied", "version", name)

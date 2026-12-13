@@ -72,19 +72,38 @@ func LoadKeyring(dir string) (*Keyring, error) {
 	return &Keyring{keys: keys, active: keys[0]}, nil
 }
 
+// LoadKeyringFile reads a single PEM signing key. The same timestamp ordering rules apply,
+// so a KMS agent can publish one key file without creating a directory.
+func LoadKeyringFile(path string) (*Keyring, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, fmt.Errorf("oidc: stat %s: %w", path, err)
+	}
+	key, err := loadKey(path)
+	if err != nil {
+		return nil, err
+	}
+	key.NotBefore = keyTimestampFrom(filepath.Base(path), info.ModTime())
+	return &Keyring{keys: []*SigningKey{key}, active: key}, nil
+}
+
 // keyTimestamp derives the ordering instant of a key file.
 func keyTimestamp(entry os.DirEntry) (time.Time, error) {
-	name := entry.Name()
-	if index := strings.IndexByte(name, '-'); index == 14 {
-		if parsed, err := time.Parse("20060102T150405Z", name[:index]); err == nil {
-			return parsed, nil
-		}
-	}
 	info, err := entry.Info()
 	if err != nil {
-		return time.Time{}, fmt.Errorf("oidc: stat %s: %w", name, err)
+		return time.Time{}, fmt.Errorf("oidc: stat %s: %w", entry.Name(), err)
 	}
-	return info.ModTime(), nil
+	return keyTimestampFrom(entry.Name(), info.ModTime()), nil
+}
+
+func keyTimestampFrom(name string, modified time.Time) time.Time {
+	layout := "20060102T150405Z"
+	if index := strings.IndexByte(name, '-'); index == len(layout) {
+		if parsed, err := time.Parse(layout, name[:index]); err == nil {
+			return parsed
+		}
+	}
+	return modified
 }
 
 func loadKey(path string) (*SigningKey, error) {

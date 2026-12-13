@@ -7,6 +7,10 @@ $ErrorActionPreference = "Stop"
 if (-not (Test-Path (Join-Path $Backup "database.sql")) -or -not (Test-Path (Join-Path $Backup "config-data.tar.gz"))) {
     throw "备份目录不完整"
 }
+$dump = Get-Item (Join-Path $Backup "database.sql")
+if ($dump.Length -le 0) { throw "database.sql 为空" }
+& tar.exe -tzf (Join-Path $Backup "config-data.tar.gz") > $null
+if ($LASTEXITCODE -ne 0) { throw "config-data.tar.gz 校验失败" }
 if (-not $Yes) {
     $answer = Read-Host "恢复会覆盖配置、密钥与数据库，输入 yes 继续"
     if ($answer -ne "yes") { Write-Host "已取消"; exit 1 }

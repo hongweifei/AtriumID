@@ -31,6 +31,7 @@ build-linux:
 	cp deploy/backup-native.sh dist/atrium-linux-amd64/
 	cp deploy/restore-native.sh dist/atrium-linux-amd64/
 	cp deploy/restore.sh dist/atrium-linux-amd64/
+	cp deploy/upgrade.sh dist/atrium-linux-amd64/
 	cd archiver && cargo build --release
 	cp archiver/target/release/archiver dist/atrium-linux-amd64/archiver
 

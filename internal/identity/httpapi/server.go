@@ -62,7 +62,13 @@ type Server struct {
 
 // New assembles the server, failing on any invalid configuration.
 func New(cfg *config.Config, log *slog.Logger, st *store.Store) (*Server, error) {
-	keys, err := oidc.LoadKeyring(cfg.SigningKeyDir)
+	var keys *oidc.Keyring
+	var err error
+	if cfg.SigningKeyFile != "" {
+		keys, err = oidc.LoadKeyringFile(cfg.SigningKeyFile)
+	} else {
+		keys, err = oidc.LoadKeyring(cfg.SigningKeyDir)
+	}
 	if err != nil {
 		return nil, err
 	}
