@@ -107,6 +107,15 @@ curl -sS -X POST https://id.example.com/admin/v1/clients \
 - 加密策略只在创建房间时生效：策略变更不重写存量房间的 `m.room.encryption`，变更事件是解释明文与密文的权威依据。
 - 同步幂等：事件标识与处理器的组合唯一，重复消费不产生重复副作用。
 
+## 平台身份层
+
+- `platform_identity` 是跨租户的全局人员目录与成员关系图：`platform_identity_member` 把一个 `(tenant_id, user_id)` 租户账号关联到目录行。租户账号仍是口令、MFA、会话、角色与租户资料的唯一所有者；目录 `suspended`、解除关联或合并**不会**停用租户账号、撤销会话或修改凭证。
+- 迁移 `0020_platform_identity.sql` 按规范化邮箱回填目录；所有建号路径在同一事务内自动关联，支持显式 merge/墓碑、平台审计与领域事件。
+- 访问令牌、ID 令牌与 `/userinfo` 携带跨租户稳定的 `platform_id`（`sub` 仍是租户账号）；发现文档的 `claims_supported` 包含 `platform_id`。没有有效目录关联或目录不可用时签发/用户信息显式失败，不猜测声明。
+- 管理 API `/platform/v1` 提供身份列表/详情、成员关系、关联/解除、状态切换与合并，要求平台服务凭据或 `platform.identity.read` / `platform.identity.manage`；租户管理员的权限目录不包含这两个键。
+- 契约：[`docs/platform-identity.md`](docs/platform-identity.md)；OpenAPI：[`docs/openapi/platform-identity.yaml`](docs/openapi/platform-identity.yaml)；TypeScript SDK：[`sdk/typescript`](sdk/typescript/README.md)。
+- 限制：该层只治理目录身份图，不统一或搬运租户凭证、MFA、会话；`platform_id` 仅对新签发或刷新后的令牌生效，旧令牌可继续缺少该声明直至过期；邮箱自动关联是治理链接，不等同于把多个租户账号合并成同一登录主体。
+
 ## 文档
 
 - `docs/architecture.md`：部署拓扑、认证时序、同步链路、数据模型

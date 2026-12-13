@@ -205,8 +205,6 @@ related option types are exported from the package root.
 
 - Directory suspension is not tenant credential/MFA/session revocation; tenant
   accounts keep their own status.
-- The platform API contract and this SDK are authoritative artifacts; the Go
-  implementation is tracked separately. Reconcile with the core platform
-  identity changes at integration if endpoint shapes move.
+- The platform API contract, OpenAPI document, SDK and Go implementation are maintained in this repository; endpoint or shape changes must update all four and the integration tests together.
 - Tokens issued before platform identity backfill may omit `platform_id`; a
   refresh or re-authentication is required.
