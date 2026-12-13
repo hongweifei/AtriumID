@@ -945,6 +945,8 @@ export class ChatApp {
                 });
                 video.addEventListener("error", () => {
                     if (!host.isConnected) return;
+                    URL.revokeObjectURL(url);
+                    this.mediaUrls.delete(url);
                     clear(host);
                     host.append(
                         h("p", {
@@ -976,11 +978,7 @@ export class ChatApp {
                     text: this.t.t(
                         attachmentFailureKey(
                             attachment.kind,
-                            error instanceof MediaDecryptionError
-                                ? "decrypt"
-                                : attachment.kind === "video"
-                                  ? "unsupported"
-                                  : "load",
+                            error instanceof MediaDecryptionError ? "decrypt" : "load",
                         ),
                     ),
                 }),

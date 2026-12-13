@@ -154,6 +154,8 @@ describe("attachment presentation", () => {
         expect(mediaKindForMimetype("audio/ogg")).toBe("m.audio");
         expect(mediaKindForMimetype("application/pdf")).toBe("m.file");
         expect(attachmentFailureKey("video", "unsupported")).toBe("media.videoUnsupported");
+        expect(attachmentFailureKey("video", "load")).toBe("media.loadFailed");
+        expect(attachmentFailureKey("video", "decrypt")).toBe("media.decryptFailed");
         expect(attachmentFailureKey("image", "decrypt")).toBe("media.decryptFailed");
         expect(attachmentFailureKey("file", "load")).toBe("media.loadFailed");
     });
