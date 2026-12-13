@@ -395,18 +395,19 @@ func TestWindowsEnvironment(t *testing.T) {
 	answers.MatrixHomeserverURL = "http://127.0.0.1:8008"
 	answers.MatrixAdminURL = "http://127.0.0.1:8008"
 	answers.DatabaseURL = "postgres://atrium:secret@127.0.0.1:5432/atrium?sslmode=disable"
+	dataDir := `C:\data`
 	secrets := windowsSecrets{
-		FieldKey: "field-key", AdminTokenHash: "hash", SigningDir: `C:\data\signing`,
-		CertFile: `C:\data\tls\tls.crt`, KeyFile: `C:\data\tls\tls.key`,
+		FieldKey: "field-key", AdminTokenHash: "hash", SigningDir: filepath.Join(dataDir, "signing"),
+		CertFile: filepath.Join(dataDir, "tls", "tls.crt"), KeyFile: filepath.Join(dataDir, "tls", "tls.key"),
 	}
-	env := windowsEnvironment(answers, `C:\data`, secrets)
+	env := windowsEnvironment(answers, dataDir, secrets)
 	for key, expected := range map[string]string{
 		"ATRIUM_ISSUER":                "https://id.example.com",
 		"ATRIUM_DATABASE_URL":          answers.DatabaseURL,
-		"ATRIUM_TLS_CERT_FILE":         `C:\data\tls\tls.crt`,
+		"ATRIUM_TLS_CERT_FILE":         filepath.Join(dataDir, "tls", "tls.crt"),
 		"ATRIUM_MATRIX_HOMESERVER_URL": "http://127.0.0.1:8008",
 		"ATRIUM_MATRIX_LISTEN_ADDR":    "127.0.0.1:8081",
-		"ATRIUM_LOG_FILE":              `C:\data\logs\identityd.log`,
+		"ATRIUM_LOG_FILE":              filepath.Join(dataDir, "logs", "identityd.log"),
 	} {
 		if env[key] != expected {
 			t.Fatalf("%s = %q, want %q", key, env[key], expected)
