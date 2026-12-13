@@ -19,3 +19,6 @@ deploy/matrix/appservice.rendered.yaml
 deploy/matrix/data/
 deploy/matrix/matrix.env
 deploy/backups-native/
+
+__pycache__/
+*.pyc

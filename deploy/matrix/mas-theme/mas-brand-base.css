@@ -1,0 +1,130 @@
+/* Atrium theme for Matrix Authentication Service templates.
+ * Source templates: Element Creations / New Vector / Matrix.org Foundation,
+ * AGPL-3.0-only OR LicenseRef-Element-Commercial. See ../mas-templates/LICENSE.
+ */
+
+:root {
+  color-scheme: light dark;
+  --atrium-primary: #2563eb;
+  --atrium-primary-hover: #1d4ed8;
+  --atrium-primary-pressed: #1e40af;
+  --atrium-logo-image: none;
+  --atrium-radius: 1.1rem;
+  --atrium-page-width: 27rem;
+  --cpd-color-bg-action-primary-rest: var(--atrium-primary);
+  --cpd-color-bg-action-primary-hovered: var(--atrium-primary-hover);
+  --cpd-color-bg-action-primary-pressed: var(--atrium-primary-pressed);
+  --cpd-color-border-interactive-primary: var(--atrium-primary);
+  --cpd-color-border-focused: var(--atrium-primary);
+  --cpd-color-text-action-primary: var(--atrium-primary);
+  --cpd-color-text-link-external: var(--atrium-primary);
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  font-family: system-ui, -apple-system, "Segoe UI", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+  background:
+    radial-gradient(circle at 50% -10%, color-mix(in srgb, var(--atrium-primary) 16%, Canvas) 0, transparent 46rem),
+    Canvas;
+  color: CanvasText;
+}
+
+.layout-container {
+  --target-width: var(--atrium-page-width);
+  --inline-padding: 1rem;
+  gap: 1.5rem;
+  padding-block: 2rem;
+}
+
+.layout-container.consent,
+.layout-container.wide {
+  --target-width: 31rem;
+}
+
+.atrium-header {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding-block: 0.25rem;
+}
+
+.atrium-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.7rem;
+  color: inherit;
+  text-decoration: none;
+}
+
+.atrium-logo {
+  width: 2.35rem;
+  height: 2.35rem;
+  flex: 0 0 auto;
+  border-radius: 0.7rem;
+  background: var(--atrium-logo-image) center / contain no-repeat;
+  box-shadow: 0 0 0 1px color-mix(in srgb, CanvasText 12%, transparent);
+}
+
+.atrium-brand-name {
+  font-size: 1.18rem;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+
+.atrium-content {
+  display: flex;
+  flex-direction: column;
+  gap: 1.4rem;
+  padding: 1.4rem;
+  border: 1px solid color-mix(in srgb, CanvasText 13%, transparent);
+  border-radius: var(--atrium-radius);
+  background: color-mix(in srgb, Canvas 92%, transparent);
+  box-shadow: 0 1.2rem 3rem color-mix(in srgb, CanvasText 8%, transparent);
+}
+
+.atrium-content > .page-heading {
+  margin-block-start: 0;
+}
+
+.atrium-account-brand {
+  position: fixed;
+  top: 0.9rem;
+  left: 1rem;
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  z-index: 40;
+  pointer-events: none;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+
+.atrium-account-logo {
+  width: 2.2rem;
+  height: 2.2rem;
+  border-radius: 0.65rem;
+  background: var(--atrium-logo-image) center / contain no-repeat;
+  box-shadow: 0 0 0 1px color-mix(in srgb, CanvasText 12%, transparent);
+}
+
+.legal-footer {
+  opacity: 0.82;
+}
+
+.legal-footer a {
+  color: inherit;
+  text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
+}
+
+@media screen and (max-width: 480px) {
+  .layout-container {
+    padding-inline: 0.75rem;
+    padding-block: 1.25rem;
+  }
+
+  .atrium-content {
+    padding: 1rem;
+    border-radius: 0.9rem;
+  }
+}

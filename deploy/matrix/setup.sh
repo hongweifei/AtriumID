@@ -8,6 +8,7 @@ ENV_FILE="$DEPLOY/atrium.env"
 BOOTSTRAP="$DEPLOY/bootstrap.json"
 [ -f "$ENV_FILE" ] || { echo "缺少 $ENV_FILE：请先完成账号服务器部署" >&2; exit 1; }
 command -v docker >/dev/null 2>&1 || { echo "需要 Docker 与 Compose" >&2; exit 1; }
+[ "$(id -u)" -eq 0 ] || { echo "setup.sh 需以 root 运行：MAS 数据目录必须归属 UID 65532" >&2; exit 1; }
 
 set -a
 # shellcheck disable=SC1090
@@ -42,8 +43,19 @@ if [ -n "$BACKCHANNEL" ]; then
   esac
 fi
 
-mkdir -p "$DIR/data/mas" "$DIR/data/synapse" "$DIR/data/postgres" "$DIR/data/mas/secrets" "$DIR/data/client"
+MAS_TEMPLATES="$DIR/mas-templates"
+[ -d "$MAS_TEMPLATES/templates" ] && [ -d "$MAS_TEMPLATES/translations" ] || {
+  echo "缺少 $MAS_TEMPLATES/templates 或 translations；请从固定 MAS 镜像恢复完整模板树" >&2
+  exit 1
+}
+
+mkdir -p "$DIR/data/mas" "$DIR/data/synapse" "$DIR/data/postgres" "$DIR/data/mas/secrets" "$DIR/data/client" "$DIR/data/atrium"
 chmod 700 "$DIR/data/mas/secrets"
+rm -rf "$DIR/data/mas/templates" "$DIR/data/mas/translations"
+cp -a "$MAS_TEMPLATES/templates" "$DIR/data/mas/templates"
+cp -a "$MAS_TEMPLATES/translations" "$DIR/data/mas/translations"
+find "$DIR/data/mas/templates" "$DIR/data/mas/translations" -type d -exec chmod 755 {} +
+find "$DIR/data/mas/templates" "$DIR/data/mas/translations" -type f -exec chmod 644 {} +
 CLIENT_SECRET=""
 if [ -n "${ATRIUM_MAS_CLIENT_SECRET_FILE:-}" ]; then
   [ -r "$ATRIUM_MAS_CLIENT_SECRET_FILE" ] || { echo "无法读取 ATRIUM_MAS_CLIENT_SECRET_FILE" >&2; exit 1; }
@@ -161,6 +173,9 @@ matrix:
   secret: "$SHARED_SECRET"
 passwords:
   enabled: false
+templates:
+  path: "/data/templates"
+  translations_path: "/data/translations"
 branding:
   service_name: $(yaml_value "$BRAND_NAME")
 $BRANDING_POLICY
@@ -192,6 +207,14 @@ require_private "$DIR/data/mas/atrium.yaml"
 require_private "$DIR/data/mas/secrets/oidc-client-secret"
 require_private "$DIR/data/mas/secrets/synapse-secret"
 chown -R 65532:65532 "$DIR/data/mas" 2>/dev/null || true
+
+echo "校验 MAS 模板树…"
+if ! "${COMPOSE[@]}" run --rm --no-deps -u 0 mas templates check --config=/data/config.yaml --config=/data/atrium.yaml >/dev/null 2>"$DIR/data/mas/templates-check.log"; then
+  cat "$DIR/data/mas/templates-check.log" >&2
+  echo "MAS 模板校验失败" >&2
+  exit 1
+fi
+rm -f "$DIR/data/mas/templates-check.log"
 
 echo "迁移 MAS 数据库…"
 "${COMPOSE[@]}" run --rm --no-deps -u 0 mas database migrate --config=/data/config.yaml --config=/data/atrium.yaml
@@ -263,20 +286,17 @@ config.update({key: value for key, value in optional.items() if value})
 with open("/work/data/client/config.js", "w", encoding="utf-8") as handle:
     handle.write("window.ATRIUM_CLIENT_CONFIG = " + json.dumps(config, ensure_ascii=False, indent=2) + ";\n")
 
-mas_brand = {
-    "brandName": os.environ["BRAND_NAME"],
-    "primaryColor": os.environ["BRAND_PRIMARY_COLOR"],
-    "logoUri": os.environ.get("BRAND_LOGO_URI", ""),
-    "policyUri": os.environ.get("BRAND_POLICY_URI", ""),
-    "tosUri": os.environ.get("BRAND_TOS_URI", ""),
-    "imprint": os.environ.get("BRAND_IMPRINT", ""),
-}
-mas_brand = {key: value for key, value in mas_brand.items() if value}
-with open("/work/data/mas-brand.json", "w", encoding="utf-8") as handle:
-    json.dump(mas_brand, handle, ensure_ascii=False, indent=2)
-    handle.write("\n")
 PY
-chmod 644 "$DIR/data/client/config.js" "$DIR/data/mas-brand.json"
+chmod 644 "$DIR/data/client/config.js"
+
+echo "生成 MAS 主题…"
+docker run --rm -v "$DIR:/work" \
+  -e BRAND_NAME="$BRAND_NAME" \
+  -e BRAND_PRIMARY_COLOR="$BRAND_PRIMARY_COLOR" \
+  -e BRAND_LOGO_URI="$BRAND_LOGO_URI" \
+  python:3-alpine python /work/mas-theme/render.py \
+  --theme-dir /work/mas-theme --out-dir /work/data/atrium
+chmod 644 "$DIR/data/atrium/mas-brand.css" "$DIR/data/atrium/mas-brand.js"
 
 BRAND_NAME_HTML="$(html_escape "$BRAND_NAME")"
 MATRIX_SERVER_HTML="$(html_escape "$MATRIX_SERVER")"
@@ -350,13 +370,14 @@ https://$MATRIX_SERVER {
     handle @mas_assets {
         reverse_proxy mas:8080
     }
-    @mas_brand path /_atrium/*
-    handle @mas_brand {
-        reverse_proxy mas-brand:8080
+    handle_path /_atrium/* {
+        root * /srv/atrium
+        header Cache-Control "no-store"
+        file_server
     }
     @mas path /login /logout /refresh /account /account/* /consent /consent/* /device /device/* /link /link/* /register /register/* /recover /recover/* /reauth /reauth/* /error /error/* /sso /sso/* /upstream /upstream/*
     handle @mas {
-        reverse_proxy mas-brand:8080
+        reverse_proxy mas:8080
     }
     @mas_client path_regexp ^/_matrix/client/[^/]+/(login|logout|refresh)(/.*)?$
     handle @mas_client {

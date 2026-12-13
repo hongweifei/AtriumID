@@ -1,0 +1,53 @@
+{#
+Copyright 2025, 2026 Element Creations Ltd.
+Copyright 2024, 2025 New Vector Ltd.
+Copyright 2021-2024 The Matrix.org Foundation C.I.C.
+
+SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
+Please see LICENSE files in the repository root for full details.
+
+Atrium customization: branded shell, header and content container. Form fields,
+routes and macros are unchanged.
+-#}
+
+{% set _ = translator(lang) %}
+
+{% import "components/button.html" as button %}
+{% import "components/field.html" as field %}
+{% import "components/back_to_client.html" as back_to_client %}
+{% import "components/logout.html" as logout %}
+{% import "components/errors.html" as errors %}
+{% import "components/icon.html" as icon %}
+{% import "components/scope.html" as scope %}
+
+<!DOCTYPE html>
+<html lang="{{ lang }}">
+  <head>
+    <meta charset="utf-8">
+    <title>{% block title %}{{ branding.service_name }}{% endblock title %}</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    {{ include_asset('src/entrypoints/vendor.css') | indent(4) | safe }}
+    {{ include_asset('src/entrypoints/shared.css') | indent(4) | safe }}
+    {{ include_asset('src/entrypoints/templates.css') | indent(4) | safe }}
+    {{ include_asset('src/entrypoints/templates.ts') | indent(4) | safe }}
+    <link rel="stylesheet" href="/_atrium/mas-brand.css">
+    <script src="/_atrium/mas-brand.js" defer></script>
+    {% block head %}{% endblock head %}
+  </head>
+  <body>
+    <div class="layout-container{% if consent_page is defined %} consent{% endif %}">
+      <header class="atrium-header">
+        <a class="atrium-brand" href="/" aria-label="{{ branding.service_name }}">
+          <span class="atrium-logo" role="img" aria-label="{{ branding.service_name }}"></span>
+          <span class="atrium-brand-name">{{ branding.service_name }}</span>
+        </a>
+      </header>
+
+      <div class="atrium-content">
+        {% block content %}{% endblock content %}
+      </div>
+
+      {% include "components/footer.html" %}
+    </div>
+  </body>
+</html>
