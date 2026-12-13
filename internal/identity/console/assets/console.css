@@ -190,6 +190,9 @@ pre { background: var(--surface-2); border: 1px solid var(--line); border-radius
 .toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 16px; }
 .toolbar form { display: flex; gap: 8px; align-items: center; }
 .toolbar input { min-width: 220px; }
+.toolbar input, .toolbar select { width: auto; max-width: 100%; }
+.toolbar input:not([type="checkbox"]):not([type="radio"]) { width: auto; max-width: 100%; }
+.toolbar select { min-width: 9rem; }
 details.panel > summary { list-style: none; cursor: pointer; padding: 15px 18px; font-weight: 600; font-size: 13px; display: flex; align-items: center; gap: 8px; }
 details.panel > summary::-webkit-details-marker { display: none; }
 details.panel > summary::before { content: "+"; color: var(--muted); font-weight: 500; font-size: 16px; }

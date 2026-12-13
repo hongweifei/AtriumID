@@ -436,6 +436,12 @@ const userInfo = await fetchUserInfo(fetch, discovery.userinfo_endpoint, tokens.
    - 关闭 `platform_id` 签发需与依赖方协调；已消费的关联数据不能假设自动消失。
    - 任何回滚都不应删除租户账号或凭证。
 
+## 7.1 管理控制台
+
+持有 `platform.identity.read` 的运营账号可在管理后台“平台身份”（`/console/platform/identities`）使用同一套契约：筛选、上一页/下一页（`before` 与 `cursor` 互斥）、批量激活/暂停（最多 100 个，已合并身份跳过并回报计数）、筛选感知的 CSV 导出（UTF-8 BOM、RFC 4180、公式转义、10000 行上限）以及合并影响预览。所有写操作要求 `platform.identity.manage`、控制台 CSRF 与会话多因素策略，并复用管理 API 的审计/领域事件助手。
+
+![平台身份控制台列表（示例数据，1440px 宽度）](assets/platform-identity-console.png)
+
 ## 8. 限制
 
 - 本契约没有“取消合并”“删除平台身份”“批量合并”端点；合并是单向墓碑。
@@ -446,15 +452,15 @@ const userInfo = await fetchUserInfo(fetch, discovery.userinfo_endpoint, tokens.
 - 邮箱自动关联是目录治理行为，不是凭证、MFA、会话或授权的统一；不要把 `platform_id` 或相同邮箱当作跨租户访问许可。
 - 没有 SCIM 或批量导入接口。
 - `primary_email`/`display_name` 的更新与来源优先级尚未在本契约中定义；不要在实现前假设它们会跟随某个租户账号自动同步。
-- Go 服务端实现、迁移、审计落地与端到端测试不在本次契约/SDK 交付范围内。OIDC 发现文档中的 `platform_id` 与 policy 也需要核心实现补齐。
+- Go 服务端实现、迁移、审计与端到端测试已在本仓库交付；OIDC 发现文档的 `platform_id` 与 policy 已接入，变更时仍需同步契约、OpenAPI、SDK 与测试。
 
 ## 9. 集成核对清单
 
-- [ ] OpenAPI 的路径、状态码、响应体与实现一致。
-- [ ] `platform_id` 已加入发现文档 `claims_supported`，并在 ID token 与 userinfo 中签发。
-- [ ] `sub` 仍为租户用户 ID；授权判断仍使用租户范围 roles/permissions。
-- [ ] 平台权限 `platform.identity.read` / `platform.identity.manage` 与租户管理员路径隔离。
-- [ ] merge 的 membership 重指向、墓碑、幂等与并发错误符合本契约。
-- [ ] 回填/新账号按规范化邮箱自动关联，`link_source` 分别为 `backfill`/`email`，且可重入、不重复。
-- [ ] 审计记录覆盖 add/remove/status/merge。
-- [ ] TypeScript SDK 的响应类型与最终实现一致；如有差异，先更新契约再改 SDK。
+- [x] OpenAPI 的路径、状态码、响应体与实现一致。
+- [x] `platform_id` 已加入发现文档 `claims_supported`，并在 ID token 与 userinfo 中签发。
+- [x] `sub` 仍为租户用户 ID；授权判断仍使用租户范围 roles/permissions。
+- [x] 平台权限 `platform.identity.read` / `platform.identity.manage` 与租户管理员路径隔离。
+- [x] merge 的 membership 重指向、墓碑、幂等与并发错误符合本契约。
+- [x] 回填/新账号按规范化邮箱自动关联，`link_source` 分别为 `backfill`/`email`，且可重入、不重复。
+- [x] 审计记录覆盖 add/remove/status/merge。
+- [x] TypeScript SDK 的响应类型与最终实现一致；变更时先更新契约再改 SDK。
