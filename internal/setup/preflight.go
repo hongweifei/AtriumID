@@ -84,7 +84,7 @@ func RunPreflight(target, workDir, bundleDir string) Report {
 		} else if free < 8<<30 {
 			status = "warn"
 		}
-		add("disk", "剩余空间", status, fmt.Sprintf("%.1f GiB 可用", float64(free)/(1<<30)), required)
+		add("disk", "剩余空间", status, "可用空间："+fmt.Sprintf("%.1f GiB", float64(free)/(1<<30)), required)
 	}
 
 	if listener, err := net.Listen("tcp", "127.0.0.1:8443"); err != nil {
@@ -114,11 +114,11 @@ func preflightCompose(add func(key, label, status, detail string, required bool)
 	if len(missing) == 0 {
 		add("bundle", "部署文件", "ok", "up.sh、init.sh、compose 文件齐全", true)
 	} else {
-		add("bundle", "部署文件", "fail", "缺少 "+strings.Join(missing, "、")+"；请在完整的仓库或发行包中运行", true)
+		add("bundle", "部署文件", "fail", "缺少部署文件："+strings.Join(missing, ", "), true)
 	}
 
 	if writableDir(deployDir) {
-		add("writable", "目录写入", "ok", deployDir+" 可写", true)
+		add("writable", "目录写入", "ok", "目录可写："+deployDir, true)
 	} else {
 		add("writable", "目录写入", "fail", "部署目录不可写", true)
 	}
@@ -181,14 +181,14 @@ func preflightWindows(add func(key, label, status, detail string, required bool)
 
 	for _, command := range []string{"sc.exe", "icacls.exe", "netsh.exe"} {
 		if path, err := exec.LookPath(command); err == nil {
-			add("command_"+strings.TrimSuffix(command, ".exe"), "系统命令 "+command, "ok", path, true)
+			add("command_"+strings.TrimSuffix(command, ".exe"), "系统命令："+command, "ok", path, true)
 		} else {
-			add("command_"+strings.TrimSuffix(command, ".exe"), "系统命令 "+command, "fail", "未找到 "+command, true)
+			add("command_"+strings.TrimSuffix(command, ".exe"), "系统命令："+command, "fail", "未找到命令："+command, true)
 		}
 	}
 
 	if writableDir(workDir) {
-		add("writable", "数据目录", "ok", workDir+" 可写", true)
+		add("writable", "数据目录", "ok", "目录可写："+workDir, true)
 	} else {
 		add("writable", "数据目录", "fail", "数据目录不可写："+workDir, true)
 	}
@@ -222,12 +222,12 @@ func RunSetupPreflight(workDir, bundleDir, envFile string) Report {
 		add("binary", "服务程序", "warn", "安装包目录缺少 identityd；当前进程仍可完成安装", false)
 	}
 	if writableDir(filepath.Dir(envFile)) {
-		add("config_dir", "配置目录", "ok", filepath.Dir(envFile)+" 可写", true)
+		add("config_dir", "配置目录", "ok", "目录可写："+filepath.Dir(envFile), true)
 	} else {
 		add("config_dir", "配置目录", "fail", "配置目录不可写："+filepath.Dir(envFile), true)
 	}
 	if writableDir(workDir) {
-		add("data_dir", "数据目录", "ok", workDir+" 可写", true)
+		add("data_dir", "数据目录", "ok", "目录可写："+workDir, true)
 	} else {
 		add("data_dir", "数据目录", "fail", "数据目录不可写："+workDir, true)
 	}
@@ -243,9 +243,9 @@ func RunSetupPreflight(workDir, bundleDir, envFile string) Report {
 		add("port", "端口 8443", "ok", "端口 8443 空闲", false)
 	}
 	if free, err := diskFreeBytes(workDir); err == nil && free < 2<<30 {
-		add("disk", "剩余空间", "fail", fmt.Sprintf("%.1f GiB 可用", float64(free)/(1<<30)), true)
+		add("disk", "剩余空间", "fail", "可用空间："+fmt.Sprintf("%.1f GiB", float64(free)/(1<<30)), true)
 	} else if err == nil {
-		add("disk", "剩余空间", "ok", fmt.Sprintf("%.1f GiB 可用", float64(free)/(1<<30)), false)
+		add("disk", "剩余空间", "ok", "可用空间："+fmt.Sprintf("%.1f GiB", float64(free)/(1<<30)), false)
 	} else {
 		add("disk", "剩余空间", "warn", "无法读取磁盘剩余空间："+err.Error(), false)
 	}
@@ -289,14 +289,14 @@ func preflightSystemd(add func(key, label, status, detail string, required bool)
 
 	for _, command := range []string{"systemctl", "getent", "groupadd", "useradd", "chown", "chmod"} {
 		if path, err := exec.LookPath(command); err == nil {
-			add("command_"+command, "系统命令 "+command, "ok", path, true)
+			add("command_"+command, "系统命令："+command, "ok", path, true)
 		} else {
-			add("command_"+command, "系统命令 "+command, "fail", "未找到 "+command, true)
+			add("command_"+command, "系统命令："+command, "fail", "未找到命令："+command, true)
 		}
 	}
 
 	if writableDir(workDir) {
-		add("writable", "数据目录", "ok", workDir+" 可写", true)
+		add("writable", "数据目录", "ok", "目录可写："+workDir, true)
 	} else {
 		add("writable", "数据目录", "fail", "数据目录不可写："+workDir, true)
 	}
@@ -328,7 +328,7 @@ func commandOutput(name string, args ...string) (string, error) {
 	text := strings.TrimSpace(string(output))
 	if err != nil {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			return "", errors.New(name + " 命令超时")
+			return "", errors.New("命令超时：" + name)
 		}
 		if text == "" {
 			return "", err

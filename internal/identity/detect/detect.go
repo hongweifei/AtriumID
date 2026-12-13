@@ -18,6 +18,9 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/atrium-platform/atrium/internal/platform/i18n"
+	"github.com/atrium-platform/atrium/internal/platform/mail"
 )
 
 // State is the persistence required by the detector, implemented by the PostgreSQL store.
@@ -32,7 +35,7 @@ type State interface {
 
 // Mailer delivers alert email through the shared mail client.
 type Mailer interface {
-	SendAlert(ctx context.Context, subject, body string) error
+	SendAlert(ctx context.Context, locale string, alert mail.Alert) error
 }
 
 // Config wires detection to its state and alert channels.
@@ -43,6 +46,7 @@ type Config struct {
 	AlertTimeout time.Duration
 	Mailer       Mailer
 	Logger       *slog.Logger
+	Locale       string
 	Thresholds   Thresholds
 }
 
@@ -55,6 +59,7 @@ type Observation struct {
 	Country   string
 	DeviceID  string
 	UserAgent string
+	Locale    string
 }
 
 // Signal is a detected security condition.
@@ -69,6 +74,7 @@ type Signal struct {
 	Count      int64     `json:"count"`
 	DetectedAt time.Time `json:"detected_at"`
 	Detail     string    `json:"detail"`
+	Locale     string    `json:"-"`
 }
 
 // Thresholds bound the detection windows.
@@ -107,6 +113,7 @@ type Service struct {
 	httpClient *http.Client
 	mailer     Mailer
 	log        *slog.Logger
+	locale     string
 	thresholds Thresholds
 	now        func() time.Time
 }
@@ -135,6 +142,7 @@ func New(cfg Config) (*Service, error) {
 		httpClient: &http.Client{Timeout: timeout},
 		mailer:     cfg.Mailer,
 		log:        log,
+		locale:     cfg.Locale,
 		thresholds: thresholds,
 		now:        time.Now,
 	}, nil
@@ -162,7 +170,7 @@ func (s *Service) RecordFailure(ctx context.Context, obs Observation, factor str
 			return s.Alert(ctx, Signal{
 				Kind: "mfa_failure_burst", Severity: "warning", TenantID: obs.TenantID, UserID: obs.UserID,
 				Username: obs.Username, IP: obs.IP, Country: obs.Country, Count: count,
-				DetectedAt: now, Detail: "连续多因素认证失败达到阈值",
+				DetectedAt: now, Detail: "连续多因素认证失败达到阈值", Locale: s.alertLocale(obs),
 			})
 		}
 	}
@@ -170,7 +178,7 @@ func (s *Service) RecordFailure(ctx context.Context, obs Observation, factor str
 		if err := s.Alert(ctx, Signal{
 			Kind: "brute_force", Severity: "critical", TenantID: obs.TenantID, UserID: obs.UserID,
 			Username: obs.Username, IP: obs.IP, Country: obs.Country, Count: userCount,
-			DetectedAt: now, Detail: "单一账号连续认证失败达到阈值",
+			DetectedAt: now, Detail: "单一账号连续认证失败达到阈值", Locale: s.alertLocale(obs),
 		}); err != nil {
 			return err
 		}
@@ -179,7 +187,7 @@ func (s *Service) RecordFailure(ctx context.Context, obs Observation, factor str
 		return s.Alert(ctx, Signal{
 			Kind: "credential_stuffing", Severity: "critical", TenantID: obs.TenantID, UserID: obs.UserID,
 			Username: obs.Username, IP: obs.IP, Country: obs.Country, Count: ipCount,
-			DetectedAt: now, Detail: "单一来源地址失败次数达到阈值",
+			DetectedAt: now, Detail: "单一来源地址失败次数达到阈值", Locale: s.alertLocale(obs),
 		})
 	}
 	return nil
@@ -215,7 +223,7 @@ func (s *Service) RecordSuccess(ctx context.Context, obs Observation) (DeviceObs
 			if err := s.Alert(ctx, Signal{
 				Kind: "unusual_location", Severity: "warning", TenantID: obs.TenantID, UserID: obs.UserID,
 				Username: obs.Username, IP: obs.IP, Country: obs.Country, Count: 1,
-				DetectedAt: now, Detail: "登录国家与历史基线不同",
+				DetectedAt: now, Detail: "登录国家与历史基线不同", Locale: s.alertLocale(obs),
 			}); err != nil {
 				return out, err
 			}
@@ -227,10 +235,14 @@ func (s *Service) RecordSuccess(ctx context.Context, obs Observation) (DeviceObs
 	return out, nil
 }
 
-func alertBody(signal Signal) string {
-	return fmt.Sprintf("时间：%s\n类型：%s\n级别：%s\n租户：%s\n账号：%s\n来源地址：%s\n国家：%s\n计数：%d\n说明：%s\n",
-		signal.DetectedAt.Format(time.RFC3339), signal.Kind, signal.Severity, signal.TenantID,
-		signal.Username, signal.IP, signal.Country, signal.Count, signal.Detail)
+func (s *Service) alertLocale(obs Observation) string {
+	if obs.Locale != "" {
+		return obs.Locale
+	}
+	if s.locale != "" {
+		return s.locale
+	}
+	return i18n.DefaultLocale
 }
 
 // Alert delivers a signal to the configured webhook and never fails silently.
@@ -239,7 +251,20 @@ func (s *Service) Alert(ctx context.Context, signal Signal) error {
 		"kind", signal.Kind, "severity", signal.Severity, "tenant", signal.TenantID,
 		"user", signal.Username, "ip", signal.IP, "count", signal.Count)
 	if s.mailer != nil {
-		if err := s.mailer.SendAlert(ctx, "[Atrium] 安全告警："+signal.Kind, alertBody(signal)); err != nil {
+		locale := signal.Locale
+		if locale == "" {
+			locale = s.locale
+		}
+		if locale == "" {
+			locale = i18n.DefaultLocale
+		}
+		alert := mail.Alert{
+			DetectedAt: signal.DetectedAt, Kind: signal.Kind, Severity: signal.Severity,
+			Tenant: signal.TenantID.String(), Account: signal.Username, IP: signal.IP,
+			Country: signal.Country, Count: signal.Count,
+			Detail: i18n.NewLocalizer(locale).T(signal.Detail),
+		}
+		if err := s.mailer.SendAlert(ctx, locale, alert); err != nil {
 			s.log.ErrorContext(ctx, "email alert delivery", "kind", signal.Kind, "error", err)
 		}
 	}

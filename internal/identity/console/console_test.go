@@ -39,6 +39,12 @@ func TestLabels(t *testing.T) {
 	if got := policyName(localizer, "forbidden"); got != "Encryption forbidden" {
 		t.Fatalf("policy label = %q", got)
 	}
+	if got := actionName(localizer, "identity.user.created"); got != "User created" {
+		t.Fatalf("action label = %q", got)
+	}
+	if got := actionName(localizer, "custom.vendor.action"); got != "custom.vendor.action" {
+		t.Fatalf("unknown action = %q", got)
+	}
 }
 
 func TestEveryTemplateMessageHasEnglishTranslation(t *testing.T) {

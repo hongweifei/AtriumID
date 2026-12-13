@@ -97,6 +97,7 @@ func New(cfg *config.Config, log *slog.Logger, st *store.Store) (*Server, error)
 		AlertTimeout: cfg.Alert.Timeout,
 		Mailer:       mailer,
 		Logger:       log,
+		Locale:       cfg.DefaultLocale,
 	})
 	if err != nil {
 		return nil, err

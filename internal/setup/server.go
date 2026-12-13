@@ -201,7 +201,7 @@ func (s *Server) accessGate(next http.Handler) http.Handler {
 		}
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.WriteHeader(http.StatusForbidden)
-		_, _ = w.Write([]byte("安装页面需要访问令牌；请查看服务日志中的安装地址。\n"))
+		_, _ = w.Write([]byte(s.requestLocalizer(r).T("安装页面需要访问令牌；请查看服务日志中的安装地址。\n")))
 	})
 }
 
@@ -342,11 +342,11 @@ func (s *Server) requireToken(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		provided := r.Header.Get("X-Installer-Token")
 		if subtle.ConstantTimeCompare([]byte(provided), []byte(s.token)) != 1 {
-			writeError(w, http.StatusForbidden, "请求缺少有效的安装令牌")
+			writeError(w, r, http.StatusForbidden, "请求缺少有效的安装令牌")
 			return
 		}
 		if r.Header.Get("Content-Type") != "" && !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
-			writeError(w, http.StatusUnsupportedMediaType, "请求必须使用 application/json")
+			writeError(w, r, http.StatusUnsupportedMediaType, "请求必须使用 application/json")
 			return
 		}
 		next(w, r)
@@ -354,7 +354,7 @@ func (s *Server) requireToken(next http.HandlerFunc) http.HandlerFunc {
 }
 
 func (s *Server) preflight(w http.ResponseWriter, r *http.Request) {
-	report := s.preflightReport()
+	report := localizeReport(s.preflightReport(), i18n.FromContext(r.Context()))
 	writeJSON(w, http.StatusOK, map[string]any{"report": report})
 }
 
@@ -371,19 +371,20 @@ func (s *Server) databaseTest(w http.ResponseWriter, r *http.Request) {
 		DatabaseCreate bool   `json:"database_create"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&request); err != nil {
-		writeError(w, http.StatusBadRequest, "请求内容无效："+err.Error())
+		writeError(w, r, http.StatusBadRequest, "请求内容无效："+err.Error())
 		return
 	}
 	databaseURL := strings.TrimSpace(request.DatabaseURL)
+	localizer := i18n.FromContext(r.Context())
 	if request.DatabaseCreate {
 		if err := EnsureDatabase(r.Context(), databaseURL); err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "无法创建或连接 PostgreSQL：" + err.Error()})
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": localizer.Tf("无法创建或连接 PostgreSQL：%s", err)})
 			return
 		}
 	}
 	version, err := TestDatabase(r.Context(), databaseURL)
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": localizer.T(err.Error())})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"version": version})
@@ -394,22 +395,24 @@ func (s *Server) deploy(w http.ResponseWriter, r *http.Request) {
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2<<20))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&answers); err != nil {
-		writeError(w, http.StatusBadRequest, "请求内容无效："+err.Error())
+		writeError(w, r, http.StatusBadRequest, "请求内容无效："+err.Error())
 		return
 	}
 	answers.Target = s.target
 	if s.target == TargetSetup || s.target == TargetWindows || s.target == TargetSystemd {
 		answers.DataDir = s.runner.WorkDir()
 	}
-	problems := answers.Validate()
+	localizer := i18n.FromContext(r.Context())
+	problems := localizeFieldErrors(answers.Validate(), localizer)
 	if len(problems) > 0 {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"errors": problems})
 		return
 	}
-	report := s.preflightReport()
+	report := localizeReport(s.preflightReport(), localizer)
 	if !report.OK {
+		detail := formatLocalizedFieldErrors(requiredFailures(report), localizer)
 		writeJSON(w, http.StatusConflict, map[string]any{
-			"errors": []FieldError{{Field: "preflight", Message: "环境检查未通过：" + FormatFieldErrors(requiredFailures(report))}},
+			"errors": []FieldError{{Field: "preflight", Message: localizer.Tf("环境检查未通过：%s", detail)}},
 			"report": report,
 		})
 		return
@@ -418,14 +421,14 @@ func (s *Server) deploy(w http.ResponseWriter, r *http.Request) {
 		if answers.DatabaseCreate {
 			if err := EnsureDatabase(r.Context(), answers.DatabaseURL); err != nil {
 				writeJSON(w, http.StatusConflict, map[string]any{
-					"errors": []FieldError{{Field: "database_url", Message: "无法创建或连接 PostgreSQL：" + err.Error()}},
+					"errors": []FieldError{{Field: "database_url", Message: localizer.Tf("无法创建或连接 PostgreSQL：%s", err)}},
 				})
 				return
 			}
 		}
 		if _, err := TestDatabase(r.Context(), answers.DatabaseURL); err != nil {
 			writeJSON(w, http.StatusConflict, map[string]any{
-				"errors": []FieldError{{Field: "database_url", Message: "无法连接 PostgreSQL：" + err.Error()}},
+				"errors": []FieldError{{Field: "database_url", Message: localizer.Tf("无法连接 PostgreSQL：%s", err)}},
 			})
 			return
 		}
@@ -434,7 +437,7 @@ func (s *Server) deploy(w http.ResponseWriter, r *http.Request) {
 	if password == "" {
 		generated, err := GenerateAdminPassword()
 		if err != nil {
-			writeError(w, http.StatusInternalServerError, "生成管理员口令失败："+err.Error())
+			writeError(w, r, http.StatusInternalServerError, "生成管理员口令失败："+err.Error())
 			return
 		}
 		password = generated
@@ -442,13 +445,13 @@ func (s *Server) deploy(w http.ResponseWriter, r *http.Request) {
 	view, err := s.runner.Start(answers, password)
 	if err != nil {
 		if errors.Is(err, ErrJobRunning) {
-			writeError(w, http.StatusConflict, err.Error())
+			writeError(w, r, http.StatusConflict, err.Error())
 			return
 		}
-		writeError(w, http.StatusInternalServerError, err.Error())
+		writeError(w, r, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusAccepted, map[string]any{"job": view})
+	writeJSON(w, http.StatusAccepted, map[string]any{"job": localizeJobView(view, localizer)})
 	go s.watchCompletion()
 }
 
@@ -492,12 +495,12 @@ func requiredFailures(report Report) []FieldError {
 
 func (s *Server) job(w http.ResponseWriter, r *http.Request) {
 	from, _ := strconv.ParseInt(r.URL.Query().Get("from"), 10, 64)
-	writeJSON(w, http.StatusOK, s.runner.Snapshot(from))
+	writeJSON(w, http.StatusOK, localizeJobView(s.runner.Snapshot(from), i18n.FromContext(r.Context())))
 }
 
 func (s *Server) cancel(w http.ResponseWriter, r *http.Request) {
 	if !s.runner.Cancel() {
-		writeError(w, http.StatusConflict, "没有正在执行的部署")
+		writeError(w, r, http.StatusConflict, "没有正在执行的部署")
 		return
 	}
 	writeJSON(w, http.StatusAccepted, map[string]any{"canceling": true})
@@ -506,10 +509,10 @@ func (s *Server) cancel(w http.ResponseWriter, r *http.Request) {
 func (s *Server) result(w http.ResponseWriter, r *http.Request) {
 	view := s.runner.Snapshot(0)
 	if view.State != StateSucceeded || view.Result == nil {
-		writeError(w, http.StatusConflict, "部署尚未成功完成")
+		writeError(w, r, http.StatusConflict, "部署尚未成功完成")
 		return
 	}
-	writeJSON(w, http.StatusOK, view.Result)
+	writeJSON(w, http.StatusOK, localizeJobResult(view.Result, i18n.FromContext(r.Context())))
 }
 
 func (s *Server) bootstrapFile(w http.ResponseWriter, r *http.Request) {
@@ -519,7 +522,7 @@ func (s *Server) bootstrapFile(w http.ResponseWriter, r *http.Request) {
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		writeError(w, http.StatusNotFound, "bootstrap.json 不存在")
+		writeError(w, r, http.StatusNotFound, "bootstrap.json 不存在")
 		return
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -537,8 +540,8 @@ func writeJSON(w http.ResponseWriter, status int, payload any) {
 	_ = encoder.Encode(payload)
 }
 
-func writeError(w http.ResponseWriter, status int, message string) {
-	writeJSON(w, status, map[string]string{"error": message})
+func writeError(w http.ResponseWriter, r *http.Request, status int, message string) {
+	writeJSON(w, status, map[string]string{"error": i18n.FromContext(r.Context()).T(message)})
 }
 
 func requireLoopback(addr string) error {
