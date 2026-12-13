@@ -95,6 +95,12 @@ func TestStandardRelyingPartyInterop(t *testing.T) {
 		EmailVerified:     true,
 		SessionID:         "session-1",
 		TenantID:          "tenant-1",
+		AuthorizationClaims: atriumoidc.NewAuthorizationClaims(
+			[]string{"tenant.admin", "member"},
+			[]string{"engineering", "ops"},
+			[]string{"/engineering", "/engineering/backend"},
+			[]string{"audit.read", "identity.user.read"},
+		),
 	})
 	if err != nil {
 		t.Fatalf("sign id token: %v", err)
@@ -108,15 +114,31 @@ func TestStandardRelyingPartyInterop(t *testing.T) {
 		t.Fatalf("claims = subject %q nonce %q", token.Subject, token.Nonce)
 	}
 	var claims struct {
-		SessionID string `json:"sid"`
-		TenantID  string `json:"tenant_id"`
-		Email     string `json:"email"`
+		SessionID   string   `json:"sid"`
+		TenantID    string   `json:"tenant_id"`
+		Email       string   `json:"email"`
+		Roles       []string `json:"roles"`
+		Groups      []string `json:"groups"`
+		OrgUnits    []string `json:"org_units"`
+		Permissions []string `json:"permissions"`
 	}
 	if err := token.Claims(&claims); err != nil {
 		t.Fatalf("claims decode: %v", err)
 	}
 	if claims.SessionID != "session-1" || claims.TenantID != "tenant-1" || claims.Email != "alice@example.test" {
 		t.Fatalf("custom claims = %+v", claims)
+	}
+	if len(claims.Roles) != 2 || claims.Roles[0] != "member" || claims.Roles[1] != "tenant.admin" {
+		t.Fatalf("roles = %v", claims.Roles)
+	}
+	if len(claims.Groups) != 2 || claims.Groups[0] != "engineering" || claims.Groups[1] != "ops" {
+		t.Fatalf("groups = %v", claims.Groups)
+	}
+	if len(claims.OrgUnits) != 2 || claims.OrgUnits[0] != "/engineering" || claims.OrgUnits[1] != "/engineering/backend" {
+		t.Fatalf("org_units = %v", claims.OrgUnits)
+	}
+	if len(claims.Permissions) != 2 || claims.Permissions[0] != "audit.read" || claims.Permissions[1] != "identity.user.read" {
+		t.Fatalf("permissions = %v", claims.Permissions)
 	}
 
 	wrongAudience := provider.Verifier(&gooidc.Config{ClientID: "other-client"})

@@ -236,20 +236,25 @@ func (s *Server) issueTokens(ctx context.Context, user *store.User, client *stor
 	}
 	var idToken string
 	if hasScope(scopes, "openid") {
+		authorization, err := s.authorizationClaims(ctx, user.TenantID, user.ID)
+		if err != nil {
+			return "", "", 0, err
+		}
 		idExpiry := now.Add(s.cfg.Token.IDTTL)
 		claims := oidc.IDClaims{
-			Subject:           user.ID.String(),
-			Audience:          client.ClientID,
-			Expiry:            idExpiry.Unix(),
-			IssuedAt:          now.Unix(),
-			Nonce:             nonce,
-			AuthTime:          authTime.Unix(),
-			AMR:               amr,
-			ACR:               acr,
-			Name:              user.DisplayName,
-			PreferredUsername: user.Username,
-			SessionID:         sessionID,
-			TenantID:          user.TenantID.String(),
+			Subject:             user.ID.String(),
+			Audience:            client.ClientID,
+			Expiry:              idExpiry.Unix(),
+			IssuedAt:            now.Unix(),
+			Nonce:               nonce,
+			AuthTime:            authTime.Unix(),
+			AMR:                 amr,
+			ACR:                 acr,
+			Name:                user.DisplayName,
+			PreferredUsername:   user.Username,
+			SessionID:           sessionID,
+			TenantID:            user.TenantID.String(),
+			AuthorizationClaims: authorization,
 		}
 		if user.Email != "" && !strings.HasPrefix(user.Email, "archived-") {
 			claims.Email = user.Email

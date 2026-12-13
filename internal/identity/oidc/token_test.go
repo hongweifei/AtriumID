@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"os"
@@ -80,5 +81,115 @@ func TestAccessTokenRejectsWrongIssuerAndExpiry(t *testing.T) {
 	}
 	if _, err := issuer.VerifyAccess(wrongAudience); !errors.Is(err, ErrTokenAudience) {
 		t.Fatalf("error = %v, want ErrTokenAudience", err)
+	}
+}
+
+func TestAuthorizationClaimsOrdering(t *testing.T) {
+	view := NewAuthorizationClaims(
+		[]string{"member", "tenant.admin", "member", ""},
+		[]string{"ops", "engineering"},
+		[]string{"/engineering", "/engineering/backend", "/ops"},
+		[]string{"identity.user.read", "audit.read", "identity.user.read"},
+	)
+	wantRoles := []string{"member", "tenant.admin"}
+	wantGroups := []string{"engineering", "ops"}
+	wantUnits := []string{"/engineering", "/engineering/backend", "/ops"}
+	wantPermissions := []string{"audit.read", "identity.user.read"}
+	cases := []struct {
+		name string
+		got  []string
+		want []string
+	}{
+		{"roles", view.Roles, wantRoles},
+		{"groups", view.Groups, wantGroups},
+		{"org_units", view.OrgUnits, wantUnits},
+		{"permissions", view.Permissions, wantPermissions},
+	}
+	for _, tc := range cases {
+		if len(tc.got) != len(tc.want) {
+			t.Fatalf("%s = %v, want %v", tc.name, tc.got, tc.want)
+		}
+		for index := range tc.want {
+			if tc.got[index] != tc.want[index] {
+				t.Fatalf("%s[%d] = %q, want %q", tc.name, index, tc.got[index], tc.want[index])
+			}
+		}
+	}
+	empty := NewAuthorizationClaims(nil, nil, nil, nil)
+	if empty.Roles == nil || empty.Groups == nil || empty.OrgUnits == nil || empty.Permissions == nil {
+		t.Fatalf("empty view has nil slices: %+v", empty)
+	}
+}
+
+func TestAuthorizationClaimsJSONNames(t *testing.T) {
+	claims := IDClaims{
+		Subject: "subject", Audience: "matrix",
+		AuthorizationClaims: NewAuthorizationClaims(
+			[]string{"member"}, []string{"ops"}, []string{"/ops"}, []string{"identity.user.read"},
+		),
+	}
+	raw, err := json.Marshal(claims)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	var decoded map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	for name := range map[string]bool{"roles": true, "groups": true, "org_units": true, "permissions": true} {
+		if _, ok := decoded[name]; !ok {
+			t.Fatalf("claim %q missing from %s", name, raw)
+		}
+	}
+	if _, ok := decoded["AuthorizationClaims"]; ok {
+		t.Fatalf("authorisation view was nested instead of promoted: %s", raw)
+	}
+	raw, err = json.Marshal(IDClaims{AuthorizationClaims: NewAuthorizationClaims(nil, nil, nil, nil)})
+	if err != nil {
+		t.Fatalf("marshal empty: %v", err)
+	}
+	var empty map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &empty); err != nil {
+		t.Fatalf("decode empty: %v", err)
+	}
+	for _, name := range []string{"roles", "groups", "org_units", "permissions"} {
+		value, ok := empty[name]
+		if !ok {
+			t.Fatalf("empty claim %q missing from %s", name, raw)
+		}
+		var list []string
+		if err := json.Unmarshal(value, &list); err != nil || list == nil || len(list) != 0 {
+			t.Fatalf("empty claim %q = %s (%v)", name, value, err)
+		}
+	}
+}
+
+func TestIDTokenAuthorizationClaimsRoundTrip(t *testing.T) {
+	issuer := testIssuer(t)
+	now := time.Now()
+	raw, err := issuer.SignID(IDClaims{
+		Subject: "subject", Audience: "matrix", Expiry: now.Add(time.Minute).Unix(), IssuedAt: now.Unix(),
+		AuthorizationClaims: NewAuthorizationClaims(
+			[]string{"tenant.admin", "member"}, []string{"ops"}, []string{"/ops"}, []string{"audit.read", "identity.user.read"},
+		),
+	})
+	if err != nil {
+		t.Fatalf("sign: %v", err)
+	}
+	claims, err := issuer.VerifyID(raw, "matrix")
+	if err != nil {
+		t.Fatalf("verify: %v", err)
+	}
+	if len(claims.Roles) != 2 || claims.Roles[0] != "member" || claims.Roles[1] != "tenant.admin" {
+		t.Fatalf("roles = %v", claims.Roles)
+	}
+	if len(claims.Groups) != 1 || claims.Groups[0] != "ops" {
+		t.Fatalf("groups = %v", claims.Groups)
+	}
+	if len(claims.OrgUnits) != 1 || claims.OrgUnits[0] != "/ops" {
+		t.Fatalf("org_units = %v", claims.OrgUnits)
+	}
+	if len(claims.Permissions) != 2 || claims.Permissions[0] != "audit.read" {
+		t.Fatalf("permissions = %v", claims.Permissions)
 	}
 }
