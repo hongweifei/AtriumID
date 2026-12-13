@@ -95,6 +95,9 @@ func (s *Server) registerSubmit(w http.ResponseWriter, r *http.Request) {
 		s.renderAccountPage(w, r, http.StatusForbidden, "register", accountPageData{Title: "创建账号", Tenant: tenant.Name, Error: "页面已过期，请重新打开。", CSRF: s.publicCSRF(w), Disabled: s.mailer == nil})
 		return
 	}
+	if !s.allowRateLimit(w, r, "register:ip", s.clientIP(r), s.cfg.RateLimit.RegistrationPerIP) {
+		return
+	}
 	username := strings.TrimSpace(r.PostFormValue("username"))
 	email := strings.TrimSpace(r.PostFormValue("email"))
 	display := strings.TrimSpace(r.PostFormValue("display_name"))
@@ -231,7 +234,13 @@ func (s *Server) forgotSubmit(w http.ResponseWriter, r *http.Request) {
 		s.renderAccountPage(w, r, http.StatusForbidden, "forgot", accountPageData{Title: "找回密码", Error: "页面已过期，请重新打开。", CSRF: s.publicCSRF(w)})
 		return
 	}
+	if !s.allowRateLimit(w, r, "forgot:ip", s.clientIP(r), s.cfg.RateLimit.ForgotPasswordPerIP) {
+		return
+	}
 	email := strings.TrimSpace(r.PostFormValue("email"))
+	if email != "" && !s.allowRateLimit(w, r, "forgot:email", email, s.cfg.RateLimit.ForgotPasswordPerEmail) {
+		return
+	}
 	tenant, ok := s.registrationTenant(r.Context())
 	if ok && s.mailer != nil && email != "" {
 		if user, err := s.st.UserByEmail(r.Context(), tenant.ID, email); err == nil && user.Status == "active" {

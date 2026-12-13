@@ -26,6 +26,7 @@ import (
 	consoleui "github.com/atrium-platform/atrium/internal/identity/console"
 	"github.com/atrium-platform/atrium/internal/identity/detect"
 	"github.com/atrium-platform/atrium/internal/identity/oidc"
+	"github.com/atrium-platform/atrium/internal/identity/ratelimit"
 	"github.com/atrium-platform/atrium/internal/identity/store"
 	"github.com/atrium-platform/atrium/internal/identity/upstream"
 	"github.com/atrium-platform/atrium/internal/platform"
@@ -55,6 +56,7 @@ type Server struct {
 	mailer    *mail.Client
 	upstreams map[string]upstream.Provider
 	i18n      i18n.Handler
+	limiter   *ratelimit.Limiter
 }
 
 // New assembles the server, failing on any invalid configuration.
@@ -134,6 +136,7 @@ func New(cfg *config.Config, log *slog.Logger, st *store.Store) (*Server, error)
 		mailer:    mailer,
 		upstreams: upstreams,
 		i18n:      i18n.Handler{Bundle: bundle, Default: cfg.DefaultLocale, CookieName: i18n.CookieName},
+		limiter:   ratelimit.New(st),
 	}, nil
 }
 

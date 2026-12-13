@@ -117,7 +117,8 @@ type BreachChecker interface {
 	Breached(ctx context.Context, password string) (bool, error)
 }
 
-// PasswordChange is the input to policy validation.
+// PasswordChange is the input to policy validation. ChangedAt is informational;
+// password age is enforced when a local password login is attempted.
 type PasswordChange struct {
 	New        string
 	Attributes []string
@@ -125,6 +126,12 @@ type PasswordChange struct {
 	ChangedAt  time.Time
 	Now        time.Time
 	Breach     BreachChecker
+}
+
+// PasswordExpired reports whether a credential exceeded the configured maximum age.
+// A zero max age disables expiry and a zero change time means the age is unknown.
+func PasswordExpired(changedAt, now time.Time, maxAge time.Duration) bool {
+	return maxAge > 0 && !changedAt.IsZero() && now.Sub(changedAt) > maxAge
 }
 
 // Validate checks the password policy and reports the first violation.
@@ -145,9 +152,6 @@ func (p PasswordPolicy) Validate(ctx context.Context, change PasswordChange) err
 		if len(attribute) >= 3 && strings.Contains(normalized, attribute) {
 			return ErrPasswordContainsID
 		}
-	}
-	if p.MaxAge > 0 && !change.ChangedAt.IsZero() && change.Now.Sub(change.ChangedAt) > p.MaxAge {
-		return ErrPasswordExpired
 	}
 	for i, previous := range change.History {
 		if i >= p.ReuseDepth {

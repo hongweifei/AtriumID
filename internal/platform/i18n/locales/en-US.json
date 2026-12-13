@@ -839,6 +839,11 @@
     "例如 billing.viewer": "for example billing.viewer",
     "租户角色": "Tenant roles",
     "%d 个角色": "%d role|%d roles",
-    "%d 项": "%d item|%d items"
+    "%d 项": "%d item|%d items",
+    "请求过于频繁，请稍后重试": "Too many requests. Try again later.",
+    "请求频率限制暂时不可用，请稍后重试": "Request rate limiting is temporarily unavailable. Try again later.",
+    "密码已过期，请通过找回密码重置后再登录": "The password has expired. Reset it through password recovery before signing in.",
+    "下载恢复码": "Download recovery codes",
+    "Logo 像素尺寸超过限制（最多 1600 万像素）": "The logo exceeds the pixel limit (16 megapixels at most)"
   }
 }

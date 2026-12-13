@@ -156,13 +156,23 @@ func (s *Server) sessionMeetsMFA(ctx context.Context, session *store.Session, te
 	if !decision.Required {
 		return true, nil
 	}
-	for _, method := range session.AMR {
+	return amrSatisfiesMFA(session.AMR), nil
+}
+
+// amrSatisfiesMFA requires both a second factor and a User-Verified assertion.
+// A passkey assertion without user verification records only hwk, so it authenticates
+// the account but cannot satisfy a policy that requires MFA.
+func amrSatisfiesMFA(amr []string) bool {
+	factor, verified := false, false
+	for _, method := range amr {
 		switch method {
-		case "otp", "hwk", "recovery", "mfa":
-			return true, nil
+		case "otp", "hwk", "recovery":
+			factor = true
+		case "mfa":
+			verified = true
 		}
 	}
-	return false, nil
+	return factor && verified
 }
 
 // mfaDecision evaluates policy for a user.

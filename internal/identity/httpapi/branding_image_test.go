@@ -58,3 +58,17 @@ func TestNormalizeLogoPreservesTransparency(t *testing.T) {
 		t.Fatalf("transparent logo mime = %q", mimeType)
 	}
 }
+
+func TestNormalizeLogoRejectsExcessivePixels(t *testing.T) {
+	source := image.NewGray(image.Rect(0, 0, 4100, 4100))
+	var encoded bytes.Buffer
+	if err := png.Encode(&encoded, source); err != nil {
+		t.Fatal(err)
+	}
+	if encoded.Len() > maxLogoUploadBytes {
+		t.Fatalf("compressed fixture is %d bytes", encoded.Len())
+	}
+	if _, _, err := normalizeLogo(encoded.Bytes()); err != errLogoTooManyPixels {
+		t.Fatalf("error = %v, want %v", err, errLogoTooManyPixels)
+	}
+}

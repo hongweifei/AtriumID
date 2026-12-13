@@ -69,6 +69,9 @@ func (s *Server) token(w http.ResponseWriter, r *http.Request) {
 		oauthError(w, http.StatusUnauthorized, "invalid_client", err.Error())
 		return
 	}
+	if !s.allowRateLimit(w, r, "oauth:token", client.ClientID, s.cfg.RateLimit.TokenPerClient) {
+		return
+	}
 	switch grant := r.PostFormValue("grant_type"); grant {
 	case "authorization_code":
 		s.exchangeCode(w, r, client)

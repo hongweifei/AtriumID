@@ -125,7 +125,7 @@ func run(ctx context.Context) error {
 		WriteTimeout:      30 * time.Second,
 		IdleTimeout:       120 * time.Second,
 	}
-	go janitor(ctx, log, st, 5*time.Minute, cfg.AuditRetention)
+	go janitor(ctx, log, st, 5*time.Minute, cfg.AuditRetention, cfg.RateLimit.Window)
 	serverErr := make(chan error, 1)
 	go func() {
 		var serveErr error
@@ -247,7 +247,7 @@ func defaultEnvFile() string {
 }
 
 // janitor expires abandoned credentials and anonymises archived accounts whose purge deadline passed.
-func janitor(ctx context.Context, log *slog.Logger, st *store.Store, interval, auditRetention time.Duration) {
+func janitor(ctx context.Context, log *slog.Logger, st *store.Store, interval, auditRetention, rateLimitWindow time.Duration) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
@@ -274,6 +274,13 @@ func janitor(ctx context.Context, log *slog.Logger, st *store.Store, interval, a
 		}
 		if err := st.PurgeDetectionState(ctx, now, now.Add(-180*24*time.Hour)); err != nil {
 			log.ErrorContext(ctx, "purge detection state", "error", err)
+		}
+		rateLimitRetention := 2 * rateLimitWindow
+		if rateLimitRetention <= 0 {
+			rateLimitRetention = time.Hour
+		}
+		if err := st.PurgeRateLimits(ctx, now.Add(-rateLimitRetention)); err != nil {
+			log.ErrorContext(ctx, "purge rate limits", "error", err)
 		}
 		users, err := st.PurgeableUsers(ctx, now, 200)
 		if err != nil {

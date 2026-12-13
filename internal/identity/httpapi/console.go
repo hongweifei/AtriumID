@@ -184,13 +184,7 @@ func (s *Server) consoleMutationsAllowed(ctx context.Context, state *consoleCont
 	if err != nil || !decision.Required {
 		return err == nil
 	}
-	for _, method := range state.Session.AMR {
-		switch method {
-		case "otp", "hwk", "mfa", "recovery":
-			return true
-		}
-	}
-	return false
+	return amrSatisfiesMFA(state.Session.AMR)
 }
 
 func (s *Server) consoleLoginPage(w http.ResponseWriter, r *http.Request) {
@@ -254,8 +248,14 @@ func (s *Server) consoleLoginSubmit(w http.ResponseWriter, r *http.Request) {
 		}, tenantSlug)
 		return
 	}
+	if !s.allowRateLimit(w, r, "console-login:ip", s.clientIP(r), s.cfg.RateLimit.LoginPerIP) {
+		return
+	}
 	ctx := r.Context()
 	username := strings.TrimSpace(r.PostFormValue("username"))
+	if username != "" && !s.allowRateLimit(w, r, "console-login:user", username, s.cfg.RateLimit.LoginPerUser) {
+		return
+	}
 	password := r.PostFormValue("password")
 	otp := strings.TrimSpace(r.PostFormValue("otp"))
 	view := consoleView{Title: "管理控制台登录", LoginCSRF: s.signedValue(randomNonce())}

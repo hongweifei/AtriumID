@@ -66,6 +66,10 @@ func (s *Server) consoleBrandingSave(w http.ResponseWriter, r *http.Request) {
 		}
 		normalized, contentType, err := normalizeLogo(raw)
 		if err != nil {
+			if err == errLogoTooManyPixels {
+				s.consoleForbidden(w, r, "Logo 像素尺寸超过限制（最多 1600 万像素）")
+				return
+			}
 			if err == errLogoTooLarge {
 				s.consoleForbidden(w, r, "Logo 压缩后仍超过 256 KiB")
 				return

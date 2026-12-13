@@ -39,18 +39,19 @@ type Config struct {
 	LoginFailureThreshold int
 	LoginLockDuration     time.Duration
 
-	WebAuthn WebAuthnConfig
-	Session  SessionConfig
-	Token    TokenConfig
-	Password PasswordConfig
-	Matrix   MatrixConfig
-	Sync     SyncConfig
-	Alert    AlertConfig
-	SMTP     SMTPConfig
-	Upstream UpstreamConfig
-	GitHub   OAuthConfig
-	QQ       OAuthConfig
-	WeChat   OAuthConfig
+	WebAuthn  WebAuthnConfig
+	Session   SessionConfig
+	Token     TokenConfig
+	Password  PasswordConfig
+	RateLimit RateLimitConfig
+	Matrix    MatrixConfig
+	Sync      SyncConfig
+	Alert     AlertConfig
+	SMTP      SMTPConfig
+	Upstream  UpstreamConfig
+	GitHub    OAuthConfig
+	QQ        OAuthConfig
+	WeChat    OAuthConfig
 }
 
 // OAuthConfig configures a social OAuth2 provider.
@@ -100,6 +101,20 @@ type PasswordConfig struct {
 	ReuseDepth int
 	MaxAge     time.Duration
 	MinClasses int
+}
+
+// RateLimitConfig bounds unauthenticated and credential-bearing request rates.
+// Every window is fixed and shared by all account-server nodes.
+type RateLimitConfig struct {
+	Window                 time.Duration
+	LoginPerIP             int
+	LoginPerUser           int
+	RegistrationPerIP      int
+	ForgotPasswordPerIP    int
+	ForgotPasswordPerEmail int
+	TokenPerClient         int
+	IntrospectPerClient    int
+	RevokePerClient        int
 }
 
 // MatrixConfig points the synchronisation service at the homeserver.
@@ -375,6 +390,36 @@ func Load() (*Config, error) {
 	cfg.Password.MaxAge, err = envDuration("ATRIUM_PASSWORD_MAX_AGE", 180*24*time.Hour)
 	if err != nil {
 		return nil, err
+	}
+
+	cfg.RateLimit.Window, err = envDuration("ATRIUM_RATE_LIMIT_WINDOW", time.Minute)
+	if err != nil {
+		return nil, err
+	}
+	rateLimits := []struct {
+		target *int
+		key    string
+		value  int
+	}{
+		{&cfg.RateLimit.LoginPerIP, "ATRIUM_RATE_LIMIT_LOGIN_IP", 20},
+		{&cfg.RateLimit.LoginPerUser, "ATRIUM_RATE_LIMIT_LOGIN_USER", 10},
+		{&cfg.RateLimit.RegistrationPerIP, "ATRIUM_RATE_LIMIT_REGISTER", 5},
+		{&cfg.RateLimit.ForgotPasswordPerIP, "ATRIUM_RATE_LIMIT_FORGOT_IP", 5},
+		{&cfg.RateLimit.ForgotPasswordPerEmail, "ATRIUM_RATE_LIMIT_FORGOT_EMAIL", 3},
+		{&cfg.RateLimit.TokenPerClient, "ATRIUM_RATE_LIMIT_TOKEN", 120},
+		{&cfg.RateLimit.IntrospectPerClient, "ATRIUM_RATE_LIMIT_INTROSPECT", 120},
+		{&cfg.RateLimit.RevokePerClient, "ATRIUM_RATE_LIMIT_REVOKE", 60},
+	}
+	for _, limit := range rateLimits {
+		if *limit.target, err = envInt(limit.key, limit.value); err != nil {
+			return nil, err
+		}
+		if *limit.target <= 0 {
+			return nil, fmt.Errorf("config: %s must be positive", limit.key)
+		}
+	}
+	if cfg.RateLimit.Window <= 0 {
+		return nil, errors.New("config: ATRIUM_RATE_LIMIT_WINDOW must be positive")
 	}
 
 	cfg.WebAuthn.RPID = envOr("ATRIUM_WEBAUTHN_RPID", cfg.Issuer.Hostname())
