@@ -42,7 +42,7 @@ npm run dev
 
 - 静态站点可部署在任意前缀；只有两处需要服务端按前缀配合：
   - `/config.js`、`/index.html`、`/media-worker.js` 需要 `no-cache`（生产 nginx 已这样配置）；
-  - `media-worker.js` 需要用 `Service-Worker-Allowed` 授予其所在前缀的作用域（`/app/` 部署时为 `Service-Worker-Allowed: /app/`），否则浏览器会拒绝 `scope` 为主文档基址的注册，客户端自动回退到 Blob 播放。
+  - `media-worker.js` 需要用 `Service-Worker-Allowed` 授予其所在前缀的作用域；生产 nginx 固定返回 `Service-Worker-Allowed: /`，因此 `/app/`、`/client/` 或根部署都能按主文档基址注册。缺少该响应头时，浏览器会拒绝非脚本目录的作用域，客户端自动回退到 Blob 播放。
 - 资源与 `assets/*.wasm` 可长期缓存；构建文件名带内容哈希，跨前缀共用同一份缓存。
 
 ## 登录与加密
