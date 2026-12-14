@@ -20,8 +20,8 @@ export const zhCN = {
     "storage.title": "浏览器存储不可用",
 
     "config.title": "客户端配置不可用",
-    "config.hint": "请确认部署脚本已生成 /app/config.js，且 window.ATRIUM_CLIENT_CONFIG 包含有效的品牌信息。",
-    "config.errors.missing": "未加载 /app/config.js，缺少客户端运行配置。",
+    "config.hint": "请确认部署脚本已生成 config.js，且 window.ATRIUM_CLIENT_CONFIG 包含有效的品牌信息。",
+    "config.errors.missing": "未加载 config.js，缺少客户端运行配置。",
     "config.errors.invalid": "客户端运行配置格式无效。",
     "config.errors.brandName": "服务名称必须是非空文本。",
     "config.errors.homeserverUrl": "服务地址必须是 http 或 https 的绝对地址，且不能包含账号信息、查询参数或片段。",
@@ -205,8 +205,8 @@ export const enUS: Record<MessageKey, string> = {
     "storage.title": "Browser storage unavailable",
 
     "config.title": "Client configuration unavailable",
-    "config.hint": "Make sure the deployment generated /app/config.js and that window.ATRIUM_CLIENT_CONFIG contains valid branding information.",
-    "config.errors.missing": "/app/config.js was not loaded, so the client has no runtime configuration.",
+    "config.hint": "Make sure the deployment generated config.js and that window.ATRIUM_CLIENT_CONFIG contains valid branding information.",
+    "config.errors.missing": "config.js was not loaded, so the client has no runtime configuration.",
     "config.errors.invalid": "The client runtime configuration is invalid.",
     "config.errors.brandName": "The service name must be non-empty text.",
     "config.errors.homeserverUrl": "The service URL must be an absolute http or https URL without credentials, query, or fragment.",

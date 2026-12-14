@@ -11,17 +11,23 @@ import { isMxcMediaUrl, mediaPlaybackMode, mediaProxySrc } from "../src/media-pr
 
 const HOMESERVER = "https://matrix.example.com";
 const MXC = "mxc://example.com/media-1";
+const BASE_APP = "https://matrix.example.com/app/";
+const BASE_ROOT = "https://matrix.example.com/";
 
 describe("media proxy URL construction", () => {
     it("validates mxc URLs and builds a same-origin proxy URL without tokens", () => {
         expect(isMxcMediaUrl(MXC)).toBe(true);
         expect(isMxcMediaUrl("https://example.com/media")).toBe(false);
         expect(isMxcMediaUrl("mxc://")).toBe(false);
-        const src = mediaProxySrc(MXC);
+        const src = mediaProxySrc(BASE_APP, MXC);
         expect(src).toBe(`/app/media?url=${encodeURIComponent(MXC)}`);
         expect(src).not.toContain("access_token");
         expect(src).not.toContain("Bearer");
-        expect(mediaProxySrc("mxc://bad host/x")).toBeNull();
+        expect(mediaProxySrc(BASE_APP, "mxc://bad host/x")).toBeNull();
+        expect(mediaProxySrc(BASE_ROOT, MXC)).toBe(`/media?url=${encodeURIComponent(MXC)}`);
+        expect(mediaProxySrc("https://matrix.example.com/client/index.html", MXC)).toBe(
+            `/client/media?url=${encodeURIComponent(MXC)}`,
+        );
     });
 
     it("only builds upstream URLs on the configured homeserver origin", () => {

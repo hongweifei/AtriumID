@@ -921,7 +921,7 @@ export class ChatApp {
         allowProxy = true,
     ): Promise<void> {
         if (allowProxy && mediaPlaybackMode(attachment.kind, attachment.encryptedFile !== undefined, this.mediaProxy.isReady) === "proxy") {
-            const src = attachment.mxcUrl === undefined ? null : mediaProxySrc(attachment.mxcUrl);
+            const src = attachment.mxcUrl === undefined ? null : mediaProxySrc(document.baseURI, attachment.mxcUrl);
             if (src !== null) {
                 this.renderMediaElement(host, attachment, src, null, true);
                 return;

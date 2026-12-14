@@ -82,4 +82,22 @@ describe("readWindowConfig", () => {
         }
         expect(() => readWindowConfig("not an object", ORIGIN)).toThrow(ConfigError);
     });
+
+    it("re-reads a replaced runtime config on reload instead of caching it", () => {
+        const first = readWindowConfig({ brandName: "First", primaryColor: "#111111" }, ORIGIN);
+        expect(first.brandName).toBe("First");
+
+        const second = readWindowConfig(
+            { brandName: "Second", primaryColor: "#222222", homeserverUrl: "https://chat.example.com" },
+            ORIGIN,
+        );
+        expect(second).toEqual({
+            brandName: "Second",
+            primaryColor: "#222222",
+            homeserverUrl: "https://chat.example.com",
+        });
+        expect(first.brandName).toBe("First");
+
+        expect(() => readWindowConfig({ brandName: "Second", primaryColor: "#22222" }, ORIGIN)).toThrow(ConfigError);
+    });
 });
