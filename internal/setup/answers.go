@@ -126,14 +126,11 @@ func DefaultAnswersFor(target string) Answers {
 }
 
 func defaultDataDir(target string) string {
-	if target == TargetSystemd || (target == TargetSetup && runtime.GOOS != "windows") {
-		return "/var/lib/atrium"
+	dir, err := DefaultDataDir()
+	if err != nil {
+		return filepath.Join(".", "data")
 	}
-	root := os.Getenv("ProgramData")
-	if root == "" {
-		root = `C:\ProgramData`
-	}
-	return filepath.Join(root, "Atrium")
+	return dir
 }
 
 // GenerateAdminPassword produces a policy-compliant initial administrator password.

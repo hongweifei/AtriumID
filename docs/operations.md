@@ -226,7 +226,7 @@ curl -H "Authorization: Bearer $ATRIUM_METRICS_TOKEN" https://id.example.com/met
 | Windows 服务 | `backup-native.ps1` | `restore-native.ps1 -Backup <目录>` | `uninstall-service.ps1 [-Purge]` |
 | Docker Compose | `backup.sh` | `restore.sh <目录> [--yes] [--no-start]` | `docker compose down` 后按需删除卷 |
 
-原生备份包含 `etc/atrium` 与 `var/lib/atrium`，Windows 包含 `ProgramData\Atrium`；恢复脚本会重建 ACL/属主并重启服务。实际演练至少每季度一次。
+原生备份包含 `etc/atrium` 与 `var/lib/atrium`，Windows 包含 `Program Files\Atrium\data`；恢复脚本会重建 ACL/属主并重启服务。实际演练至少每季度一次。
 
 ## 升级与回滚
 
@@ -250,17 +250,17 @@ cd deploy
 ./upgrade.sh rollback <目录>   # 校验快照，恢复数据库/密钥/归档并保持服务停止
 ```
 
-`apply` 在任何步骤失败都会保留快照路径。`rollback` 只恢复升级前的数据，不会把新二进制重新指向旧库；恢复后必须部署快照 `revision.txt` 对应的旧版本二进制或镜像，再启动服务并执行 `./upgrade.sh status --require-current`。否则新二进制启动时的自动迁移会再次把旧库推进到新版本。
+`apply` 在任何步骤失败都会保留快照路径。`rollback` 只恢复升级前的数据，不会把新二进制重新指向恢复前的数据库；恢复后必须部署快照 `revision.txt` 对应的二进制或镜像，再启动服务并执行 `./upgrade.sh status --require-current`。否则新二进制启动时的自动迁移会再次把数据库推进到新版本。
 
-`upgrade.sh` 假定数据库由 `compose.postgres.yaml` 提供。使用外部托管 PostgreSQL 时，用云厂商的快照、时间点恢复或 `pg_dump` 完成同样的“先验证、再恢复”流程，并把迁移状态与快照时间一起记录；恢复后同样先部署匹配的旧二进制。`deploy/distributed.md` 的多节点部署不会自动执行本脚本。
+`upgrade.sh` 假定数据库由 `compose.postgres.yaml` 提供。使用外部托管 PostgreSQL 时，用云厂商的快照、时间点恢复或 `pg_dump` 完成同样的“先验证、再恢复”流程，并把迁移状态与快照时间一起记录；恢复后同样先部署与快照匹配的二进制。`deploy/distributed.md` 的多节点部署不会自动执行本脚本。
 
-原生部署对等流程：`backup-native.sh` → 停止服务 → 部署旧版本二进制 → `restore-native.sh <目录> --yes` → 启动 → `identityd migrate status --require-current`。Windows 使用 `backup-native.ps1`/`restore-native.ps1 -Backup <目录>`。备份脚本现在会校验 gzip/tar 并生成 `SHA256SUMS`，恢复脚本在删除 schema 前再次校验。
+原生部署对等流程：`backup-native.sh` → 停止服务 → 部署与快照匹配的二进制 → `restore-native.sh <目录> --yes` → 启动 → `identityd migrate status --require-current`。Windows 使用 `backup-native.ps1`/`restore-native.ps1 -Backup <目录>`。备份脚本现在会校验 gzip/tar 并生成 `SHA256SUMS`，恢复脚本在删除 schema 前再次校验。
 
 能回滚与不能回滚的边界：
 
 - 能回滚：整个数据库、密钥目录与归档参与者在快照时刻的一致状态；应用二进制与配置版本（配置另有 `.bak` 回滚）。
 - 不能回滚：单条迁移的逆操作、部分 schema、快照之后新写入的数据（恢复会丢失）、已轮换并移除的字段密钥（旧 TOTP 材料仍不可解密）、Matrix/MAS 层数据（由 `deploy/matrix` 独立编排与备份）。
-- 回滚后不要保留新版本写入的数据副本，也不要让新二进制连接旧库；数据库与二进制必须成对恢复。
+- 回滚后不要保留新版本写入的数据副本，也不要让新二进制连接恢复前的数据库；数据库与二进制必须成对恢复。
 
 ## 配置回滚与日志
 

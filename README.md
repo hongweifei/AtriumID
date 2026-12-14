@@ -81,7 +81,13 @@ Windows 服务器：在仓库根目录执行 `.\build-windows.ps1`，把 `dist/a
 
 配置 `ATRIUM_REGISTRATION_TENANT` 后，登录页提供自助注册与找回密码入口。GitHub、QQ 与微信登录可在管理后台“安装配置”页填写，回调地址由站点域名自动生成；通用 OIDC 使用 `ATRIUM_UPSTREAM_*` 环境变量配置。管理后台“品牌”页可以为每个租户设置独立的登录品牌。部署完成后，浏览器打开 `https://<域名>/console/`；站点域名为 `localhost` 时使用 `https://localhost:8443/console/`。使用 `bootstrap.json` 中的租户标识与管理员账号登录管理控制台。用户、组织单元、组、角色、加密与多因素策略、OIDC 客户端、空间与审计日志都可以在控制台完成。
 
-本地从源码运行时，将 `ATRIUM_INSECURE_HTTP=true`、`ATRIUM_ISSUER=http://localhost:8443`，其余变量按 `.env.example` 填写；生产环境强制 TLS。界面提供简体中文与英文，通过浏览器语言、`atrium_locale` Cookie 与 `ATRIUM_DEFAULT_LOCALE` 决定，页面右上角可以切换。
+本地从源码运行时，将 `ATRIUM_INSECURE_HTTP=true`、`ATRIUM_ISSUER=http://localhost:8443`，其余变量按 `.env.example` 填写；生产环境强制 TLS。数据目录默认是当前目录下的 `data`，可用 `--data-dir` 或 `ATRIUM_DATA_DIR` 指定：
+
+```bash
+go run ./cmd/identityd --data-dir ./data
+```
+
+首次安装会生成 `data/atrium.env`、`bootstrap.json`、密钥、证书与日志。界面提供简体中文与英文，通过浏览器语言、`atrium_locale` Cookie 与 `ATRIUM_DEFAULT_LOCALE` 决定，页面右上角可以切换。
 
 ### Web 客户端
 

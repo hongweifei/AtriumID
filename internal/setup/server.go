@@ -420,7 +420,13 @@ func (s *Server) deploy(w http.ResponseWriter, r *http.Request) {
 	}
 	answers.Target = s.target
 	if s.target == TargetSetup || s.target == TargetWindows || s.target == TargetSystemd {
-		answers.DataDir = s.runner.WorkDir()
+		if answers.DataDir == "" {
+			answers.DataDir = s.runner.WorkDir()
+		}
+		if !filepath.IsAbs(answers.DataDir) {
+			answers.DataDir = filepath.Join(filepath.Dir(s.runner.WorkDir()), answers.DataDir)
+		}
+		answers.DataDir = filepath.Clean(answers.DataDir)
 	}
 	existing, _ := ReadEnvFile(s.runner.EnvFile())
 	if err := answers.EnsureMatrixSecrets(existing); err != nil {

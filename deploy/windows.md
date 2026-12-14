@@ -31,7 +31,10 @@ Windows 使用原生服务；首次启动由账号服务器本身提供安装向
 脚本只做系统级准备：
 
 - 安装程序到 `C:\Program Files\Atrium`。
-- 数据目录 `C:\ProgramData\Atrium`，限制为 `SYSTEM` 与本机管理员访问。
+- 数据目录默认为程序目录下的 `data`，限制为 `SYSTEM` 与本机管理员访问；可用 `-DataDir` 指定绝对路径或相对安装目录的路径：
+  ```powershell
+  .\install-service.ps1 -DataDir D:\AtriumData
+  ```
 - 创建 `atrium-identityd` 自动启动服务，`atrium-syncsd`、`atrium-archiver` 按需启动服务。
 - 创建防火墙入站规则 `Atrium-HTTPS`（TCP 8443）。
 - 启动账号服务器。
@@ -96,12 +99,12 @@ sc.exe stop atrium-identityd
 sc.exe start atrium-identityd
 ```
 
-- 配置：`C:\ProgramData\Atrium\atrium.env`，首次安装成功后写入。
-- 日志：`C:\ProgramData\Atrium\logs\identityd.log`、`syncsd.log`。
+- 配置：数据目录下的 `atrium.env`，首次安装成功后写入。
+- 日志：数据目录下的 `logs\identityd.log`、`syncsd.log`。
 - 升级：替换可执行文件并重启服务。
 - 重新安装：停止服务，删除 `atrium.env`，重启服务进入安装向导。
-- 备份：`backup-native.ps1`；恢复：`restore-native.ps1 -Backup <目录>`。
-- 卸载：`uninstall-service.ps1`，默认保留数据；`-Purge` 一并删除。
+- 备份：`backup-native.ps1 -DataDir <数据目录>`；恢复：`restore-native.ps1 -Backup <目录> -DataDir <数据目录>`。
+- 卸载：`uninstall-service.ps1 -DataDir <数据目录>`，默认保留数据；`-Purge` 一并删除。
 - 日志超过 20 MiB 自动轮转为 `.log.1`；安装配置页提供配置回滚。
 
 ## Matrix 与归档

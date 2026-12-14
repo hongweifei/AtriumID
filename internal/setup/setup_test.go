@@ -726,7 +726,7 @@ func TestNativeMatrixEnvironmentCreatesOIDCClient(t *testing.T) {
 		MatrixRedirectURI:    "https://matrix.id.example.com/upstream/callback/01ARZ3NDEKTSV4RRFFQ69G5FAV",
 		MatrixBackchannelURI: "https://matrix.id.example.com/upstream/backchannel-logout/01ARZ3NDEKTSV4RRFFQ69G5FAV",
 	}
-	env := windowsEnvironment(answers, `C:\ProgramData\Atrium`, "", windowsSecrets{}, nil)
+	env := windowsEnvironment(answers, `C:\AtriumData`, "", windowsSecrets{}, nil)
 	if env["ATRIUM_BOOTSTRAP_CLIENT_ID"] != "matrix" {
 		t.Fatalf("bootstrap client id = %q", env["ATRIUM_BOOTSTRAP_CLIENT_ID"])
 	}

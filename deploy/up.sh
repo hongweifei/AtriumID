@@ -28,8 +28,7 @@ set -a
 set +a
 
 # Docker 控制面 sidecar 需要独立的随机令牌，并需要让宿主 Docker 看到的部署
-# 路径与容器内一致。旧版 atrium.env 没有这两个变量；在解析 compose 前补齐，
-# 避免 --profile matrix 首次启动时 matrix-manager 因空令牌退出。
+# 路径与容器内一致。解析 compose 前补齐这两个变量，避免 matrix-manager 因空令牌退出。
 # 与 envfile.ValidateValue 一致：Compose 与 Bash 只能共同读取不含单引号与行尾
 # 反斜杠的值；单引号在 Compose 的单引号值中没有转义，行尾反斜杠会被当作续行。
 env_value_reason() {

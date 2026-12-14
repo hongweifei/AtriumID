@@ -14,7 +14,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"time"
 
@@ -39,8 +38,14 @@ func main() {
 func run(ctx context.Context) error {
 	flags := flag.NewFlagSet("identityd", flag.ContinueOnError)
 	envFile := flags.String("env-file", "", "环境变量文件")
+	dataDir := flags.String("data-dir", "", "数据目录，默认 ./data")
 	if err := flags.Parse(os.Args[1:]); err != nil {
 		return err
+	}
+	if strings.TrimSpace(*dataDir) != "" {
+		if err := os.Setenv("ATRIUM_DATA_DIR", strings.TrimSpace(*dataDir)); err != nil {
+			return err
+		}
 	}
 	command := flags.Arg(0)
 	if command == "" {
@@ -247,15 +252,7 @@ func valueOr(value, fallback string) string {
 func firstRun(ctx context.Context, envPath string) error {
 	dataDir := os.Getenv("ATRIUM_DATA_DIR")
 	if dataDir == "" {
-		if runtime.GOOS == "windows" {
-			root := os.Getenv("ProgramData")
-			if root == "" {
-				root = `C:\ProgramData`
-			}
-			dataDir = filepath.Join(root, "Atrium")
-		} else {
-			dataDir = "/var/lib/atrium"
-		}
+		dataDir = filepath.Dir(envPath)
 	}
 	bundleDir := ""
 	if executable, err := os.Executable(); err == nil {
@@ -323,14 +320,15 @@ func firstRun(ctx context.Context, envPath string) error {
 }
 
 func defaultEnvFile() string {
-	if runtime.GOOS == "windows" {
-		root := os.Getenv("ProgramData")
-		if root == "" {
-			root = `C:\ProgramData`
-		}
-		return filepath.Join(root, "Atrium", "atrium.env")
+	return filepath.Join(defaultDataDir(), "atrium.env")
+}
+
+func defaultDataDir() string {
+	dir, err := setup.DefaultDataDir()
+	if err != nil {
+		return filepath.Join(".", "data")
 	}
-	return "/etc/atrium/atrium.env"
+	return dir
 }
 
 // janitor expires abandoned credentials, prunes retained archive messages and anonymises

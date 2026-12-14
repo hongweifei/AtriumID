@@ -53,7 +53,7 @@ func TestMergeQuotesAndPreserves(t *testing.T) {
 func TestReadUnescapesWindowsPaths(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "test.env")
-	content := "ATRIUM_TLS_CERT_FILE=\"C:\\\\ProgramData\\\\Atrium\\\\tls.crt\"\n"
+	content := "ATRIUM_TLS_CERT_FILE=\"C:\\\\AtriumData\\\\tls.crt\"\n"
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +61,7 @@ func TestReadUnescapesWindowsPaths(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if values["ATRIUM_TLS_CERT_FILE"] != `C:\ProgramData\Atrium\tls.crt` {
+	if values["ATRIUM_TLS_CERT_FILE"] != `C:\AtriumData\tls.crt` {
 		t.Fatalf("unexpected value: %q", values["ATRIUM_TLS_CERT_FILE"])
 	}
 }
@@ -73,7 +73,7 @@ func TestQuoteRoundTripsThroughRead(t *testing.T) {
 		"ATRIUM_BACKTICK":    "a`id`b",
 		"ATRIUM_SINGLE":      "it's fine",
 		"ATRIUM_DOUBLE":      `say "hi"`,
-		"ATRIUM_BACKSLASH":   `C:\ProgramData\Atrium\tls.crt`,
+		"ATRIUM_BACKSLASH":   `C:\AtriumData\tls.crt`,
 		"ATRIUM_HASH":        "a # b",
 		"ATRIUM_SPACES":      "  padded  ",
 		"ATRIUM_UNICODE":     "密码-🔐-é",
@@ -131,7 +131,7 @@ func TestMergeAcceptsComposeSafeValues(t *testing.T) {
 		"ATRIUM_UNICODE":   "密码-🔐-é",
 		"ATRIUM_HASH":      "a # b",
 		"ATRIUM_DOUBLE":    `say "hi" and "bye"`,
-		"ATRIUM_BACKSLASH": `C:\ProgramData\Atrium\tls.crt`,
+		"ATRIUM_BACKSLASH": `C:\AtriumData\tls.crt`,
 		"ATRIUM_INNER_MIX": `$HOME "x" \ #z !history`,
 		"ATRIUM_EMPTY":     "",
 	}

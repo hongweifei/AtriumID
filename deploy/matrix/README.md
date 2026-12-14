@@ -227,7 +227,7 @@ ATRIUM_MAS_UPSTREAMS='[
 
 无效 JSON、非数组、缺少字段、非法/重复 `id`、非绝对 https 或带用户信息/查询/片段的 `issuer`、`discovery_mode: disabled` 或含换行的 `client_secret` 会以非零退出并说明第几项；不会写入 `atrium.yaml`。空字符串、未设置或 `[]` 只生成默认账号服务器 provider。默认 provider 的 `ATRIUM_MAS_DISCOVERY_MODE` 同样只接受 `oidc` 或 `insecure`。
 
-密钥文件由 `data/mas/secrets/.upstreams.managed` 记录管理范围。删除 provider 后，后续 apply 只删除该清单中列出的 `upstream-<id>`（以及旧版可能的 `upstream-<id>.secret`）；不在清单中的其他密钥不会删除。上游密钥变化计入配置哈希，会触发 MAS 重建。
+密钥文件由 `data/mas/secrets/.upstreams.managed` 记录管理范围。删除 provider 后，后续 apply 只删除该清单中列出的 `upstream-<id>`；不在清单中的其他密钥不会删除。上游密钥变化计入配置哈希，会触发 MAS 重建。
 
 > **架构警告**：`ATRIUM_MAS_UPSTREAMS` 中的直连 provider 由 MAS 直接完成登录，**绕过账号服务器的 MFA、SCIM 同步与租户/策略判定路径**。这样登录的用户直接由 MAS/Synapse 创建或关联，不会经过账号服务器的策略、SCIM 供应、会话与审计链路。除非明确接受这一边界，生产环境应保持默认的单一账号服务器 provider。
 
@@ -311,7 +311,7 @@ Vite 开发服务器（默认 `http://localhost:5173/`）运行同源 SPA，并�
 
 - 安全面板依赖 MAS/Synapse 提供交叉签名与 key backup；首次登录的未验证设备无法自行完成验证，需在已登录设备上进入“安全”接受/发起 SAS。真实跨设备验证与备份恢复未在离线环境执行。
 - MAS 模板与 `mas-templates/` 按 1.31.0 固定；升级镜像时必须重新提取完整模板/翻译、重新应用 Atrium 修改、更新 `UPSTREAM-MANIFEST` 并运行 `mas templates check`。账号 React 文案映射同样按 1.31.0 固定。更新 `mas-templates/` 后使用 `setup.sh --reset-templates` 才会覆盖已部署模板树。
-- 视频依赖浏览器解码能力；不支持的编码显示“不支持此视频格式”。媒体下载整体保存为 Blob，大视频会占用较多内存；媒体下载依赖 Synapse 认证媒体端点，旧版服务器或未启用认证媒体时会显示加载错误。
+- 视频依赖浏览器解码能力；不支持的编码显示“不支持此视频格式”。媒体下载整体保存为 Blob，大视频会占用较多内存；媒体下载依赖 Synapse 认证媒体端点，未启用认证媒体时会显示加载错误。
 
 ## 请求体上限与媒体上传
 

@@ -16,12 +16,10 @@ import (
 )
 
 const (
-	identityUnit  = "atrium-identityd"
-	syncUnit      = "atrium-syncsd"
-	archiveUnit   = "atrium-archiver"
-	defaultConfig = "/etc/atrium"
-	defaultUnits  = "/etc/systemd/system"
-	defaultData   = "/var/lib/atrium"
+	identityUnit = "atrium-identityd"
+	syncUnit     = "atrium-syncsd"
+	archiveUnit  = "atrium-archiver"
+	defaultUnits = "/etc/systemd/system"
 )
 
 // SystemdManager installs the services as native systemd units.
@@ -44,8 +42,12 @@ func NewSystemdManager(bundleDir string, log *slog.Logger) (*SystemdManager, err
 	if err != nil {
 		return nil, err
 	}
+	dataDir, err := DataDir(absolute)
+	if err != nil {
+		return nil, err
+	}
 	manager := &SystemdManager{
-		bundleDir: absolute, configDir: defaultConfig, unitDir: defaultUnits, dataDirBase: defaultData,
+		bundleDir: absolute, configDir: dataDir, unitDir: defaultUnits, dataDirBase: dataDir,
 		log: log, runCommand: executeCommand, health: checkHealth,
 	}
 	manager.bootstrapFn = manager.bootstrap

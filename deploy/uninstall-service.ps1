@@ -1,8 +1,10 @@
 ﻿#Requires -RunAsAdministrator
-param([switch]$Purge)
+param([string]$DataDir = "", [switch]$Purge)
 $ErrorActionPreference = "Stop"
 $InstallDir = "C:\Program Files\Atrium"
-$DataDir = Join-Path $env:ProgramData "Atrium"
+if (-not $DataDir) { $DataDir = "data" }
+if (-not [System.IO.Path]::IsPathRooted($DataDir)) { $DataDir = Join-Path $InstallDir $DataDir }
+$DataDir = [System.IO.Path]::GetFullPath($DataDir)
 
 foreach ($name in @("atrium-identityd", "atrium-syncsd", "atrium-archiver")) {
     sc.exe stop $name 2>$null | Out-Null

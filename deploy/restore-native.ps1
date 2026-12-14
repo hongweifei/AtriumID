@@ -1,6 +1,7 @@
 ﻿#Requires -RunAsAdministrator
 param(
     [Parameter(Mandatory = $true)][string]$Backup,
+    [string]$DataDir = "",
     [switch]$Yes
 )
 $ErrorActionPreference = "Stop"
@@ -22,12 +23,22 @@ foreach ($name in @("atrium-identityd", "atrium-syncsd", "atrium-archiver")) {
 & tar.exe -C C:\ -xzf (Join-Path $Backup "config-data.tar.gz")
 if ($LASTEXITCODE -ne 0) { throw "恢复配置失败" }
 
-$DataDir = Join-Path $env:ProgramData "Atrium"
+$InstallDir = "C:\Program Files\Atrium"
+if (-not $DataDir) { $DataDir = "data" }
+if (-not [System.IO.Path]::IsPathRooted($DataDir)) { $DataDir = Join-Path $InstallDir $DataDir }
+$DataDir = [System.IO.Path]::GetFullPath($DataDir)
 $EnvFile = Join-Path $DataDir "atrium.env"
 $values = @{}
 Get-Content $EnvFile | ForEach-Object {
-    if ($_ -match '^([A-Z0-9_]+)="(.*)"$') {
-        $values[$matches[1]] = $matches[2].Replace('\"', '"').Replace('\\', '\')
+    if ($_ -match '^([A-Z0-9_]+)=(.*)$') {
+        $key = $matches[1]
+        $value = $matches[2]
+        if ($value -match '^"(.*)"$') {
+            $value = $matches[1].Replace('\"', '"').Replace('\\', '\')
+        } elseif ($value -match "^'(.*)'$") {
+            $value = $matches[1]
+        }
+        $values[$key] = $value
     }
 }
 icacls $DataDir /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" /T | Out-Null

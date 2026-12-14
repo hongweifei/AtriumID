@@ -1,10 +1,17 @@
-﻿#Requires -RunAsAdministrator
+﻿﻿#Requires -RunAsAdministrator
 # 注册 Windows 原生服务；首次启动后在浏览器完成安装。
+param([string]$DataDir = "")
 $ErrorActionPreference = "Stop"
 
 $Source = Split-Path -Parent $MyInvocation.MyCommand.Path
 $InstallDir = "C:\Program Files\Atrium"
-$DataDir = Join-Path $env:ProgramData "Atrium"
+# 数据目录跟随程序目录；可用 -DataDir 指定绝对路径或相对安装目录的路径。
+if (-not $DataDir) {
+    $DataDir = Join-Path $InstallDir "data"
+} elseif (-not [System.IO.Path]::IsPathRooted($DataDir)) {
+    $DataDir = Join-Path $InstallDir $DataDir
+}
+$DataDir = [System.IO.Path]::GetFullPath($DataDir)
 $EnvFile = Join-Path $DataDir "atrium.env"
 
 $IdentityExe = Join-Path $InstallDir "identityd.exe"

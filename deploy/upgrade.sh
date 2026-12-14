@@ -2,7 +2,7 @@
 # 安全升级与回滚：快照、迁移状态检查、应用迁移、从快照恢复。
 #
 # 迁移是只进不退的；回滚意味着停服、恢复升级前的数据库/密钥快照，并部署快照对应的
-# 旧版本二进制。本脚本不会执行不可靠的 down 迁移，也不会在旧库上启动新二进制。
+# 二进制。本脚本不会执行不可靠的 down 迁移，也不会在恢复前的数据库上启动新二进制。
 set -euo pipefail
 
 DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -91,7 +91,7 @@ case "${1:-}" in
     snapshot
     echo "构建身份服务镜像…"
     "${COMPOSE[@]}" build identityd syncsd
-    echo "停止身份服务，避免旧二进制连接迁移中的库…"
+    echo "停止身份服务，避免运行中的二进制连接迁移中的数据库…"
     "${COMPOSE[@]}" stop identityd syncsd
     echo "执行迁移…"
     if ! migrate up; then

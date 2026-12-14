@@ -55,17 +55,23 @@ func NewWindowsManager(bundleDir string, log *slog.Logger) (*WindowsManager, err
 	return manager, nil
 }
 
-// WorkDir returns the default data directory shown by the interface.
-func (m *WindowsManager) WorkDir() string { return defaultDataDir(TargetWindows) }
+// WorkDir returns the configurable data directory shown by the interface.
+func (m *WindowsManager) WorkDir() string {
+	dir, err := DataDir(m.bundleDir)
+	if err != nil {
+		return filepath.Join(m.bundleDir, "data")
+	}
+	return dir
+}
 
 // EnvFile returns the environment file inside the data directory.
 func (m *WindowsManager) EnvFile() string {
-	return filepath.Join(defaultDataDir(TargetWindows), "atrium.env")
+	return filepath.Join(m.WorkDir(), "atrium.env")
 }
 
 // BootstrapFile returns the default bootstrap result path.
 func (m *WindowsManager) BootstrapFile() string {
-	return filepath.Join(defaultDataDir(TargetWindows), "bootstrap.json")
+	return filepath.Join(m.WorkDir(), "bootstrap.json")
 }
 
 // Snapshot returns the current job view.
