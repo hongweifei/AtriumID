@@ -131,7 +131,7 @@ func TestBaselinePlanChecksAlteredColumns(t *testing.T) {
 }
 
 func TestBaselinePlanLatestAndUnknown(t *testing.T) {
-	plan, err := PlanMigrationBaseline(migrations.FS, "0021_platform_enforcement.sql")
+	plan, err := PlanMigrationBaseline(migrations.FS, "0022_scim.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,6 +140,9 @@ func TestBaselinePlanLatestAndUnknown(t *testing.T) {
 	}
 	if !tableRequirement(plan.Required, "platform_identity") || !tableRequirement(plan.Required, "platform_identity_member") {
 		t.Fatal("platform identity tables not required at the latest baseline")
+	}
+	if !tableRequirement(plan.Required, "scim_token") {
+		t.Fatal("scim token table not required at the latest baseline")
 	}
 	if !columnRequirement(plan.Required, "app_tenant", "brand_name") {
 		t.Fatal("altered app_tenant column not required at the latest baseline")

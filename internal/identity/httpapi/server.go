@@ -199,6 +199,8 @@ func (s *Server) Handler() http.Handler {
 
 	r.Handle("/console/assets/*", s.console.Assets())
 
+	s.mountSCIM(r)
+
 	r.Post("/jml/events", s.jmlIngest)
 
 	r.Route("/console", func(cr chi.Router) {
@@ -255,6 +257,9 @@ func (s *Server) Handler() http.Handler {
 		r.Use(s.adminOnly)
 		r.Post("/tenants", s.adminCreateTenant)
 		r.Get("/tenants", s.adminListTenants)
+		r.Post("/tenants/{tenantID}/scim-tokens", s.adminCreateSCIMToken)
+		r.Get("/tenants/{tenantID}/scim-tokens", s.adminListSCIMTokens)
+		r.Delete("/tenants/{tenantID}/scim-tokens/{tokenID}", s.adminRevokeSCIMToken)
 		r.Post("/org-units", s.adminCreateOrgUnit)
 		r.Post("/groups", s.adminCreateGroup)
 		r.Post("/groups/members", s.adminChangeGroupMember)
