@@ -45,7 +45,7 @@ const membership = {
   username: "alice",
   email: "alice@acme.example",
   user_status: "active",
-  link_source: "backfill",
+  link_source: "email",
   linked_at: "2026-01-06T10:00:00Z",
 };
 

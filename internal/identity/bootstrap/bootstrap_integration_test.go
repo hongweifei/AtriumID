@@ -106,6 +106,10 @@ func TestBootstrapCreatesAndRepeats(t *testing.T) {
 	if len(bindings) != 1 || bindings[0].RoleKey != "tenant.admin" {
 		t.Fatalf("bindings = %+v", bindings)
 	}
+	identity, err := st.PlatformIdentityForUser(ctx, tenant.ID, user.ID)
+	if err != nil || identity.PrimaryEmail != store.NormalizeEmail(user.Email) {
+		t.Fatalf("bootstrap platform identity = %+v, %v", identity, err)
+	}
 
 	second, err := bootstrap.Run(ctx, st, cfg, params, log)
 	if err != nil {
