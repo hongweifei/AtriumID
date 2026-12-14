@@ -58,6 +58,14 @@ export function isAllowedTargetUrl(target, homeserverUrl) {
     return target.origin === homeserver.origin && ALLOWED_MEDIA_PATH.test(target.pathname);
 }
 
+// The worker is packaged next to the document, so its own location decides the
+// deployment prefix: it answers the sibling `media` path of whatever URL it was
+// served from, and no prefix is hardcoded here.
+export function mediaEndpointPath(workerUrl) {
+    const directory = new URL(".", workerUrl);
+    return new URL("media", directory).pathname;
+}
+
 export function isValidRange(value) {
     if (value === null || value === "") return false;
     if (value.length > 200 || /[\r\n]/.test(value)) return false;
@@ -163,7 +171,8 @@ if (
     });
     self.addEventListener("fetch", (event) => {
         const url = new URL(event.request.url);
-        if (url.origin !== self.location.origin || url.pathname !== "/app/media") return;
+        if (url.origin !== self.location.origin) return;
+        if (url.pathname !== mediaEndpointPath(self.location.href)) return;
         event.respondWith(handleMediaRequest(event.request, url));
     });
 }

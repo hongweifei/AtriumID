@@ -1,4 +1,5 @@
 import type { AttachmentKind } from "./security";
+import { mediaProxyPath, serviceWorkerDeployment } from "./base";
 
 export type MediaPlaybackMode = "proxy" | "blob";
 
@@ -8,9 +9,9 @@ export function isMxcMediaUrl(value: string): boolean {
     return MXC_PATTERN.test(value);
 }
 
-export function mediaProxySrc(mxcUrl: string): string | null {
+export function mediaProxySrc(baseUri: string, mxcUrl: string): string | null {
     if (!isMxcMediaUrl(mxcUrl)) return null;
-    return `/app/media?url=${encodeURIComponent(mxcUrl)}`;
+    return `${mediaProxyPath(baseUri)}?url=${encodeURIComponent(mxcUrl)}`;
 }
 
 export function mediaPlaybackMode(kind: AttachmentKind, encrypted: boolean, proxyReady: boolean): MediaPlaybackMode {
@@ -41,8 +42,9 @@ export class MediaProxyBridge {
         this.cachedToken = token;
         if (!("serviceWorker" in navigator)) return false;
         try {
-            const registration = await navigator.serviceWorker.register("/app/media-worker.js", {
-                scope: "/app/",
+            const deployment = serviceWorkerDeployment(document.baseURI);
+            const registration = await navigator.serviceWorker.register(deployment.scriptUrl, {
+                scope: deployment.scope,
                 type: "module",
             });
             await navigator.serviceWorker.ready;

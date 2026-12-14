@@ -1,5 +1,6 @@
 import type { MatrixClient } from "matrix-js-sdk";
 import "./styles.css";
+import { deploymentBaseUrl } from "./base";
 import { ConfigError, readWindowConfig, type ClientConfig } from "./config";
 import { AuthFlowError, errorMessageKey } from "./errors";
 import { Translator, type Locale } from "./i18n";
@@ -135,7 +136,7 @@ if (runtime !== null) {
         authState = { busy: true, busyLabel: translator.t("auth.signingIn"), error: null, status: translator.t("auth.signingIn") };
         paintAuth();
         try {
-            const redirectUrl = new URL("/app/", window.location.origin).href;
+            const redirectUrl = deploymentBaseUrl(document.baseURI);
             const url = await resolveSsoLoginUrl(clientConfig, redirectUrl);
             window.location.assign(url);
         } catch (error) {
