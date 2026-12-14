@@ -46,6 +46,9 @@ type Config struct {
 	AuditRetention          time.Duration
 	LoginFailureThreshold   int
 	LoginLockDuration       time.Duration
+	// PlatformEmailLinkPolicy is the configured ATRIUM_PLATFORM_EMAIL_LINK_POLICY value:
+	// all, verified (default) or manual.
+	PlatformEmailLinkPolicy string
 
 	WebAuthn  WebAuthnConfig
 	Session   SessionConfig
@@ -125,6 +128,14 @@ type TokenConfig struct {
 const (
 	AuthorizationClaimsAlways = "always"
 	AuthorizationClaimsScope  = "scope"
+)
+
+// Accepted ATRIUM_PLATFORM_EMAIL_LINK_POLICY values. Verified is the default: an account
+// joins an existing platform identity by email only after the address is verified.
+const (
+	PlatformEmailLinkAll      = "all"
+	PlatformEmailLinkVerified = "verified"
+	PlatformEmailLinkManual   = "manual"
 )
 
 // PasswordConfig is the credential policy of a tenant unless overridden.
@@ -403,6 +414,12 @@ func Load() (*Config, error) {
 	cfg.SigningKeyFile = resolver.Get(secrets.SigningKeyFile)
 	if cfg.SigningKeyDir == "" && cfg.SigningKeyFile == "" {
 		cfg.SigningKeyDir = envOr("ATRIUM_SIGNING_KEY_DIR", "/run/secrets/oidc-keys")
+	}
+	cfg.PlatformEmailLinkPolicy = envOr("ATRIUM_PLATFORM_EMAIL_LINK_POLICY", PlatformEmailLinkVerified)
+	switch cfg.PlatformEmailLinkPolicy {
+	case PlatformEmailLinkAll, PlatformEmailLinkVerified, PlatformEmailLinkManual:
+	default:
+		return nil, errors.New("config: ATRIUM_PLATFORM_EMAIL_LINK_POLICY must be all, verified or manual")
 	}
 	if cfg.DatabaseURL, err = requireSecret(resolver, secrets.DatabaseURL); err != nil {
 		return nil, err

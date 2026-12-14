@@ -139,6 +139,9 @@ func (s *Server) requireSession(w http.ResponseWriter, r *http.Request) (*store.
 		platform.WriteProblem(w, r, http.StatusUnauthorized, "login_required", "需要先登录")
 		return nil, false
 	}
+	if !s.requirePlatformIdentityActive(w, r, session.TenantID, session.UserID) {
+		return nil, false
+	}
 	if err := s.st.TouchSession(r.Context(), session.ID, s.now().UTC(), s.now().UTC().Add(s.cfg.Session.IdleTTL)); err != nil {
 		platform.InternalError(w, r, s.log, err)
 		return nil, false

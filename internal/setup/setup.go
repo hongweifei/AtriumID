@@ -214,6 +214,7 @@ func (m *SetupManager) bootstrap(ctx context.Context, a Answers, adminPassword s
 		return bootstrapDocument{}, err
 	}
 	defer st.Close()
+	st.SetEmailLinkPolicy(store.EmailLinkPolicy(cfg.PlatformEmailLinkPolicy))
 	if err := st.Migrate(ctx, migrations.FS); err != nil {
 		return bootstrapDocument{}, err
 	}

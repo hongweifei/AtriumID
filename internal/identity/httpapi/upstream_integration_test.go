@@ -91,3 +91,43 @@ func TestUpstreamUserTenantIsolation(t *testing.T) {
 		t.Fatalf("tenant A upstream user = %+v, %v", userA, err)
 	}
 }
+
+func TestUpstreamVerifiedEmailStampsVerification(t *testing.T) {
+	st := openUpstreamStore(t)
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	tenant := &store.Tenant{
+		ID: uuid.New(), Slug: "upstream-verify-" + uuid.NewString()[:8], Name: "外部验证租户",
+		Status: "active", CreatedAt: now, UpdatedAt: now,
+	}
+	if err := st.CreateTenant(ctx, tenant); err != nil {
+		t.Fatalf("tenant: %v", err)
+	}
+	s := &Server{st: st, now: time.Now}
+	verifiedEmail := "external-verified-" + uuid.NewString()[:8] + "@example.test"
+	verifiedUser, err := s.upstreamUser(ctx, &store.AuthRequest{TenantID: tenant.ID}, "github",
+		upstream.Identity{Subject: "verified-" + uuid.NewString(), Email: verifiedEmail, EmailVerified: true})
+	if err != nil {
+		t.Fatalf("verified upstream user: %v", err)
+	}
+	storedVerified, err := st.UserByID(ctx, verifiedUser.ID)
+	if err != nil || storedVerified.EmailVerifiedAt == nil {
+		t.Fatalf("verified creation = %+v, %v", storedVerified, err)
+	}
+	unverifiedUser, err := s.upstreamUser(ctx, &store.AuthRequest{TenantID: tenant.ID}, "qq",
+		upstream.Identity{Subject: "unverified-" + uuid.NewString(), Email: "external-unverified-" + uuid.NewString()[:8] + "@example.test"})
+	if err != nil {
+		t.Fatalf("unverified upstream user: %v", err)
+	}
+	storedUnverified, err := st.UserByID(ctx, unverifiedUser.ID)
+	if err != nil || storedUnverified.EmailVerifiedAt != nil {
+		t.Fatalf("unverified creation = %+v, %v", storedUnverified, err)
+	}
+	// The verified creation carries the directory link its email policy requires.
+	if _, err := st.PlatformIdentityForUser(ctx, tenant.ID, verifiedUser.ID); err != nil {
+		t.Fatalf("verified upstream account has no platform identity: %v", err)
+	}
+	if _, err := st.PlatformIdentityForUser(ctx, tenant.ID, unverifiedUser.ID); err != nil {
+		t.Fatalf("unverified upstream account has no platform identity: %v", err)
+	}
+}

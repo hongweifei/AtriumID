@@ -258,14 +258,14 @@ func (s *Store) GroupsForUser(ctx context.Context, userID uuid.UUID) ([]Group, e
 
 const userColumns = `id, tenant_id, username, email, display_name, locale, status, password_hash,
 	password_updated_at, failed_attempts, locked_until, created_at, updated_at,
-	disabled_at, archived_at, purge_after`
+	disabled_at, archived_at, purge_after, email_verified_at`
 
 func scanUser(row pgx.Row) (*User, error) {
 	var u User
 	var locale *string
 	err := row.Scan(&u.ID, &u.TenantID, &u.Username, &u.Email, &u.DisplayName, &locale, &u.Status, &u.PasswordHash,
 		&u.PasswordUpdatedAt, &u.FailedAttempts, &u.LockedUntil, &u.CreatedAt, &u.UpdatedAt,
-		&u.DisabledAt, &u.ArchivedAt, &u.PurgeAfter)
+		&u.DisabledAt, &u.ArchivedAt, &u.PurgeAfter, &u.EmailVerifiedAt)
 	if err != nil {
 		return nil, notFound(err)
 	}
@@ -282,10 +282,10 @@ func (s *Store) CreateUser(ctx context.Context, u *User) error {
 		locale = &u.Locale
 	}
 	_, err := s.q().Exec(ctx,
-		`INSERT INTO app_user (`+userColumns+`) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
+		`INSERT INTO app_user (`+userColumns+`) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
 		u.ID, u.TenantID, u.Username, u.Email, u.DisplayName, locale, u.Status, u.PasswordHash,
 		u.PasswordUpdatedAt, u.FailedAttempts, u.LockedUntil, u.CreatedAt, u.UpdatedAt,
-		u.DisabledAt, u.ArchivedAt, u.PurgeAfter)
+		u.DisabledAt, u.ArchivedAt, u.PurgeAfter, u.EmailVerifiedAt)
 	if err != nil {
 		return fmt.Errorf("store: create user: %w", err)
 	}
@@ -347,16 +347,21 @@ func (s *Store) LocalePreferences(ctx context.Context, tenantID, userID uuid.UUI
 	return userLocale, tenantLocale, nil
 }
 
-// UpdateUserProfile rewrites display name and email. The platform directory follows the
-// email only when the new address is unambiguous, so a shared person identity never
-// silently discards another tenant account's canonical email.
+// UpdateUserProfile rewrites display name and email. Changing the address clears the
+// verified timestamp; the platform directory follows the new address only when the active
+// email-link policy allows it and the account is verified, so a shared person identity
+// never silently discards another tenant account's canonical email.
 func (s *Store) UpdateUserProfile(ctx context.Context, id uuid.UUID, displayName, email string, at time.Time) error {
 	var previous string
 	if err := s.q().QueryRow(ctx, `SELECT email FROM app_user WHERE id = $1`, id).Scan(&previous); err != nil {
 		return notFound(err)
 	}
 	tag, err := s.q().Exec(ctx,
-		`UPDATE app_user SET display_name = $2, email = $3, updated_at = $4 WHERE id = $1`,
+		`UPDATE app_user SET display_name = $2, email = $3, updated_at = $4,
+		        email_verified_at = CASE
+		            WHEN lower(btrim(email)) = lower(btrim($3)) THEN email_verified_at
+		            ELSE NULL END
+		  WHERE id = $1`,
 		id, displayName, email, at)
 	if err != nil {
 		return fmt.Errorf("store: update profile: %w", err)
@@ -367,7 +372,39 @@ func (s *Store) UpdateUserProfile(ctx context.Context, id uuid.UUID, displayName
 	if NormalizeEmail(previous) == NormalizeEmail(email) {
 		return nil
 	}
+	if !s.platformEmailSyncAllowed(ctx, id) {
+		return nil
+	}
 	return s.syncPlatformIdentityEmail(ctx, id, email, at)
+}
+
+// SetUserEmailVerified stamps a verified email. Self-service verification and a verified
+// external-provider email call this before the directory follows the address.
+func (s *Store) SetUserEmailVerified(ctx context.Context, id uuid.UUID, at time.Time) error {
+	tag, err := s.q().Exec(ctx,
+		`UPDATE app_user SET email_verified_at = $2 WHERE id = $1`, id, at)
+	if err != nil {
+		return fmt.Errorf("store: mark email verified: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// platformEmailSyncAllowed reports whether the directory may follow this account's email
+// under the active policy. The all policy always follows it; verified requires the address
+// to be verified; manual never moves the canonical key automatically.
+func (s *Store) platformEmailSyncAllowed(ctx context.Context, userID uuid.UUID) bool {
+	if s.effectiveEmailLinkPolicy() != EmailLinkVerified {
+		return s.effectiveEmailLinkPolicy() == EmailLinkAll
+	}
+	var verifiedAt *time.Time
+	if err := s.q().QueryRow(ctx,
+		`SELECT email_verified_at FROM app_user WHERE id = $1`, userID).Scan(&verifiedAt); err != nil {
+		return false
+	}
+	return verifiedAt != nil
 }
 
 // SetUserStatus transitions the lifecycle state and stamps the matching timestamp.

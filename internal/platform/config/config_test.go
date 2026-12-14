@@ -168,3 +168,28 @@ func TestLoadRejectsInvalidReplayBatchLimit(t *testing.T) {
 		t.Fatalf("default limit = %d", cfg.Sync.ReplayBatchLimit)
 	}
 }
+
+func TestPlatformEmailLinkPolicy(t *testing.T) {
+	setMinimalConfigEnv(t)
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("load defaults: %v", err)
+	}
+	if cfg.PlatformEmailLinkPolicy != PlatformEmailLinkVerified {
+		t.Fatalf("default policy = %q", cfg.PlatformEmailLinkPolicy)
+	}
+	for _, policy := range []string{PlatformEmailLinkAll, PlatformEmailLinkVerified, PlatformEmailLinkManual} {
+		t.Setenv("ATRIUM_PLATFORM_EMAIL_LINK_POLICY", policy)
+		cfg, err = Load()
+		if err != nil {
+			t.Fatalf("load %q: %v", policy, err)
+		}
+		if cfg.PlatformEmailLinkPolicy != policy {
+			t.Fatalf("policy = %q, want %q", cfg.PlatformEmailLinkPolicy, policy)
+		}
+	}
+	t.Setenv("ATRIUM_PLATFORM_EMAIL_LINK_POLICY", "sometimes")
+	if _, err := Load(); err == nil {
+		t.Fatal("invalid email link policy accepted")
+	}
+}

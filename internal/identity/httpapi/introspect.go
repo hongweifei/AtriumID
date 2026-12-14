@@ -52,6 +52,16 @@ func (s *Server) introspect(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
+		if active {
+			// The platform_id claim is a snapshot of issuance time. Resolve the linked
+			// identity from the token's tenant and subject so an old token reflects a
+			// suspension that happened afterwards.
+			tenantID, tenantErr := uuid.Parse(claims.TenantID)
+			userID, userErr := uuid.Parse(claims.Subject)
+			if tenantErr != nil || userErr != nil || !s.platformIdentityActive(ctx, tenantID, userID) {
+				active = false
+			}
+		}
 		if !active {
 			platform.WriteJSON(w, http.StatusOK, map[string]any{"active": false})
 			return
@@ -88,6 +98,8 @@ func (s *Server) introspect(w http.ResponseWriter, r *http.Request) {
 	if active {
 		session, err := s.st.SessionByID(ctx, record.SessionID)
 		if err != nil || !s.sessionLive(session) {
+			active = false
+		} else if !s.platformIdentityActive(ctx, record.TenantID, record.UserID) {
 			active = false
 		}
 	}

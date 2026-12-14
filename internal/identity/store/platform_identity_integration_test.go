@@ -187,6 +187,7 @@ func createPlatformTestUser(t *testing.T, st *store.Store, tenantID uuid.UUID, e
 
 func TestPlatformIdentityDirectoryLifecycle(t *testing.T) {
 	st := openStore(t)
+	st.SetEmailLinkPolicy(store.EmailLinkAll)
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	newTenant := func(label string) *store.Tenant {
@@ -409,5 +410,326 @@ func TestPlatformIdentityPermissionCatalogue(t *testing.T) {
 		if tenantPermissions.Has(key) {
 			t.Fatalf("tenant administrator inherited %s", key)
 		}
+	}
+}
+
+func createPlatformTestUserState(t *testing.T, st *store.Store, tenantID uuid.UUID, email string, verified bool, at time.Time) *store.User {
+	t.Helper()
+	var verifiedAt *time.Time
+	if verified {
+		verifiedAt = &at
+	}
+	user := &store.User{
+		ID: uuid.New(), TenantID: tenantID, Username: "policy-" + uuid.NewString()[:8],
+		Email: email, DisplayName: "Policy User", Status: "active",
+		PasswordHash:      "$argon2id$v=19$m=65536,t=3,p=4$c2FsdA$aGFzaA",
+		PasswordUpdatedAt: at, CreatedAt: at, UpdatedAt: at, EmailVerifiedAt: verifiedAt,
+	}
+	if err := st.CreateUser(context.Background(), user); err != nil {
+		t.Fatalf("create user %s: %v", email, err)
+	}
+	return user
+}
+
+func platformPolicyTenant(t *testing.T, st *store.Store, label string, at time.Time) *store.Tenant {
+	t.Helper()
+	tenant := &store.Tenant{
+		ID: uuid.New(), Slug: label + "-" + uuid.NewString()[:8], Name: "策略测试",
+		Status: "active", CreatedAt: at, UpdatedAt: at,
+	}
+	if err := st.CreateTenant(context.Background(), tenant); err != nil {
+		t.Fatalf("tenant: %v", err)
+	}
+	return tenant
+}
+
+func TestPlatformEmailLinkPolicies(t *testing.T) {
+	st := openStore(t)
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	tenantA := platformPolicyTenant(t, st, "policy-a", now)
+	tenantB := platformPolicyTenant(t, st, "policy-b", now)
+	suffix := uuid.NewString()[:8]
+
+	// all links both accounts to one row even when neither email is verified.
+	st.SetEmailLinkPolicy(store.EmailLinkAll)
+	allEmail := "all-" + suffix + "@example.test"
+	allA := createPlatformTestUserState(t, st, tenantA.ID, allEmail, false, now)
+	allB := createPlatformTestUserState(t, st, tenantB.ID, allEmail, false, now)
+	allIdentity, err := st.PlatformIdentityForUser(ctx, tenantA.ID, allA.ID)
+	if err != nil {
+		t.Fatalf("all identity: %v", err)
+	}
+	otherAll, err := st.PlatformIdentityForUser(ctx, tenantB.ID, allB.ID)
+	if err != nil || otherAll.ID != allIdentity.ID {
+		t.Fatalf("all policy identities = %+v, %v; want shared %s", otherAll, err, allIdentity.ID)
+	}
+
+	// verified leaves unverified accounts on separate placeholder rows even with the same
+	// email, so an unverified account is never left without an identity.
+	st.SetEmailLinkPolicy(store.EmailLinkVerified)
+	pendingEmail := "pending-" + suffix + "@example.test"
+	pendingA := createPlatformTestUserState(t, st, tenantA.ID, pendingEmail, false, now)
+	pendingB := createPlatformTestUserState(t, st, tenantB.ID, pendingEmail, false, now)
+	pendingIdentityA, err := st.PlatformIdentityForUser(ctx, tenantA.ID, pendingA.ID)
+	if err != nil {
+		t.Fatalf("pending identity A: %v", err)
+	}
+	pendingIdentityB, err := st.PlatformIdentityForUser(ctx, tenantB.ID, pendingB.ID)
+	if err != nil {
+		t.Fatalf("pending identity B: %v", err)
+	}
+	if pendingIdentityA.ID == pendingIdentityB.ID {
+		t.Fatalf("unverified accounts shared one identity: %s", pendingIdentityA.ID)
+	}
+	duplicates, err := st.PlatformIdentitiesByEmail(ctx, pendingEmail)
+	if err != nil || len(duplicates) != 2 {
+		t.Fatalf("duplicate email rows = %d, %v; want 2", len(duplicates), err)
+	}
+
+	// A verified account joins the established row for its email.
+	verifiedEmail := "verified-" + suffix + "@example.test"
+	verifiedA := createPlatformTestUserState(t, st, tenantA.ID, verifiedEmail, true, now)
+	verifiedB := createPlatformTestUserState(t, st, tenantB.ID, verifiedEmail, true, now)
+	verifiedIdentity, err := st.PlatformIdentityForUser(ctx, tenantA.ID, verifiedA.ID)
+	if err != nil {
+		t.Fatalf("verified identity: %v", err)
+	}
+	joined, err := st.PlatformIdentityForUser(ctx, tenantB.ID, verifiedB.ID)
+	if err != nil || joined.ID != verifiedIdentity.ID {
+		t.Fatalf("verified policy identity = %+v, %v; want %s", joined, err, verifiedIdentity.ID)
+	}
+
+	// manual never joins by email: every account owns a fresh row.
+	st.SetEmailLinkPolicy(store.EmailLinkManual)
+	manualEmail := "manual-" + suffix + "@example.test"
+	manualA := createPlatformTestUserState(t, st, tenantA.ID, manualEmail, true, now)
+	manualB := createPlatformTestUserState(t, st, tenantB.ID, manualEmail, true, now)
+	manualIdentityA, err := st.PlatformIdentityForUser(ctx, tenantA.ID, manualA.ID)
+	if err != nil {
+		t.Fatalf("manual identity A: %v", err)
+	}
+	manualIdentityB, err := st.PlatformIdentityForUser(ctx, tenantB.ID, manualB.ID)
+	if err != nil || manualIdentityB.ID == manualIdentityA.ID {
+		t.Fatalf("manual policy identities = %+v, %v", manualIdentityB, err)
+	}
+}
+
+func TestPlatformEmailVerificationMergeAndProfileChange(t *testing.T) {
+	st := openStore(t)
+	st.SetEmailLinkPolicy(store.EmailLinkVerified)
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	tenantA := platformPolicyTenant(t, st, "verify-a", now)
+	tenantB := platformPolicyTenant(t, st, "verify-b", now)
+	suffix := uuid.NewString()[:8]
+	email := "merge-" + suffix + "@example.test"
+
+	established := createPlatformTestUserState(t, st, tenantA.ID, email, true, now)
+	canonical, err := st.PlatformIdentityForUser(ctx, tenantA.ID, established.ID)
+	if err != nil {
+		t.Fatalf("established identity: %v", err)
+	}
+	pending := createPlatformTestUserState(t, st, tenantB.ID, email, false, now)
+	placeholder, err := st.PlatformIdentityForUser(ctx, tenantB.ID, pending.ID)
+	if err != nil {
+		t.Fatalf("placeholder identity: %v", err)
+	}
+	if placeholder.ID == canonical.ID {
+		t.Fatal("unverified account joined the established identity before verification")
+	}
+
+	if err := st.SetUserEmailVerified(ctx, pending.ID, now); err != nil {
+		t.Fatalf("mark verified: %v", err)
+	}
+	confirmation, err := st.ConfirmPlatformIdentityEmail(ctx, pending.ID, email, now)
+	if err != nil {
+		t.Fatalf("confirm email: %v", err)
+	}
+	if !confirmation.Changed || confirmation.CanonicalID != canonical.ID || len(confirmation.MergedIDs) != 1 ||
+		confirmation.MovedMemberships != 1 {
+		t.Fatalf("confirmation = %+v", confirmation)
+	}
+	merged, err := st.PlatformIdentityByID(ctx, placeholder.ID)
+	if err != nil || merged.Status != "merged" || merged.MergedInto == nil || *merged.MergedInto != canonical.ID {
+		t.Fatalf("placeholder after merge = %+v, %v", merged, err)
+	}
+	members, err := st.PlatformIdentityMemberships(ctx, canonical.ID)
+	if err != nil || len(members) != 2 {
+		t.Fatalf("canonical memberships = %+v, %v", members, err)
+	}
+	linked, err := st.PlatformIdentityForUser(ctx, tenantB.ID, pending.ID)
+	if err != nil || linked.ID != canonical.ID {
+		t.Fatalf("verified membership = %+v, %v", linked, err)
+	}
+
+	// Changing the address clears verification and, under the verified policy, leaves the
+	// canonical directory key alone until the new address is proven.
+	newEmail := "changed-" + suffix + "@example.test"
+	if err := st.UpdateUserProfile(ctx, established.ID, "改名", newEmail, now.Add(time.Minute)); err != nil {
+		t.Fatalf("update profile: %v", err)
+	}
+	updated, err := st.UserByID(ctx, established.ID)
+	if err != nil || updated.EmailVerifiedAt != nil || updated.Email != newEmail {
+		t.Fatalf("profile after change = %+v, %v", updated, err)
+	}
+	if _, err := st.PlatformIdentityByEmail(ctx, newEmail); err == nil {
+		t.Fatal("canonical email moved without verification")
+	}
+	kept, err := st.PlatformIdentityByEmail(ctx, email)
+	if err != nil || kept.ID != canonical.ID {
+		t.Fatalf("canonical identity = %+v, %v", kept, err)
+	}
+}
+
+func TestPlatformIdentitySuspensionRevokesAuthState(t *testing.T) {
+	st := openStore(t)
+	st.SetEmailLinkPolicy(store.EmailLinkAll)
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	tenantA := platformPolicyTenant(t, st, "revoke-a", now)
+	tenantB := platformPolicyTenant(t, st, "revoke-b", now)
+	email := "revoke-" + uuid.NewString()[:8] + "@example.test"
+	first := createPlatformTestUserState(t, st, tenantA.ID, email, false, now)
+	second := createPlatformTestUserState(t, st, tenantB.ID, email, false, now)
+	identity, err := st.PlatformIdentityForUser(ctx, tenantA.ID, first.ID)
+	if err != nil {
+		t.Fatalf("identity: %v", err)
+	}
+	create := func(user *store.User) (*store.Session, *store.RefreshToken) {
+		t.Helper()
+		session := &store.Session{
+			ID: uuid.New(), TenantID: user.TenantID, UserID: user.ID, ClientID: "matrix",
+			AuthTime: now, AMR: []string{"pwd"}, ACR: "urn:atrium:acr:password", CreatedAt: now,
+			LastSeenAt: now, IdleExpiresAt: now.Add(time.Hour), AbsoluteExpiresAt: now.Add(2 * time.Hour),
+		}
+		if err := st.CreateSession(ctx, session); err != nil {
+			t.Fatalf("session: %v", err)
+		}
+		record := &store.RefreshToken{
+			TokenHash: []byte(uuid.NewString()), ID: uuid.New(), FamilyID: uuid.New(), ClientID: "matrix",
+			TenantID: user.TenantID, UserID: user.ID, SessionID: session.ID,
+			Scopes: []string{"openid"}, AMR: []string{"pwd"}, AuthTime: now,
+			CreatedAt: now, ExpiresAt: now.Add(time.Hour),
+		}
+		if err := st.CreateRefreshToken(ctx, record); err != nil {
+			t.Fatalf("refresh token: %v", err)
+		}
+		return session, record
+	}
+	firstSession, firstRefresh := create(first)
+	create(second)
+	revocation, err := st.RevokePlatformIdentityAccess(ctx, identity.ID, "platform_identity_suspended", now)
+	if err != nil {
+		t.Fatalf("revoke: %v", err)
+	}
+	if revocation.Accounts != 2 || revocation.Sessions != 2 || revocation.RefreshTokens != 2 {
+		t.Fatalf("revocation = %+v", revocation)
+	}
+	session, err := st.SessionByID(ctx, firstSession.ID)
+	if err != nil || session.RevokedAt == nil || session.RevokeReason != "platform_identity_suspended" {
+		t.Fatalf("session after revocation = %+v, %v", session, err)
+	}
+	refresh, err := st.RefreshTokenByHash(ctx, firstRefresh.TokenHash)
+	if err != nil || refresh.RevokedAt == nil || refresh.RevokedReason != "platform_identity_suspended" {
+		t.Fatalf("refresh after revocation = %+v, %v", refresh, err)
+	}
+	// Repeated revocation is idempotent and reports no new work.
+	again, err := st.RevokePlatformIdentityAccess(ctx, identity.ID, "platform_identity_suspended", now.Add(time.Minute))
+	if err != nil || again.Sessions != 0 || again.RefreshTokens != 0 {
+		t.Fatalf("repeat revocation = %+v, %v", again, err)
+	}
+}
+
+func TestPlatformEmailVerificationRelinkCases(t *testing.T) {
+	st := openStore(t)
+	st.SetEmailLinkPolicy(store.EmailLinkAll)
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	tenantA := platformPolicyTenant(t, st, "relink-a", now)
+	tenantB := platformPolicyTenant(t, st, "relink-b", now)
+	suffix := uuid.NewString()[:8]
+	sharedEmail := "shared-" + suffix + "@example.test"
+	first := createPlatformTestUserState(t, st, tenantA.ID, sharedEmail, false, now)
+	second := createPlatformTestUserState(t, st, tenantB.ID, sharedEmail, false, now)
+	shared, err := st.PlatformIdentityForUser(ctx, tenantA.ID, first.ID)
+	if err != nil {
+		t.Fatalf("shared identity: %v", err)
+	}
+
+	// A shared identity is not dragged to one member's new address: only that account is
+	// relinked, the sibling keeps the original canonical row and no empty row is created.
+	st.SetEmailLinkPolicy(store.EmailLinkVerified)
+	movedEmail := "moved-" + suffix + "@example.test"
+	if err := st.UpdateUserProfile(ctx, first.ID, "移动", movedEmail, now.Add(time.Minute)); err != nil {
+		t.Fatalf("update profile: %v", err)
+	}
+	if err := st.SetUserEmailVerified(ctx, first.ID, now.Add(2*time.Minute)); err != nil {
+		t.Fatalf("mark verified: %v", err)
+	}
+	relinked, err := st.ConfirmPlatformIdentityEmail(ctx, first.ID, movedEmail, now.Add(2*time.Minute))
+	if err != nil {
+		t.Fatalf("confirm moved email: %v", err)
+	}
+	if !relinked.Changed || !relinked.Linked || relinked.CanonicalID == shared.ID || len(relinked.MergedIDs) != 0 {
+		t.Fatalf("relink confirmation = %+v", relinked)
+	}
+	if members, err := st.PlatformIdentityMemberships(ctx, shared.ID); err != nil || len(members) != 1 || members[0].UserID != second.ID {
+		t.Fatalf("shared memberships after relink = %+v, %v", members, err)
+	}
+	if members, err := st.PlatformIdentityMemberships(ctx, relinked.CanonicalID); err != nil || len(members) != 1 || members[0].UserID != first.ID {
+		t.Fatalf("new memberships = %+v, %v", members, err)
+	}
+	if kept, err := st.PlatformIdentityByEmail(ctx, sharedEmail); err != nil || kept.ID != shared.ID {
+		t.Fatalf("shared canonical row = %+v, %v", kept, err)
+	}
+
+	// A private placeholder follows a verified rename in place, without a second row.
+	privateEmail := "private-" + suffix + "@example.test"
+	private := createPlatformTestUserState(t, st, tenantA.ID, privateEmail, false, now)
+	privateIdentity, err := st.PlatformIdentityForUser(ctx, tenantA.ID, private.ID)
+	if err != nil {
+		t.Fatalf("private identity: %v", err)
+	}
+	renamedEmail := "renamed-" + suffix + "@example.test"
+	if err := st.UpdateUserProfile(ctx, private.ID, "改名", renamedEmail, now.Add(3*time.Minute)); err != nil {
+		t.Fatalf("rename private: %v", err)
+	}
+	if err := st.SetUserEmailVerified(ctx, private.ID, now.Add(3*time.Minute)); err != nil {
+		t.Fatalf("mark private verified: %v", err)
+	}
+	renamed, err := st.ConfirmPlatformIdentityEmail(ctx, private.ID, renamedEmail, now.Add(3*time.Minute))
+	if err != nil {
+		t.Fatalf("confirm renamed email: %v", err)
+	}
+	if !renamed.Changed || renamed.CanonicalID != privateIdentity.ID {
+		t.Fatalf("rename confirmation = %+v", renamed)
+	}
+	if kept, err := st.PlatformIdentityByID(ctx, privateIdentity.ID); err != nil || kept.PrimaryEmail != renamedEmail {
+		t.Fatalf("private identity after rename = %+v, %v", kept, err)
+	}
+	if _, err := st.PlatformIdentityByEmail(ctx, privateEmail); err == nil {
+		t.Fatal("old private email still resolves")
+	}
+
+	// An account whose directory link was removed is re-established on verification.
+	orphanEmail := "orphan-" + suffix + "@example.test"
+	orphan := createPlatformTestUserState(t, st, tenantB.ID, orphanEmail, false, now)
+	orphanIdentity, err := st.PlatformIdentityForUser(ctx, tenantB.ID, orphan.ID)
+	if err != nil {
+		t.Fatalf("orphan identity: %v", err)
+	}
+	if _, err := st.UnlinkPlatformIdentityMember(ctx, orphanIdentity.ID, tenantB.ID, orphan.ID); err != nil {
+		t.Fatalf("unlink orphan: %v", err)
+	}
+	if _, err := st.PlatformIdentityForUser(ctx, tenantB.ID, orphan.ID); err == nil {
+		t.Fatal("orphan account still linked")
+	}
+	if _, err := st.ConfirmPlatformIdentityEmail(ctx, orphan.ID, orphanEmail, now.Add(4*time.Minute)); err != nil {
+		t.Fatalf("confirm orphan: %v", err)
+	}
+	restored, err := st.PlatformIdentityForUser(ctx, tenantB.ID, orphan.ID)
+	if err != nil || restored.ID != orphanIdentity.ID {
+		t.Fatalf("restored identity = %+v, %v", restored, err)
 	}
 }

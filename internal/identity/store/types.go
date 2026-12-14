@@ -59,6 +59,9 @@ type User struct {
 	DisabledAt        *time.Time
 	ArchivedAt        *time.Time
 	PurgeAfter        *time.Time
+	// EmailVerifiedAt records a verified email. The platform email-link policy only
+	// auto-links a new account to an existing directory row when this is set.
+	EmailVerifiedAt *time.Time
 }
 
 // Role is an authorisation bundle, either platform-wide or owned by a tenant.

@@ -102,15 +102,19 @@ func TestConsolePlatformIdentityRoutes(t *testing.T) {
 		}
 	}
 	platformAdmin := platformCreateUser(t, st, sourceTenant.ID, "console-admin-"+suffix+"@example.test", now)
+	// The operator is a different account from the suspended target: suspension revokes the
+	// linked accounts' sessions, so the signed-in console operator must stay independent.
+	operator := platformCreateUser(t, st, sourceTenant.ID, "console-operator-"+suffix+"@example.test", now)
 	tenantAdmin := platformCreateUser(t, st, sourceTenant.ID, "console-tenant-"+suffix+"@example.test", now)
 	second := platformCreateUser(t, st, sourceTenant.ID, "console-second-"+suffix+"@example.test", now)
 	member := platformCreateUser(t, st, targetTenant.ID, "console-member-"+suffix+"@example.test", now)
 	other := platformCreateUser(t, st, targetTenant.ID, "console-other-"+suffix+"@example.test", now)
 	platformBindRole(t, st, sourceTenant.ID, platformAdmin.ID, "platform.admin", now)
+	platformBindRole(t, st, sourceTenant.ID, operator.ID, "platform.admin", now)
 	platformBindRole(t, st, sourceTenant.ID, tenantAdmin.ID, "tenant.admin", now)
 
 	server := consolePlatformServer(t, st)
-	platformSession := consolePlatformSession(t, st, platformAdmin, now)
+	platformSession := consolePlatformSession(t, st, operator, now)
 	tenantSession := consolePlatformSession(t, st, tenantAdmin, now)
 
 	sourceIdentity, err := st.PlatformIdentityForUser(ctx, sourceTenant.ID, second.ID)
@@ -297,7 +301,7 @@ func TestConsolePlatformIdentityRoutes(t *testing.T) {
 		t.Fatal("console link wrote no audit entry")
 	}
 	last := entries[len(entries)-1]
-	if last.ActorType != "user" || last.ActorID != platformAdmin.ID.String() || last.TenantID != nil {
+	if last.ActorType != "user" || last.ActorID != operator.ID.String() || last.TenantID != nil {
 		t.Fatalf("audit actor = %s/%s tenant=%v", last.ActorType, last.ActorID, last.TenantID)
 	}
 }

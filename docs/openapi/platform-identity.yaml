@@ -8,9 +8,12 @@ info:
     tenant-scoped account memberships.
 
     A platform identity represents one person across tenants. Tenant accounts
-    keep their own credentials, MFA state, roles, sessions, and status. The
-    directory `status` (active/suspended) is not a tenant credential or session
-    control.
+    keep their own credentials, MFA state and roles. Directory `status` controls
+    authentication: suspending an identity revokes the sessions and refresh
+    tokens of every linked account in the same transaction, blocks new token
+    issuance, and makes existing access tokens fail introspection, `/userinfo`
+    and session-authenticated surfaces. Reactivation does not restore revoked
+    sessions; users sign in again.
 
     Authentication is a platform admin or service Bearer token, not a user
     session. Reads require `platform.identity.read`; mutations require
@@ -290,9 +293,12 @@ paths:
       operationId: setPlatformIdentityStatus
       summary: Suspend or reactivate a platform identity
       description: |
-        Changes directory state only. It does not delete tenant credentials,
-        change tenant account status, revoke MFA enrollment, invalidate sessions,
-        or revoke tokens. A merged identity cannot be reactivated.
+        Suspension revokes every live session and refresh token of the linked
+        tenant accounts in the same transaction and prevents new token issuance.
+        It does not delete tenant credentials, change tenant account status or
+        revoke MFA enrollment. Reactivation restores issuance but never the
+        revoked sessions: users must authenticate again. A merged identity
+        cannot be reactivated.
       x-required-permission: platform.identity.manage
       parameters:
         - $ref: '#/components/parameters/IdentityID'
@@ -520,7 +526,9 @@ components:
         primary_email:
           type: string
           format: email
-          description: Directory primary email.
+          description: |
+            Directory primary email. It is not a unique key: verified/manual email
+            policy may temporarily place the same address on several identities.
         display_name:
           type: string
           maxLength: 200
@@ -632,8 +640,9 @@ components:
           type: string
           enum: [active, suspended]
           description: |
-            Directory status. Suspension does not touch tenant credentials, MFA,
-            sessions, or tokens.
+            Directory status. Suspending revokes the linked accounts' sessions and
+            refresh tokens and blocks new token issuance; it does not delete
+            credentials or MFA. Reactivation does not restore revoked sessions.
     MergeIdentitiesRequest:
       type: object
       required: [source_id, target_id]

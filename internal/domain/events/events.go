@@ -164,12 +164,16 @@ type PlatformIdentityLinked struct {
 	LinkSource         string    `json:"link_source,omitempty"`
 }
 
-// PlatformIdentityStatusChanged announces a suspension or reactivation.
+// PlatformIdentityStatusChanged announces a suspension or reactivation. A suspension also
+// reports the authentication state it revoked.
 type PlatformIdentityStatusChanged struct {
-	PlatformIdentityID uuid.UUID `json:"platform_identity_id"`
-	Status             string    `json:"status"`
-	Previous           string    `json:"previous"`
-	ActorID            string    `json:"actor_id"`
+	PlatformIdentityID   uuid.UUID `json:"platform_identity_id"`
+	Status               string    `json:"status"`
+	Previous             string    `json:"previous"`
+	ActorID              string    `json:"actor_id"`
+	RevokedAccounts      int       `json:"revoked_accounts"`
+	RevokedSessions      int       `json:"revoked_sessions"`
+	RevokedRefreshTokens int       `json:"revoked_refresh_tokens"`
 }
 
 // PlatformIdentityMerged announces the directory consolidation result.
