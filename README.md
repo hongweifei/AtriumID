@@ -9,7 +9,7 @@
 | `identityd` | `cmd/identityd` | OIDC 提供者、登录与多因素认证、自助服务、管理接口、审计链、变更流 |
 | `syncsd` | `cmd/syncsd` | 消费变更流，在 Matrix 侧创建身份、停用账号、写入房间权限与加密状态，邀请归档参与者，暴露应用服务回调与指标 |
 | `archiver` | `archiver/` | 组织可审计路径的无头客户端：加入加密房间、解密、归档、受审计的检索接口 |
-| `client` | `client/` | 品牌化 Web 客户端：组织账号登录、空间与会话、设备验证、密钥备份恢复、加密附件与新建私密会话，运行于 `/app/` |
+| `client` | `client/` | 品牌化 Web 客户端：组织账号登录、空间与会话、设备验证、密钥备份恢复、加密附件与新建私密会话，默认运行于 `/app/`，相对构建产物也可挂到其他前缀 |
 | `internal/identity/policy` | `internal/identity/policy` | 纯决策函数：权限并集与分级授权、多因素触发、加密策略 |
 | `migrations` | `migrations` | 前向迁移：目录、凭证、令牌、策略、审计、变更流 |
 
@@ -82,6 +82,18 @@ Windows 服务器：在仓库根目录执行 `.\build-windows.ps1`，把 `dist/a
 配置 `ATRIUM_REGISTRATION_TENANT` 后，登录页提供自助注册与找回密码入口。GitHub、QQ 与微信登录可在管理后台“安装配置”页填写，回调地址由站点域名自动生成；通用 OIDC 使用 `ATRIUM_UPSTREAM_*` 环境变量配置。管理后台“品牌”页可以为每个租户设置独立的登录品牌。部署完成后，浏览器打开 `https://<域名>/console/`；站点域名为 `localhost` 时使用 `https://localhost:8443/console/`。使用 `bootstrap.json` 中的租户标识与管理员账号登录管理控制台。用户、组织单元、组、角色、加密与多因素策略、OIDC 客户端、空间与审计日志都可以在控制台完成。
 
 本地从源码运行时，将 `ATRIUM_INSECURE_HTTP=true`、`ATRIUM_ISSUER=http://localhost:8443`，其余变量按 `.env.example` 填写；生产环境强制 TLS。界面提供简体中文与英文，通过浏览器语言、`atrium_locale` Cookie 与 `ATRIUM_DEFAULT_LOCALE` 决定，页面右上角可以切换。
+
+### Web 客户端
+
+`client/` 由 Vite 构建为相对静态资源，不把 `/app/` 写死。默认由 Matrix 层发布在 `https://<matrix 域名>/app/`（Caddy `handle_path /app/*` 剥掉前缀）；同一份 `dist` 也可挂到 `/`、`/client/` 等其他前缀，只要前置代理剥掉该前缀。运行时配置由 `setup.sh` 生成并只读挂载，不写入镜像。本地开发：
+
+```bash
+cd client
+npm ci
+ATRIUM_DEV_MATRIX_URL=https://matrix.example.com npm run dev
+```
+
+开发服务器（默认 `http://localhost:5173/`）通过 Vite 代理访问 Matrix/MAS；登录会回到开发服务器来源，测试实例需允许该回调来源。详细部署与配置见 `deploy/matrix/README.md`，客户端说明见 `client/README.md`。
 
 ## 创建租户与客户端
 
