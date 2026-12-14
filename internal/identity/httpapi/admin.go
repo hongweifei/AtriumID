@@ -78,6 +78,14 @@ func (s *Server) authenticateAdmin(r *http.Request) (adminPrincipal, error) {
 	if err != nil {
 		return adminPrincipal{}, errAdminUnauthorized
 	}
+	userID, err := uuid.Parse(claims.Subject)
+	if err != nil {
+		return adminPrincipal{}, errAdminUnauthorized
+	}
+	identity, err := s.st.PlatformIdentityForUser(ctx, tenantID, userID)
+	if err != nil || identity.Status != "active" {
+		return adminPrincipal{}, errAdminUnauthorized
+	}
 	return adminPrincipal{Kind: "user", ID: claims.Subject, TenantID: &tenantID, Session: session}, nil
 }
 

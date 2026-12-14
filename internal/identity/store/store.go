@@ -34,6 +34,9 @@ type Store struct {
 	pool *pgxpool.Pool
 	conn DBTX
 	log  *slog.Logger
+	// emailLinkPolicy decides how a new tenant account joins the platform directory by
+	// email. The zero value behaves as EmailLinkVerified.
+	emailLinkPolicy EmailLinkPolicy
 }
 
 // Open builds a pool and verifies connectivity.
@@ -78,7 +81,7 @@ func (s *Store) InTx(ctx context.Context, fn func(tx *Store) error) error {
 			panic(recovered)
 		}
 	}()
-	if err := fn(&Store{pool: s.pool, conn: tx, log: s.log}); err != nil {
+	if err := fn(&Store{pool: s.pool, conn: tx, log: s.log, emailLinkPolicy: s.emailLinkPolicy}); err != nil {
 		_ = tx.Rollback(context.WithoutCancel(ctx))
 		return err
 	}

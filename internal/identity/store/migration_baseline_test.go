@@ -131,7 +131,7 @@ func TestBaselinePlanChecksAlteredColumns(t *testing.T) {
 }
 
 func TestBaselinePlanLatestAndUnknown(t *testing.T) {
-	plan, err := PlanMigrationBaseline(migrations.FS, "0020_platform_identity.sql")
+	plan, err := PlanMigrationBaseline(migrations.FS, "0021_platform_enforcement.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,6 +143,9 @@ func TestBaselinePlanLatestAndUnknown(t *testing.T) {
 	}
 	if !columnRequirement(plan.Required, "app_tenant", "brand_name") {
 		t.Fatal("altered app_tenant column not required at the latest baseline")
+	}
+	if !columnRequirement(plan.Required, "app_user", "email_verified_at") {
+		t.Fatal("altered app_user column not required at the latest baseline")
 	}
 	if _, err := PlanMigrationBaseline(migrations.FS, "9999_missing.sql"); err == nil {
 		t.Fatal("unknown version accepted")

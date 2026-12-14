@@ -97,6 +97,21 @@ URL, included in path segments, or written to an error message by this library.
 `limit` must be an integer from 1 to 100; the server default is 50. The cursor
 is opaque—do not decode or construct one.
 
+Suspending an identity is an authentication cutoff, not only a directory label:
+the server revokes every live session and refresh token of the linked tenant
+accounts in the same transaction and blocks new token issuance. Existing access
+tokens stop introspecting as active and are rejected by `/userinfo` and
+session-authenticated surfaces. Reactivating restores issuance but never the
+revoked sessions, so those users must authenticate again. The status response
+still returns only `PlatformIdentity`; revocation counts are recorded in the
+platform audit log and the `platform.identity.suspended` domain event.
+
+Email linking is server-governed by `ATRIUM_PLATFORM_EMAIL_LINK_POLICY`
+(`all`, `verified` default, `manual`). Under `verified`/`manual` the same email
+may temporarily appear on multiple identities; do not treat `primary_email` as a
+unique key or use it as an application identity. Use `platform_id` for
+cross-tenant correlation.
+
 ### Pagination
 
 ```ts
@@ -203,8 +218,11 @@ related option types are exported from the package root.
 
 ## Limitations
 
-- Directory suspension is not tenant credential/MFA/session revocation; tenant
-  accounts keep their own status.
+- Directory suspension revokes the linked accounts' sessions and refresh tokens
+  and blocks new issuance; it does not delete tenant credentials or MFA, and
+  reactivation does not restore revoked sessions. Existing access tokens fail
+  server-side checks even though their JWT lifetime is unchanged.
 - The platform API contract, OpenAPI document, SDK and Go implementation are maintained in this repository; endpoint or shape changes must update all four and the integration tests together.
 - Tokens issued before platform identity backfill may omit `platform_id`; a
-  refresh or re-authentication is required.
+  refresh or re-authentication is required for the claim. Server-side validity
+  still resolves the linked identity by `tenant_id` and `sub`.

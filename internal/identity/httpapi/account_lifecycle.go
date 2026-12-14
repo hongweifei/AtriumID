@@ -191,14 +191,36 @@ func (s *Server) verifyEmail(w http.ResponseWriter, r *http.Request) {
 		if err := tx.SetUserStatus(r.Context(), user.ID, "active", now, nil); err != nil {
 			return err
 		}
+		if err := tx.SetUserEmailVerified(r.Context(), user.ID, now); err != nil {
+			return err
+		}
+		confirmation, err := tx.ConfirmPlatformIdentityEmail(r.Context(), user.ID, user.Email, now)
+		if err != nil {
+			return err
+		}
 		if err := s.publish(tx, events.KindUserCreated, events.AggregateUser, user.ID, &user.TenantID, events.UserCreated{
 			UserID: user.ID, TenantID: user.TenantID, Username: user.Username, Email: user.Email, DisplayName: user.DisplayName,
 		}); err != nil {
 			return err
 		}
-		return s.appendAudit(r.Context(), tx, r, auditInput{
+		if err := s.appendAudit(r.Context(), tx, r, auditInput{
 			TenantID: &user.TenantID, ActorType: "anonymous", ActorID: user.Username,
 			Action: "identity.email.verified", TargetType: "user", TargetID: user.ID.String(), Outcome: "success",
+		}); err != nil {
+			return err
+		}
+		if !confirmation.Changed {
+			return nil
+		}
+		return s.appendAudit(r.Context(), tx, r, auditInput{
+			TenantID: &user.TenantID, ActorType: "anonymous", ActorID: user.Username,
+			Action: "platform.identity.email.confirmed", TargetType: "platform_identity",
+			TargetID: confirmation.CanonicalID.String(), Outcome: "success",
+			Detail: map[string]any{
+				"user_id": user.ID, "email": confirmation.Email,
+				"merged_ids": confirmation.MergedIDs, "linked": confirmation.Linked,
+				"moved_memberships": confirmation.MovedMemberships, "conflicts": confirmation.Conflicts,
+			},
 		})
 	})
 	if err != nil {

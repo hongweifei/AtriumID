@@ -15,7 +15,7 @@
 <section class="panel">
   <div class="panel-body flush table-wrap">
     {{if .Allow "platform.identity.manage"}}
-    <form method="post" action="{{.BulkAction}}">
+    <form method="post" action="{{.BulkAction}}" data-confirm="{{T "确认更新所选平台身份？暂停会撤销所有关联账号的登录会话与刷新令牌并阻止新的令牌签发；激活不会恢复已撤销的会话。"}}">
       <input type="hidden" name="csrf" value="{{.CSRF}}">
       <div class="toolbar">
         <select name="status" aria-label="{{T "批量状态"}}">
@@ -119,7 +119,7 @@
         {{if eq .Identity.Status "merged"}}
         <p class="muted">{{T "已合并的平台身份不能切换状态。"}}</p>
         {{else if eq .Identity.Status "active"}}
-        <form method="post" action="/console/platform/identities/{{.Identity.ID}}/status" data-confirm="{{T "确认暂停此平台身份？暂停后无法签发 platform_id 声明。"}}">
+        <form method="post" action="/console/platform/identities/{{.Identity.ID}}/status" data-confirm="{{T "确认暂停此平台身份？暂停会撤销所有关联账号的登录会话与刷新令牌，并阻止新的令牌签发；激活不会恢复这些会话，用户需要重新登录。"}}">
           <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="status" value="suspended">
           <button class="btn danger" type="submit">{{T "暂停身份"}}</button>
         </form>

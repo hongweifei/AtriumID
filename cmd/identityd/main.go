@@ -85,6 +85,7 @@ func run(ctx context.Context) error {
 		return err
 	}
 	defer st.Close()
+	st.SetEmailLinkPolicy(store.EmailLinkPolicy(cfg.PlatformEmailLinkPolicy))
 
 	if command == "migrate" {
 		return runMigrate(ctx, st, flags.Args()[1:], log)

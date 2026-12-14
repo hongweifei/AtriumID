@@ -156,6 +156,9 @@ func (s *Server) consoleSession(next http.Handler) http.Handler {
 			platform.WriteProblem(w, r, http.StatusForbidden, "forbidden", "账号当前不可用")
 			return
 		}
+		if !s.requirePlatformIdentityActive(w, r, user.TenantID, user.ID) {
+			return
+		}
 		tenant, err := s.st.TenantByID(r.Context(), session.TenantID)
 		if err != nil {
 			platform.InternalError(w, r, s.log, err)

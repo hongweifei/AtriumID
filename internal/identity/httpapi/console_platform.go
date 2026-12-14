@@ -262,6 +262,7 @@ func (s *Server) consolePlatformIdentitiesStatus(w http.ResponseWriter, r *http.
 	now := s.now().UTC()
 	actor := platformDirectoryActor{Type: "user", ID: state.User.ID.String()}
 	var updated, skipped int
+	var revoked store.PlatformIdentityRevocation
 	err := s.st.InTx(ctx, func(tx *store.Store) error {
 		for _, identityID := range identities {
 			identity, err := tx.PlatformIdentityByID(ctx, identityID)
@@ -272,12 +273,15 @@ func (s *Server) consolePlatformIdentitiesStatus(w http.ResponseWriter, r *http.
 				skipped++
 				continue
 			}
-			changed, err := s.transitionPlatformIdentityStatus(ctx, r, tx, actor, identity, status, now)
+			transition, err := s.transitionPlatformIdentityStatus(ctx, r, tx, actor, identity, status, now)
 			if err != nil {
 				return err
 			}
-			if changed {
+			if transition.Changed {
 				updated++
+				revoked.Accounts += transition.Revocations.Accounts
+				revoked.Sessions += transition.Revocations.Sessions
+				revoked.RefreshTokens += transition.Revocations.RefreshTokens
 			}
 		}
 		return nil
@@ -290,7 +294,12 @@ func (s *Server) consolePlatformIdentitiesStatus(w http.ResponseWriter, r *http.
 		platform.InternalError(w, r, s.log, err)
 		return
 	}
-	notice := i18n.FromContext(ctx).Tf("已更新 %d 个平台身份，跳过 %d 个已合并身份。", updated, skipped)
+	localizer := i18n.FromContext(ctx)
+	notice := localizer.Tf("已更新 %d 个平台身份，跳过 %d 个已合并身份。", updated, skipped)
+	if status == "suspended" && (revoked.Sessions > 0 || revoked.RefreshTokens > 0) {
+		notice = localizer.Tf("已更新 %d 个平台身份，跳过 %d 个已合并身份；暂停撤销了 %d 个会话与 %d 个刷新令牌，相关用户需要重新登录。",
+			updated, skipped, revoked.Sessions, revoked.RefreshTokens)
+	}
 	consoleRedirect(w, r, consolePlatformIdentityHref(query, filter, "", ""), notice)
 }
 
@@ -599,10 +608,10 @@ func (s *Server) consolePlatformIdentityStatus(w http.ResponseWriter, r *http.Re
 	}
 	now := s.now().UTC()
 	actor := platformDirectoryActor{Type: "user", ID: state.User.ID.String()}
-	var changed bool
+	var transition platformIdentityTransition
 	err := s.st.InTx(ctx, func(tx *store.Store) error {
-		transitioned, err := s.transitionPlatformIdentityStatus(ctx, r, tx, actor, identity, status, now)
-		changed = transitioned
+		result, err := s.transitionPlatformIdentityStatus(ctx, r, tx, actor, identity, status, now)
+		transition = result
 		return err
 	})
 	if err != nil {
@@ -613,11 +622,14 @@ func (s *Server) consolePlatformIdentityStatus(w http.ResponseWriter, r *http.Re
 		platform.InternalError(w, r, s.log, err)
 		return
 	}
-	notice := "平台身份状态未变化"
-	if changed {
-		notice = "平台身份已激活"
+	localizer := i18n.FromContext(ctx)
+	notice := localizer.T("平台身份状态未变化")
+	if transition.Changed {
 		if status == "suspended" {
-			notice = "平台身份已暂停"
+			notice = localizer.Tf("平台身份已暂停，已撤销 %d 个会话与 %d 个刷新令牌；相关用户需要重新登录，激活不会恢复这些会话。",
+				transition.Revocations.Sessions, transition.Revocations.RefreshTokens)
+		} else {
+			notice = localizer.T("平台身份已激活；暂停时撤销的会话不会恢复，用户需要重新登录。")
 		}
 	}
 	consoleRedirect(w, r, "/console/platform/identities/"+identity.ID.String(), notice)

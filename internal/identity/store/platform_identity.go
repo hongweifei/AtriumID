@@ -89,7 +89,47 @@ func (s *Store) PlatformIdentityByID(ctx context.Context, identityID uuid.UUID) 
 		`SELECT `+platformIdentityColumns+` FROM platform_identity WHERE id = $1`, identityID))
 }
 
-// PlatformIdentityByEmail resolves the live directory row for a normalised email.
+// EmailLinkPolicy selects when a new tenant account joins the platform directory by email.
+// The directory deliberately allows more than one row for the same normalised email, so
+// the policy decides whether an address is treated as a person key.
+type EmailLinkPolicy string
+
+const (
+	// EmailLinkAll links every new non-archived account to the existing directory row for
+	// its normalised email, verified or not.
+	EmailLinkAll EmailLinkPolicy = "all"
+	// EmailLinkVerified links an account to the existing directory row only when the
+	// address is verified; otherwise it receives a private placeholder identity.
+	EmailLinkVerified EmailLinkPolicy = "verified"
+	// EmailLinkManual never joins by email; every account receives a fresh identity that an
+	// operator can merge or relink explicitly.
+	EmailLinkManual EmailLinkPolicy = "manual"
+)
+
+// SetEmailLinkPolicy installs the configured policy. An empty or unknown value falls back
+// to EmailLinkVerified, matching the deployment default. Call it before serving traffic.
+func (s *Store) SetEmailLinkPolicy(policy EmailLinkPolicy) {
+	switch policy {
+	case EmailLinkAll, EmailLinkVerified, EmailLinkManual:
+		s.emailLinkPolicy = policy
+	default:
+		s.emailLinkPolicy = EmailLinkVerified
+	}
+}
+
+// EmailLinkPolicy reports the active policy; the zero value is EmailLinkVerified.
+func (s *Store) EmailLinkPolicy() EmailLinkPolicy {
+	if s.emailLinkPolicy == "" {
+		return EmailLinkVerified
+	}
+	return s.emailLinkPolicy
+}
+
+func (s *Store) effectiveEmailLinkPolicy() EmailLinkPolicy { return s.EmailLinkPolicy() }
+
+// PlatformIdentityByEmail resolves the oldest live directory row for a normalised email.
+// Duplicate live rows are possible under the verified and manual policies, so the ordering
+// is explicit and deterministic instead of relying on an unordered LIMIT 1.
 func (s *Store) PlatformIdentityByEmail(ctx context.Context, email string) (*PlatformIdentity, error) {
 	normalized := NormalizeEmail(email)
 	if normalized == "" {
@@ -97,7 +137,34 @@ func (s *Store) PlatformIdentityByEmail(ctx context.Context, email string) (*Pla
 	}
 	return scanPlatformIdentity(s.q().QueryRow(ctx,
 		`SELECT `+platformIdentityColumns+` FROM platform_identity
-		  WHERE primary_email = $1 AND status <> 'merged'`, normalized))
+		  WHERE primary_email = $1 AND status <> 'merged'
+		  ORDER BY created_at, id LIMIT 1`, normalized))
+}
+
+// PlatformIdentitiesByEmail lists every live directory row for a normalised email in
+// stable creation order. Callers that need to resolve duplicates see all candidates.
+func (s *Store) PlatformIdentitiesByEmail(ctx context.Context, email string) ([]PlatformIdentity, error) {
+	normalized := NormalizeEmail(email)
+	if normalized == "" {
+		return nil, nil
+	}
+	rows, err := s.q().Query(ctx,
+		`SELECT `+platformIdentityColumns+` FROM platform_identity
+		  WHERE primary_email = $1 AND status <> 'merged'
+		  ORDER BY created_at, id`, normalized)
+	if err != nil {
+		return nil, fmt.Errorf("store: platform identities by email: %w", err)
+	}
+	defer rows.Close()
+	var out []PlatformIdentity
+	for rows.Next() {
+		identity, err := scanPlatformIdentity(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *identity)
+	}
+	return out, rows.Err()
 }
 
 // PlatformIdentityForUser resolves the directory row linked to one tenant account.
@@ -368,32 +435,77 @@ func (s *Store) PreviewPlatformIdentityMerge(ctx context.Context, sourceID, targ
 	return preview, nil
 }
 
-// ensurePlatformIdentity links a newly created account to the directory by normalised
-// email. It runs after the account insert, inside the caller's transaction whenever one
-// exists, so an account and its directory link commit or roll back together.
+// ensurePlatformIdentity links a newly created account to the directory according to the
+// configured email-link policy. It runs after the account insert, inside the caller's
+// transaction whenever one exists, so an account and its directory link commit or roll
+// back together. Every active account receives an identity: an account that cannot join an
+// existing row by email gets its own placeholder row instead of remaining unissuable.
 func (s *Store) ensurePlatformIdentity(ctx context.Context, user *User, at time.Time) error {
 	normalized := NormalizeEmail(user.Email)
 	if ArchivedEmailPlaceholder(normalized) {
 		return nil
 	}
+	switch s.effectiveEmailLinkPolicy() {
+	case EmailLinkManual:
+		return s.attachFreshPlatformIdentity(ctx, user, normalized, "manual", at)
+	case EmailLinkVerified:
+		if user.EmailVerifiedAt == nil {
+			return s.attachFreshPlatformIdentity(ctx, user, normalized, "unverified", at)
+		}
+	}
+	identityID, err := s.findOrCreatePlatformIdentity(ctx, normalized, user.DisplayName, at)
+	if err != nil {
+		return err
+	}
+	return s.linkNewPlatformIdentityMember(ctx, identityID, user.TenantID, user.ID, "email", at)
+}
+
+// attachFreshPlatformIdentity gives one account a new directory row and links it. The
+// manual and unverified policies allow the same normalised email on several rows; the
+// verification merge later consolidates them under EmailLinkVerified.
+func (s *Store) attachFreshPlatformIdentity(ctx context.Context, user *User, normalized, source string, at time.Time) error {
+	identityID, err := s.insertPlatformIdentity(ctx, normalized, user.DisplayName, at)
+	if err != nil {
+		return err
+	}
+	return s.linkNewPlatformIdentityMember(ctx, identityID, user.TenantID, user.ID, source, at)
+}
+
+// findOrCreatePlatformIdentity reuses the oldest live row for an email or inserts one.
+// Concurrent account creation may leave more than one row for the same email; the read-back
+// is deterministic and the verification merge resolves the duplicate.
+func (s *Store) findOrCreatePlatformIdentity(ctx context.Context, normalized, displayName string, at time.Time) (uuid.UUID, error) {
+	identity, err := s.PlatformIdentityByEmail(ctx, normalized)
+	if err == nil {
+		return identity.ID, nil
+	}
+	if !errors.Is(err, ErrNotFound) {
+		return uuid.Nil, err
+	}
+	identityID, err := s.insertPlatformIdentity(ctx, normalized, displayName, at)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	return identityID, nil
+}
+
+func (s *Store) insertPlatformIdentity(ctx context.Context, normalized, displayName string, at time.Time) (uuid.UUID, error) {
+	identityID := id.New()
 	if _, err := s.q().Exec(ctx,
 		`INSERT INTO platform_identity (id, primary_email, display_name, status, created_at, updated_at)
-		 VALUES ($1, $2, $3, 'active', $4, $4)
-		 ON CONFLICT (primary_email) WHERE status <> 'merged' AND primary_email <> '' DO NOTHING`,
-		id.New(), normalized, user.DisplayName, at); err != nil {
-		return fmt.Errorf("store: ensure platform identity: %w", err)
+		 VALUES ($1, $2, $3, 'active', $4, $4)`,
+		identityID, normalized, displayName, at); err != nil {
+		return uuid.Nil, fmt.Errorf("store: ensure platform identity: %w", err)
 	}
-	var identityID uuid.UUID
-	if err := s.q().QueryRow(ctx,
-		`SELECT id FROM platform_identity WHERE primary_email = $1 AND status <> 'merged'`,
-		normalized).Scan(&identityID); err != nil {
-		return fmt.Errorf("store: ensure platform identity lookup: %w", err)
-	}
+	return identityID, nil
+}
+
+func (s *Store) linkNewPlatformIdentityMember(ctx context.Context, identityID, tenantID, userID uuid.UUID, source string, at time.Time) error {
 	if _, err := s.q().Exec(ctx,
 		`INSERT INTO platform_identity_member (platform_identity_id, tenant_id, user_id, link_source, linked_at)
-		 VALUES ($1, $2, $3, 'email', $4)
+		 VALUES ($1, $2, $3, $4, $5)
 		 ON CONFLICT (tenant_id, user_id) DO NOTHING`,
-		identityID, user.TenantID, user.ID, at); err != nil {
+		identityID, tenantID, userID, source, at); err != nil {
 		return fmt.Errorf("store: ensure platform identity member: %w", err)
 	}
 	return nil
@@ -632,4 +744,244 @@ func (s *Store) syncPlatformIdentityEmail(ctx context.Context, userID uuid.UUID,
 		return ErrNotFound
 	}
 	return nil
+}
+
+// PlatformIdentityMembershipCount reports how many tenant accounts a directory row has.
+func (s *Store) PlatformIdentityMembershipCount(ctx context.Context, identityID uuid.UUID) (int, error) {
+	var count int
+	if err := s.q().QueryRow(ctx,
+		`SELECT count(*) FROM platform_identity_member WHERE platform_identity_id = $1`,
+		identityID).Scan(&count); err != nil {
+		return 0, fmt.Errorf("store: platform identity membership count: %w", err)
+	}
+	return count, nil
+}
+
+// SetPlatformIdentityEmail moves a live directory row's canonical email. The caller must
+// have resolved any existing owner explicitly; duplicates are permitted by the schema.
+func (s *Store) SetPlatformIdentityEmail(ctx context.Context, identityID uuid.UUID, email string, at time.Time) error {
+	tag, err := s.q().Exec(ctx,
+		`UPDATE platform_identity SET primary_email = $2, updated_at = $3
+		  WHERE id = $1 AND status <> 'merged'`, identityID, NormalizeEmail(email), at)
+	if err != nil {
+		return fmt.Errorf("store: set platform identity email: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// DeletePlatformIdentityIfEmpty removes a non-merged row with no memberships. It prevents
+// a relink from leaving an orphan placeholder behind; a merged tombstone is never deleted.
+func (s *Store) DeletePlatformIdentityIfEmpty(ctx context.Context, identityID uuid.UUID) (bool, error) {
+	tag, err := s.q().Exec(ctx,
+		`DELETE FROM platform_identity identity
+		  WHERE identity.id = $1 AND identity.status <> 'merged'
+		    AND NOT EXISTS (
+		        SELECT 1 FROM platform_identity_member member
+		         WHERE member.platform_identity_id = identity.id)`, identityID)
+	if err != nil {
+		return false, fmt.Errorf("store: delete empty platform identity: %w", err)
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
+// PlatformEmailConfirmation reports how a verified email was reconciled with the directory.
+type PlatformEmailConfirmation struct {
+	Email            string      `json:"email"`
+	CanonicalID      uuid.UUID   `json:"canonical_id"`
+	MergedIDs        []uuid.UUID `json:"merged_ids"`
+	MovedMemberships int         `json:"moved_memberships"`
+	Conflicts        int         `json:"conflicts"`
+	Linked           bool        `json:"linked"`
+	Created          bool        `json:"created"`
+	Changed          bool        `json:"changed"`
+}
+
+// ConfirmPlatformIdentityEmail reconciles a now-verified email with the directory under the
+// verified policy. A private placeholder moves into the established row for the address; a
+// shared row keeps its canonical key and only this account is relinked; duplicate rows for
+// the same address are consolidated into the oldest live row. Memberships are never lost
+// and a relink never leaves an empty placeholder behind.
+func (s *Store) ConfirmPlatformIdentityEmail(ctx context.Context, userID uuid.UUID, email string, at time.Time) (PlatformEmailConfirmation, error) {
+	result := PlatformEmailConfirmation{Email: NormalizeEmail(email)}
+	if ArchivedEmailPlaceholder(result.Email) || s.effectiveEmailLinkPolicy() != EmailLinkVerified {
+		return result, nil
+	}
+	user, err := s.UserByID(ctx, userID)
+	if err != nil {
+		return result, err
+	}
+	own, err := s.PlatformIdentityForAccount(ctx, userID)
+	if err != nil {
+		if !errors.Is(err, ErrNotFound) {
+			return result, err
+		}
+		identityID, err := s.findOrCreatePlatformIdentity(ctx, result.Email, user.DisplayName, at)
+		if err != nil {
+			return result, err
+		}
+		if err := s.linkNewPlatformIdentityMember(ctx, identityID, user.TenantID, user.ID, "email", at); err != nil {
+			return result, err
+		}
+		result.CanonicalID = identityID
+		result.Linked = true
+		result.Changed = true
+		return result, nil
+	}
+	if own.Status != "active" {
+		// A suspended (or otherwise non-active) placeholder must not be merged into an
+		// active identity: that would silently lift the suspension. Verification still
+		// succeeds, but the directory reconciliation waits for an explicit operator action.
+		return result, nil
+	}
+	ownMembers, err := s.PlatformIdentityMembershipCount(ctx, own.ID)
+	if err != nil {
+		return result, err
+	}
+	candidates, err := s.PlatformIdentitiesByEmail(ctx, result.Email)
+	if err != nil {
+		return result, err
+	}
+	others := make([]PlatformIdentity, 0, len(candidates))
+	for _, candidate := range candidates {
+		if candidate.ID != own.ID {
+			others = append(others, candidate)
+		}
+	}
+	if own.PrimaryEmail == result.Email {
+		return s.consolidatePlatformEmail(ctx, *own, others, at)
+	}
+	if len(others) == 0 {
+		if ownMembers <= 1 {
+			if err := s.SetPlatformIdentityEmail(ctx, own.ID, result.Email, at); err != nil {
+				return result, err
+			}
+			result.CanonicalID = own.ID
+			result.Changed = true
+			return result, nil
+		}
+		// The identity is shared with accounts that still use the old address; give this
+		// account a row of its own instead of moving the siblings' canonical key.
+		identityID, err := s.insertPlatformIdentity(ctx, result.Email, user.DisplayName, at)
+		if err != nil {
+			return result, err
+		}
+		if err := s.relinkPlatformIdentityMember(ctx, own.ID, identityID, user.TenantID, user.ID, at); err != nil {
+			return result, err
+		}
+		result.CanonicalID = identityID
+		result.Linked = true
+		result.Changed = true
+		return result, nil
+	}
+	canonical := others[0]
+	if ownMembers <= 1 {
+		merged, err := s.MergePlatformIdentities(ctx, own.ID, canonical.ID, at)
+		if err != nil {
+			return result, err
+		}
+		result.CanonicalID = canonical.ID
+		result.MergedIDs = []uuid.UUID{own.ID}
+		result.MovedMemberships = merged.MovedMembers
+		result.Conflicts = merged.Conflicts
+		result.Changed = true
+		return result, nil
+	}
+	if err := s.relinkPlatformIdentityMember(ctx, own.ID, canonical.ID, user.TenantID, user.ID, at); err != nil {
+		return result, err
+	}
+	result.CanonicalID = canonical.ID
+	result.Linked = true
+	result.Changed = true
+	return result, nil
+}
+
+// consolidatePlatformEmail merges every live row for one email into the oldest row.
+func (s *Store) consolidatePlatformEmail(ctx context.Context, own PlatformIdentity, others []PlatformIdentity, at time.Time) (PlatformEmailConfirmation, error) {
+	result := PlatformEmailConfirmation{Email: own.PrimaryEmail}
+	canonical := own
+	for _, candidate := range others {
+		if candidate.CreatedAt.Before(canonical.CreatedAt) ||
+			(candidate.CreatedAt.Equal(canonical.CreatedAt) && candidate.ID.String() < canonical.ID.String()) {
+			canonical = candidate
+		}
+	}
+	rows := make([]PlatformIdentity, 0, len(others)+1)
+	rows = append(rows, own)
+	rows = append(rows, others...)
+	for _, identity := range rows {
+		if identity.ID == canonical.ID {
+			continue
+		}
+		merged, err := s.MergePlatformIdentities(ctx, identity.ID, canonical.ID, at)
+		if err != nil {
+			return result, err
+		}
+		result.MergedIDs = append(result.MergedIDs, identity.ID)
+		result.MovedMemberships += merged.MovedMembers
+		result.Conflicts += merged.Conflicts
+	}
+	result.CanonicalID = canonical.ID
+	result.Changed = len(result.MergedIDs) > 0
+	return result, nil
+}
+
+// relinkPlatformIdentityMember moves one account between directory rows and removes the old
+// row only when it has no remaining members.
+func (s *Store) relinkPlatformIdentityMember(ctx context.Context, fromID, toID, tenantID, userID uuid.UUID, at time.Time) error {
+	if _, err := s.UnlinkPlatformIdentityMember(ctx, fromID, tenantID, userID); err != nil {
+		return err
+	}
+	if err := s.linkNewPlatformIdentityMember(ctx, toID, tenantID, userID, "email", at); err != nil {
+		return err
+	}
+	if _, err := s.DeletePlatformIdentityIfEmpty(ctx, fromID); err != nil {
+		return err
+	}
+	return nil
+}
+
+// PlatformIdentityRevocation reports what suspending a directory row cut off.
+type PlatformIdentityRevocation struct {
+	Accounts      int `json:"accounts"`
+	Sessions      int `json:"sessions"`
+	RefreshTokens int `json:"refresh_tokens"`
+}
+
+// RevokePlatformIdentityAccess revokes every live authentication session and refresh token
+// of the accounts linked to a directory row. It runs inside the caller's transaction so a
+// suspension and its cutoff commit together. Access tokens are not enumerated: their
+// validity is resolved against the current directory state by introspection and userinfo.
+func (s *Store) RevokePlatformIdentityAccess(ctx context.Context, identityID uuid.UUID, reason string, at time.Time) (PlatformIdentityRevocation, error) {
+	var result PlatformIdentityRevocation
+	if err := s.q().QueryRow(ctx,
+		`SELECT count(*) FROM platform_identity_member WHERE platform_identity_id = $1`,
+		identityID).Scan(&result.Accounts); err != nil {
+		return result, fmt.Errorf("store: count platform identity accounts: %w", err)
+	}
+	tag, err := s.q().Exec(ctx,
+		`UPDATE auth_session session SET revoked_at = $2, revoke_reason = $3
+		   FROM platform_identity_member member
+		  WHERE member.platform_identity_id = $1
+		    AND session.tenant_id = member.tenant_id
+		    AND session.user_id = member.user_id
+		    AND session.revoked_at IS NULL`, identityID, at, reason)
+	if err != nil {
+		return result, fmt.Errorf("store: revoke platform identity sessions: %w", err)
+	}
+	result.Sessions = int(tag.RowsAffected())
+	tag, err = s.q().Exec(ctx,
+		`UPDATE refresh_token token SET revoked_at = $2, revoked_reason = $3
+		   FROM platform_identity_member member
+		  WHERE member.platform_identity_id = $1
+		    AND token.tenant_id = member.tenant_id
+		    AND token.user_id = member.user_id
+		    AND token.revoked_at IS NULL`, identityID, at, reason)
+	if err != nil {
+		return result, fmt.Errorf("store: revoke platform identity refresh tokens: %w", err)
+	}
+	result.RefreshTokens = int(tag.RowsAffected())
+	return result, nil
 }

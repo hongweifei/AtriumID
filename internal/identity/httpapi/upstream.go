@@ -9,6 +9,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -200,10 +201,15 @@ func (s *Server) upstreamUser(ctx context.Context, request *store.AuthRequest, p
 		if err != nil {
 			return nil, err
 		}
+		var verifiedAt *time.Time
+		if verified {
+			verifiedAt = &now
+		}
 		user = &store.User{
 			ID: id.New(), TenantID: request.TenantID,
 			Username: username, Email: email, DisplayName: firstNonEmpty(identity.Name, username),
 			Status: "active", PasswordHash: hash, PasswordUpdatedAt: now, CreatedAt: now, UpdatedAt: now,
+			EmailVerifiedAt: verifiedAt,
 		}
 		role, err := s.st.RoleByKey(ctx, request.TenantID, "member")
 		if err != nil {

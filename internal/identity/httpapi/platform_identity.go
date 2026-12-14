@@ -171,25 +171,45 @@ func (s *Server) unlinkPlatformIdentityMember(ctx context.Context, r *http.Reque
 		})
 }
 
+// platformIdentityTransition reports the outcome of a status change, including the
+// authentication state a suspension revoked.
+type platformIdentityTransition struct {
+	Changed     bool
+	Revocations store.PlatformIdentityRevocation
+}
+
 // transitionPlatformIdentityStatus applies active/suspended and records the audit entry and
-// domain event inside the caller's transaction. changed is false when the state was equal.
-func (s *Server) transitionPlatformIdentityStatus(ctx context.Context, r *http.Request, tx *store.Store, actor platformDirectoryActor, identity *store.PlatformIdentity, status string, now time.Time) (bool, error) {
-	changed := identity.Status != status
-	if changed {
+// domain event inside the caller's transaction. Suspending also revokes every live session
+// and refresh token of the linked accounts in that same transaction; activating never
+// restores them. changed is false when the state was already equal.
+func (s *Server) transitionPlatformIdentityStatus(ctx context.Context, r *http.Request, tx *store.Store, actor platformDirectoryActor, identity *store.PlatformIdentity, status string, now time.Time) (platformIdentityTransition, error) {
+	result := platformIdentityTransition{Changed: identity.Status != status}
+	if result.Changed {
 		if err := tx.SetPlatformIdentityStatus(ctx, identity.ID, status, now); err != nil {
-			return false, err
+			return result, err
+		}
+		if status == "suspended" {
+			revocations, err := tx.RevokePlatformIdentityAccess(ctx, identity.ID, "platform_identity_suspended", now)
+			if err != nil {
+				return result, err
+			}
+			result.Revocations = revocations
 		}
 	}
 	if err := s.appendAudit(ctx, tx, r, auditInput{
 		ActorType: actor.Type, ActorID: actor.ID,
 		Action:     "platform.identity." + map[string]string{"active": "activated", "suspended": "suspended"}[status],
 		TargetType: "platform_identity", TargetID: identity.ID.String(), Outcome: "success",
-		Detail: map[string]any{"previous": identity.Status, "status": status, "changed": changed},
+		Detail: map[string]any{
+			"previous": identity.Status, "status": status, "changed": result.Changed,
+			"revoked_accounts": result.Revocations.Accounts, "revoked_sessions": result.Revocations.Sessions,
+			"revoked_refresh_tokens": result.Revocations.RefreshTokens,
+		},
 	}); err != nil {
-		return changed, err
+		return result, err
 	}
-	if !changed {
-		return false, nil
+	if !result.Changed {
+		return result, nil
 	}
 	kind := events.KindPlatformIdentityActivated
 	if status == "suspended" {
@@ -197,12 +217,13 @@ func (s *Server) transitionPlatformIdentityStatus(ctx context.Context, r *http.R
 	}
 	if err := s.publish(tx, kind, events.AggregatePlatformIdentity, identity.ID, nil,
 		events.PlatformIdentityStatusChanged{
-			PlatformIdentityID: identity.ID, Status: status,
-			Previous: identity.Status, ActorID: actor.ID,
+			PlatformIdentityID: identity.ID, Status: status, Previous: identity.Status,
+			ActorID: actor.ID, RevokedAccounts: result.Revocations.Accounts,
+			RevokedSessions: result.Revocations.Sessions, RevokedRefreshTokens: result.Revocations.RefreshTokens,
 		}); err != nil {
-		return true, err
+		return result, err
 	}
-	return true, nil
+	return result, nil
 }
 
 // mergePlatformIdentities merges source into target and records the audit entry and domain
@@ -584,4 +605,30 @@ func (s *Server) platformIdentityForToken(ctx context.Context, tenantID, userID 
 		return nil, errPlatformIdentityInactive
 	}
 	return identity, nil
+}
+
+// platformIdentityActive reports the current directory state for a tenant account. It
+// never trusts a token's platform_id claim, which is only a snapshot of issuance time.
+func (s *Server) platformIdentityActive(ctx context.Context, tenantID, userID uuid.UUID) bool {
+	identity, err := s.st.PlatformIdentityForUser(ctx, tenantID, userID)
+	return err == nil && identity.Status == "active"
+}
+
+// requirePlatformIdentityActive rejects an authenticated tenant-account request whose
+// directory link is missing or suspended. Service principals never reach this helper.
+func (s *Server) requirePlatformIdentityActive(w http.ResponseWriter, r *http.Request, tenantID, userID uuid.UUID) bool {
+	_, err := s.platformIdentityForToken(r.Context(), tenantID, userID)
+	switch {
+	case err == nil:
+		return true
+	case errors.Is(err, errPlatformIdentityMissing):
+		platform.WriteProblem(w, r, http.StatusForbidden, "platform_identity_missing", "账号未关联平台身份，请联系平台管理员")
+		return false
+	case errors.Is(err, errPlatformIdentityInactive):
+		platform.WriteProblem(w, r, http.StatusForbidden, "platform_identity_suspended", "平台身份已暂停，请联系平台管理员")
+		return false
+	default:
+		platform.InternalError(w, r, s.log, err)
+		return false
+	}
 }

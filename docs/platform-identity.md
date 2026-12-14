@@ -4,7 +4,7 @@
 
 > **契约状态**
 >
-> 本契约已与 `main` 上的 Go 实现和 PostgreSQL/HTTP 集成测试对齐（迁移 `0020_platform_identity.sql`、`/platform/v1`、令牌与 `/userinfo` 的 `platform_id`）。修改字段、状态码、合并语义或 claim 时必须同步本契约、OpenAPI、SDK 与集成测试，不能由客户端静默兼容两套行为。
+> 本契约已与 `main` 上的 Go 实现和 PostgreSQL/HTTP 集成测试对齐（迁移 `0020_platform_identity.sql` 与 `0021_platform_enforcement.sql`、`/platform/v1`、令牌与 `/userinfo` 的 `platform_id`）。修改字段、状态码、合并语义或 claim 时必须同步本契约、OpenAPI、SDK 与集成测试，不能由客户端静默兼容两套行为。
 
 ## 1. 目标与边界
 
@@ -42,7 +42,7 @@ erDiagram
 - 跨租户稳定的个人标识 `platform_id`。
 - 全局目录状态（`active` / `suspended` / `merged`）。
 - 人员与租户账号的成员关系视图。
-- 按规范化邮箱自动建立跨租户目录关联（治理链接，不代表凭证合并）。
+- 按 `ATRIUM_PLATFORM_EMAIL_LINK_POLICY` 策略决定新账号是否按规范化邮箱自动加入已有目录行（`all` / `verified` / `manual`；治理链接，不代表凭证合并）。
 - 显式合并（merge）与合并后的墓碑（tombstone）关联。
 - 平台目录层的 `primary_email`、`display_name`（用于检索与展示，不等同于租户账号资料）。
 
@@ -61,7 +61,7 @@ erDiagram
 
 因此：
 
-- 平台身份 `suspended` **不会**删除租户凭证、注销 MFA、撤销会话或使 token 失效。
+- 平台身份 `suspended` 不删除租户凭证、不注销 MFA，但会**撤销所有关联账号的登录会话与刷新令牌**、阻止新的令牌签发，并使已签发的访问令牌在 `/introspect`、`/userinfo` 与会话认证接口上失效；重新激活不会恢复已撤销的会话。
 - 解除一条 membership 只删除目录关联，**不会**删除或停用租户账号。
 - 合并身份不搬运凭证，也不把两个租户账号变成同一个登录主体。
 
@@ -72,7 +72,7 @@ erDiagram
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
 | `id` | UUID | 全局平台身份 ID，也是 `platform_id` 声明的值。 |
-| `primary_email` | string | 目录主邮箱，用于检索/展示。 |
+| `primary_email` | string | 目录主邮箱，用于检索/展示。**不是唯一键**：`verified`/`manual` 策略下同一邮箱可暂时出现在多个目录行，需通过验证合并或人工合并收敛。 |
 | `display_name` | string | 目录显示名。 |
 | `status` | `active` \| `suspended` \| `merged` | `merged` 由 merge 产生，是终态墓碑。 |
 | `created_at` | RFC 3339 | 创建时间。 |
@@ -243,14 +243,21 @@ curl -sS -X POST "$BASE/platform/v1/identities/$IDENTITY_ID/status" \
 }
 ```
 
-允许 `active`、`suspended`。这是**目录状态**：
+允许 `active`、`suspended`。切换为 `suspended` 时，服务端在**同一事务**内：
 
-- 不删除租户凭证，不解除 MFA，不撤销会话/refresh token。
-- 不修改租户账号 `user_status`。
+- 撤销所有关联租户账号的未撤销登录会话（`revoke_reason=platform_identity_suspended`）。
+- 撤销这些账号的全部未撤销 refresh token（同一 family 一并失效）。
+- 阻止新的令牌签发（授权码兑换与刷新授予均失败）。
+- 让已签发的 access token 失效：`/introspect` 按 `tenant_id` + `sub` 解析当前目录状态，`/userinfo`、会话自助接口、控制台会话与管理面的用户主体同样拒绝缺失或非 `active` 的目录行。不依赖令牌中可能过期的 `platform_id` 声明。
+
+不会做的事：
+
+- 不删除租户凭证，不解除 MFA，不修改租户账号 `user_status`。
+- 不枚举或改写已签发的 JWT；其失效是运行时解析目录状态的结果。
 - 对已合并墓碑不能恢复为 `active`（`422 invalid_state`）。
-- 重复设置同一状态是幂等的。
+- 重复设置同一状态是幂等的；撤销计数（账号、会话、刷新令牌）写入平台审计与管理 API 的领域事件，控制台会显示通知。
 
-若产品需要“暂停后禁止登录”，必须由各租户账号状态/策略或应用侧校验共同完成，不能只依赖本接口。
+撤销是单向的：切回 `active` 只恢复“可以签发新令牌”，**不会**恢复已撤销的会话或 refresh token。用户需要重新登录。响应体仍只返回 `PlatformIdentity`；计数在审计/事件中查询。
 
 ### 3.9 合并身份
 
@@ -377,7 +384,7 @@ const userInfo = await fetchUserInfo(fetch, discovery.userinfo_endpoint, tokens.
 - 应用收到 `platform_id` 后仍以 `sub` + `tenant_id` 做租户内授权。
 - 不要把邮箱当作应用侧身份主键；邮箱可变、可重复。应用跨租户关联应使用服务端返回的 `platform_id`，而不是自行按邮箱匹配。目录的邮箱自动关联是服务端治理行为，可能被人工纠正。
 
-旧 token 可能没有 `platform_id`（平台身份回填前签发）。应用应刷新 token 或重新认证后再做跨租户关联；不要用邮箱回退猜测。
+旧 token 可能没有 `platform_id`（平台身份回填前签发）。应用应刷新 token 或重新认证后再做跨租户关联；不要用邮箱回退猜测。服务端校验不依赖该声明：自省与会话接口按 `tenant_id` + `sub` 解析当前目录行，因此目录暂停后旧访问令牌同样失效。
 
 ### 4.4 租户选择
 
@@ -402,7 +409,7 @@ const userInfo = await fetchUserInfo(fetch, discovery.userinfo_endpoint, tokens.
 - `platform.identity.read` 会暴露跨租户的账号、邮箱与租户归属，属于高敏感权限；`platform.identity.manage` 还能改变关联与合并，应只授予平台运维/身份治理角色。
 - 租户管理员（`admin/v1` 会话或租户服务凭据）不能调用 `/platform/v1/**`；平台 API 也不接受“租户范围过滤”来降权。平台与租户管理面是两条独立授权路径。
 - 所有变更应记录平台审计：操作者、目标身份、租户/用户、合并来源与目标、结果。合并与解除关联尤其需要可追溯。
-- 暂停/恢复是目录状态，牢记它**不是**凭证冻结；不要把“已暂停”当成“已禁止登录”的充分条件。
+- 暂停会在服务端撤销关联账号的会话与 refresh token，并阻止新令牌签发，但**不会**删除凭证或 MFA；不要把“已暂停”当成账号已归档或已删除。激活不会恢复已撤销的会话，必须让用户重新认证。
 - 删除 membership 不等于删除账号；不要向用户宣称账号已被删除。
 - 平台 API 不应开放给浏览器跨域调用；CORS 与网络策略应限制在可信服务端。
 - 传输必须 TLS；不要记录 `Authorization`、access/refresh token、授权码或 PKCE verifier。
@@ -413,12 +420,16 @@ const userInfo = await fetchUserInfo(fetch, discovery.userinfo_endpoint, tokens.
 
 1. **迁移回填**
    - 只自动处理**未归档**（non-archived）的租户账号；归档账号不参与邮箱自动关联。
-   - 对账号邮箱做规范化，并按规范化邮箱建立身份：**一个规范化邮箱对应一个平台身份**。
+   - 对账号邮箱做规范化，并按规范化邮箱建立身份：回填阶段**一个规范化邮箱对应一个平台身份**。迁移 0021 之后新账号按策略可能产生同邮箱的多行，见下一节。
    - 同一规范化邮箱下已存在的租户账号，跨租户挂到同一个平台身份；`link_source` 记录为 `backfill`。
    - 回填必须可重复执行；`(tenant_id, user_id)` 唯一约束和邮箱身份复用保证幂等，不产生重复 membership。
-2. **新账号**
-   - 新建且未归档的租户账号按规范化邮箱自动复用或创建平台身份，并写入 membership；`link_source` 记录为 `email`。
-   - 邮箱已有对应身份时直接加入该身份，不因租户不同另建身份。
+2. **新账号与邮箱关联策略**
+   - `ATRIUM_PLATFORM_EMAIL_LINK_POLICY=all`：未归档的新账号始终按规范化邮箱复用或创建目录行，`link_source=email`。
+   - `ATRIUM_PLATFORM_EMAIL_LINK_POLICY=verified`（默认）：仅当账号邮箱已验证（`app_user.email_verified_at` 非空）时按邮箱复用；未验证账号获得独立的占位目录行（`link_source=unverified`），仍可签发令牌，不会被留成“无身份”账号。
+   - `ATRIUM_PLATFORM_EMAIL_LINK_POLICY=manual`：完全不做邮箱自动关联，每个账号获得独立目录行（`link_source=manual`），由运营人员显式关联或合并。
+   - 目录邮箱索引已从唯一索引改为普通查找索引：`verified`/`manual` 允许同一规范化邮箱存在多个目录行，直到验证合并或人工合并收敛。
+   - 自助验证邮箱时，服务端标记 `email_verified_at`；在 `verified` 策略下把该账号的私有占位身份安全合并到该邮箱已有的目录行（只移动成员关系，不丢失成员，不留下空壳），并写入 `platform.identity.email.confirmed` 审计。共享身份不整体搬运：只重指向当前账号。
+   - 修改邮箱会清空 `email_verified_at`。`verified` 策略下未重新验证前不会移动目录主邮箱；`all` 策略保持原有“仅当无其他身份占用且所有活跃成员一致时移动”的规则；`manual` 不自动移动。
 3. **这是治理链接，不是凭证统一**
    - 邮箱自动关联只建立目录成员关系，**不会**合并口令、MFA、会话、角色或租户账号状态；每个租户账号仍是独立登录主体。
    - 邮箱相同只是平台治理层的关联依据，不是自然人证明。共享邮箱、邮箱回收、改名或历史脏数据都可能造成错链。
@@ -438,7 +449,7 @@ const userInfo = await fetchUserInfo(fetch, discovery.userinfo_endpoint, tokens.
 
 ## 7.1 管理控制台
 
-持有 `platform.identity.read` 的运营账号可在管理后台“平台身份”（`/console/platform/identities`）使用同一套契约：筛选、上一页/下一页（`before` 与 `cursor` 互斥）、批量激活/暂停（最多 100 个，已合并身份跳过并回报计数）、筛选感知的 CSV 导出（UTF-8 BOM、RFC 4180、公式转义、10000 行上限）以及合并影响预览。所有写操作要求 `platform.identity.manage`、控制台 CSRF 与会话多因素策略，并复用管理 API 的审计/领域事件助手。
+持有 `platform.identity.read` 的运营账号可在管理后台“平台身份”（`/console/platform/identities`）使用同一套契约：筛选、上一页/下一页（`before` 与 `cursor` 互斥）、批量激活/暂停（最多 100 个，已合并身份跳过并回报计数）、筛选感知的 CSV 导出（UTF-8 BOM、RFC 4180、公式转义、10000 行上限）以及合并影响预览。暂停确认与结果通知会明确说明：暂停撤销关联账号的会话与刷新令牌，激活不会恢复这些会话。所有写操作要求 `platform.identity.manage`、控制台 CSRF 与会话多因素策略，并复用管理 API 的审计/领域事件助手。
 
 ![平台身份控制台列表（示例数据，1440px 宽度）](assets/platform-identity-console.png)
 
@@ -447,8 +458,9 @@ const userInfo = await fetchUserInfo(fetch, discovery.userinfo_endpoint, tokens.
 - 本契约没有“取消合并”“删除平台身份”“批量合并”端点；合并是单向墓碑。
 - 没有按租户过滤身份列表的查询参数；该 API 面向平台治理，不是租户目录 API。
 - 成员关系集合不分页；若未来出现超大成员集合，需要新增分页契约而不是静默截断。
-- 平台状态不级联到租户账号、凭证、MFA、会话或 token。
-- 自动关联只依据规范化邮箱，且只覆盖未归档账号；没有手机号、员工号、证件等匹配。共享/回收邮箱、账号归档或邮箱变更都可能造成错链或身份拆分，必须通过解除 membership 或 merge 人工纠正。
+- 平台状态不级联到租户账号状态、凭证或 MFA；但 `suspended` 会撤销关联账号的会话与 refresh token，并让现有访问令牌在服务端校验中失效。
+- 邮箱自动关联受 `ATRIUM_PLATFORM_EMAIL_LINK_POLICY` 控制；非 `all` 策略会产生同邮箱的多个目录行，需要验证合并或人工合并收敛，不要假设邮箱在目录中始终唯一。
+- 自动关联只依据规范化邮箱与验证状态，且只覆盖未归档账号；没有手机号、员工号、证件等匹配。共享/回收邮箱、账号归档或邮箱变更都可能造成错链或身份拆分，必须通过解除 membership 或 merge 人工纠正。
 - 邮箱自动关联是目录治理行为，不是凭证、MFA、会话或授权的统一；不要把 `platform_id` 或相同邮箱当作跨租户访问许可。
 - 没有 SCIM 或批量导入接口。
 - `primary_email`/`display_name` 的更新与来源优先级尚未在本契约中定义；不要在实现前假设它们会跟随某个租户账号自动同步。
@@ -461,6 +473,7 @@ const userInfo = await fetchUserInfo(fetch, discovery.userinfo_endpoint, tokens.
 - [x] `sub` 仍为租户用户 ID；授权判断仍使用租户范围 roles/permissions。
 - [x] 平台权限 `platform.identity.read` / `platform.identity.manage` 与租户管理员路径隔离。
 - [x] merge 的 membership 重指向、墓碑、幂等与并发错误符合本契约。
-- [x] 回填/新账号按规范化邮箱自动关联，`link_source` 分别为 `backfill`/`email`，且可重入、不重复。
+- [x] 回填按规范化邮箱建立 `backfill` 关联；新账号按 `ATRIUM_PLATFORM_EMAIL_LINK_POLICY` 关联，`link_source` 为 `email`/`unverified`/`manual`。
+- [x] 暂停在同一事务内撤销会话与 refresh token，现有 access token 在自省与用户信息接口失效，激活不恢复会话。
 - [x] 审计记录覆盖 add/remove/status/merge。
 - [x] TypeScript SDK 的响应类型与最终实现一致；变更时先更新契约再改 SDK。
