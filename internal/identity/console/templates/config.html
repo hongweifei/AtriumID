@@ -6,7 +6,7 @@
     <p>{{T "以下设置存储在数据库中，保存后账号服务器会自动重启。"}}</p>
   </div>
 </div>
-<form method="post" action="/console/config">
+<form method="post" action="/console/config" data-dirty-guard>
   <input type="hidden" name="csrf" value="{{.CSRF}}">
   {{range .Groups}}
   <section class="panel config-section" id="config-{{.Key}}">
@@ -23,7 +23,10 @@
             {{range .Options}}<option value="{{.}}"{{if eq . $current}} selected{{end}}>{{.}}</option>{{end}}
           </select>
           {{else if .Secret}}
-          <input type="password" name="setting.{{.Key}}" autocomplete="new-password" placeholder="{{T "留空保持当前值"}}" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}>
+          <div class="input-group">
+            <input type="password" name="setting.{{.Key}}" autocomplete="new-password" id="setting-{{.Key}}" placeholder="{{T "留空保持当前值"}}" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}} data-no-restore>
+            <button class="btn small secondary" type="button" data-reveal='[id="setting-{{.Key}}"]'><span data-reveal-label>{{T "查看"}}</span></button>
+          </div>
           {{else if eq .Kind "email"}}
           <input type="email" name="setting.{{.Key}}" value="{{.Value}}" placeholder="{{.Placeholder}}" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}>
           {{else if eq .Kind "url"}}
@@ -33,14 +36,14 @@
           {{else}}
           <input type="text" name="setting.{{.Key}}" value="{{.Value}}" placeholder="{{.Placeholder}}" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}>
           {{end}}
-          {{if .Help}}<small class="muted-block">{{.Help}}</small>{{end}}
+          {{if .Help}}<small class="field-hint">{{.Help}}</small>{{end}}
         </label>
         {{end}}
       </div>
     </div>
   </section>
   {{end}}
-  <div class="config-actions">
+  <div class="form-actions sticky">
     <div class="config-actions-text">
       <strong>{{T "保存应用配置"}}</strong>
       {{if .RestartNote}}<span>{{T .RestartNote}}</span>{{end}}

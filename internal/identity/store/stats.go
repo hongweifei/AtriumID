@@ -7,14 +7,19 @@ import (
 	"github.com/google/uuid"
 )
 
-// TenantStats summarises the directory of one tenant for the console dashboard.
+// TenantStats summarises the directory, security and session state of one tenant
+// for the console dashboard.
 type TenantStats struct {
-	Users       int `json:"users"`
-	ActiveUsers int `json:"active_users"`
-	OrgUnits    int `json:"org_units"`
-	Groups      int `json:"groups"`
-	Clients     int `json:"clients"`
-	Spaces      int `json:"spaces"`
+	Users           int `json:"users"`
+	ActiveUsers     int `json:"active_users"`
+	LockedUsers     int `json:"locked_users"`
+	DisabledUsers   int `json:"disabled_users"`
+	MFACoveredUsers int `json:"mfa_covered_users"`
+	ActiveSessions  int `json:"active_sessions"`
+	OrgUnits        int `json:"org_units"`
+	Groups          int `json:"groups"`
+	Clients         int `json:"clients"`
+	Spaces          int `json:"spaces"`
 }
 
 // TenantStats runs the dashboard counts in one query.
@@ -24,11 +29,22 @@ func (s *Store) TenantStats(ctx context.Context, tenantID uuid.UUID) (TenantStat
 		`SELECT
 		   (SELECT count(*) FROM app_user WHERE tenant_id = $1),
 		   (SELECT count(*) FROM app_user WHERE tenant_id = $1 AND status = 'active'),
+		   (SELECT count(*) FROM app_user WHERE tenant_id = $1 AND status = 'active' AND locked_until > now()),
+		   (SELECT count(*) FROM app_user WHERE tenant_id = $1 AND status = 'disabled'),
+		   (SELECT count(*) FROM app_user u
+		     WHERE u.tenant_id = $1 AND u.status = 'active'
+		       AND (EXISTS (SELECT 1 FROM mfa_totp m
+		                     WHERE m.user_id = u.id AND m.confirmed_at IS NOT NULL)
+		            OR EXISTS (SELECT 1 FROM webauthn_credential w
+		                        WHERE w.user_id = u.id))),
+		   (SELECT count(*) FROM auth_session WHERE tenant_id = $1
+		     AND revoked_at IS NULL AND absolute_expires_at > now()),
 		   (SELECT count(*) FROM org_unit WHERE tenant_id = $1),
 		   (SELECT count(*) FROM user_group WHERE tenant_id = $1),
 		   (SELECT count(*) FROM oidc_client WHERE tenant_id = $1),
 		   (SELECT count(*) FROM collaboration_space WHERE tenant_id = $1)`,
-		tenantID).Scan(&stats.Users, &stats.ActiveUsers, &stats.OrgUnits, &stats.Groups, &stats.Clients, &stats.Spaces)
+		tenantID).Scan(&stats.Users, &stats.ActiveUsers, &stats.LockedUsers, &stats.DisabledUsers,
+		&stats.MFACoveredUsers, &stats.ActiveSessions, &stats.OrgUnits, &stats.Groups, &stats.Clients, &stats.Spaces)
 	if err != nil {
 		return TenantStats{}, fmt.Errorf("store: tenant stats: %w", err)
 	}

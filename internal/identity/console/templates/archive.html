@@ -26,17 +26,15 @@
     </div>
   </section>
 
-  <section class="panel">
-    <div class="panel-head"><h2>{{T "变更保留状态"}}</h2></div>
-    <div class="panel-body">
-      <form method="post" action="/console/archive/legal-hold">
-        <input type="hidden" name="csrf" value="{{.CSRF}}">
-        <label class="field"><span>{{T "原因"}}</span><textarea name="reason" rows="3" required maxlength="500" {{if not ($.Allow "archive.legal_hold.manage")}}disabled{{end}}>{{.Reason}}</textarea></label>
-        {{if $.Allow "archive.legal_hold.manage"}}
-        <div class="form-actions"><button class="btn {{if .Enabled}}danger{{else}}primary{{end}}" type="submit" name="enabled" value="{{if .Enabled}}false{{else}}true{{end}}">{{if .Enabled}}{{T "解除法律保留"}}{{else}}{{T "启用法律保留"}}{{end}}</button></div>
-        {{else}}<p class="muted">{{T "当前账号没有修改权限。"}}</p>{{end}}
-      </form>
-    </div>
+  <section class="form-danger-zone">
+    <h2>{{T "变更保留状态"}}</h2>
+    <form method="post" action="/console/archive/legal-hold" data-dirty-guard>
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <label class="field required"><span>{{T "原因"}}</span><textarea name="reason" rows="3" required maxlength="500" {{if not ($.Allow "archive.legal_hold.manage")}}disabled{{end}}>{{.Reason}}</textarea><p class="field-hint">{{T "原因不能为空且不能超过 500 个字符"}}</p></label>
+      {{if $.Allow "archive.legal_hold.manage"}}
+      <div class="form-actions"><button class="btn {{if .Enabled}}danger{{else}}primary{{end}}" type="submit" name="enabled" value="{{if .Enabled}}false{{else}}true{{end}}">{{if .Enabled}}{{T "解除法律保留"}}{{else}}{{T "启用法律保留"}}{{end}}</button></div>
+      {{else}}<p class="muted">{{T "当前账号没有修改权限。"}}</p>{{end}}
+    </form>
   </section>
 </div>
 {{template "console_end" .}}{{end}}

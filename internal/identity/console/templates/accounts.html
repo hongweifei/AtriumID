@@ -33,14 +33,14 @@
   <div class="panel-head"><h2>{{T "关联的租户账号"}}</h2></div>
   {{if gt (len .Accounts) 1}}
   <div class="table-wrap">
-    <table>
+    <table class="table-cards">
       <thead><tr><th>{{T "租户"}}</th><th>{{T "账号"}}</th><th>{{T "多因素"}}</th><th>{{T "状态"}}</th><th></th></tr></thead>
       <tbody>
       {{range .Accounts}}{{if not .Current}}<tr>
-        <td><strong>{{.TenantName}}</strong><div class="muted mono">{{.TenantSlug}}</div></td>
-        <td>{{.Username}}<div class="muted">{{.Email}}</div></td>
-        <td>{{if .MFARequired}}<span class="badge success">{{T "需要"}}</span>{{else}}<span class="badge neutral">{{T "不需要"}}</span>{{end}}</td>
-        <td>{{if .Ready}}<span class="badge success">{{T "可切换"}}</span>{{else}}<span class="badge danger">{{T "需重新验证"}}</span>{{end}}</td>
+        <td data-label="{{T "租户"}}"><strong>{{.TenantName}}</strong><div class="muted mono">{{.TenantSlug}}</div></td>
+        <td data-label="{{T "账号"}}">{{.Username}}<div class="muted">{{.Email}}</div></td>
+        <td data-label="{{T "多因素"}}">{{if .MFARequired}}<span class="badge success">{{T "需要"}}</span>{{else}}<span class="badge neutral">{{T "不需要"}}</span>{{end}}</td>
+        <td data-label="{{T "状态"}}">{{if .Ready}}<span class="badge success">{{T "可切换"}}</span>{{else}}<span class="badge danger">{{T "需重新验证"}}</span>{{end}}</td>
         <td>
           {{if .Ready}}<form method="post" action="/console/accounts/switch">
             <input type="hidden" name="csrf" value="{{$.CSRF}}">

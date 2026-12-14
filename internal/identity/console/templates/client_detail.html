@@ -11,43 +11,42 @@
   </div>
 </div>
 
-{{if .NewSecret}}<div class="notice">{{T "新的客户端密钥"}} <code id="newClientSecret">{{.NewSecret}}</code> {{T "只显示一次，旧密钥立即失效。"}}<button class="btn small secondary" type="button" data-copy="#newClientSecret">{{T "复制"}}</button></div>{{end}}
+{{if .NewSecret}}<div class="notice"><span class="flash-text">{{T "新的客户端密钥"}} <code id="newClientSecret">{{.NewSecret}}</code> {{T "只显示一次，旧密钥立即失效。"}}</span><button class="btn small secondary" type="button" data-copy="#newClientSecret">{{T "复制"}}</button></div>{{end}}
 
 <div class="split">
   <div>
-    <section class="panel" id="client-config">
-      <div class="panel-head"><h2>{{T "客户端配置"}}</h2><span class="muted">{{T "标识不可修改"}}</span></div>
-      <div class="panel-body">
-        <form method="post" action="/console/clients/{{.Client.ClientID}}/update">
-          <input type="hidden" name="csrf" value="{{.CSRF}}">
-          <div class="grid">
-            <label class="field"><span>{{T "标识"}}</span><input value="{{.Client.ClientID}}" disabled></label>
-            <label class="field"><span>{{T "名称"}}</span><input name="name" value="{{.Client.Name}}" required autocomplete="off"></label>
-          </div>
-          <label class="field"><span>{{T "回调地址，每行一个"}}</span><textarea name="redirect_uris" required>{{range .Client.RedirectURIs}}{{.}}
+    <section class="form-section" id="client-config">
+      <h2>{{T "客户端配置"}}</h2>
+      <p class="field-hint">{{T "标识不可修改"}}</p>
+      <form method="post" action="/console/clients/{{.Client.ClientID}}/update" data-dirty-guard>
+        <input type="hidden" name="csrf" value="{{.CSRF}}">
+        <div class="form-grid two">
+          <label class="field"><span>{{T "标识"}}</span><input value="{{.Client.ClientID}}" disabled></label>
+          <label class="field required"><span>{{T "名称"}}</span><input name="name" value="{{.Client.Name}}" required autocomplete="off"></label>
+        </div>
+        <label class="field required"><span>{{T "回调地址，每行一个"}}</span><textarea name="redirect_uris" required>{{range .Client.RedirectURIs}}{{.}}
 {{end}}</textarea></label>
-          <label class="field"><span>{{T "登出后回调地址，每行一个"}}</span><textarea name="post_logout_redirect_uris">{{range .Client.PostLogoutRedirectURIs}}{{.}}
+        <label class="field"><span>{{T "登出后回调地址，每行一个"}}</span><textarea name="post_logout_redirect_uris">{{range .Client.PostLogoutRedirectURIs}}{{.}}
 {{end}}</textarea></label>
-          <div class="grid">
-            <div class="field"><span>{{T "授权类型"}}</span>
-              <div class="check-list">
-                <label><input type="checkbox" name="grant_types" value="authorization_code" {{if has .Client.GrantTypes "authorization_code"}}checked{{end}}> authorization_code</label>
-                <label><input type="checkbox" name="grant_types" value="refresh_token" {{if has .Client.GrantTypes "refresh_token"}}checked{{end}}> refresh_token</label>
-              </div>
-            </div>
-            <div class="field"><span>{{T "范围"}}</span>
-              <div class="check-list">
-                {{range (listScopes)}}<label><input type="checkbox" name="scopes" value="{{.}}" {{if has $.Client.Scopes .}}checked{{end}}> {{.}}</label>{{end}}
-              </div>
+        <div class="form-grid two">
+          <div class="field"><span>{{T "授权类型"}}</span>
+            <div class="check-list">
+              <label><input type="checkbox" name="grant_types" value="authorization_code" {{if has .Client.GrantTypes "authorization_code"}}checked{{end}}> authorization_code</label>
+              <label><input type="checkbox" name="grant_types" value="refresh_token" {{if has .Client.GrantTypes "refresh_token"}}checked{{end}}> refresh_token</label>
             </div>
           </div>
-          <div class="grid">
-            <label class="field"><span>{{T "后通道登出地址"}}</span><input name="backchannel_logout_uri" type="url" value="{{.Client.BackchannelLogoutURI}}"></label>
-            <label class="field"><span>{{T "公共客户端"}}</span><select name="public"><option value="false" {{if not .Client.IsPublic}}selected{{end}}>{{T "否"}}</option><option value="true" {{if .Client.IsPublic}}selected{{end}}>{{T "是"}}</option></select></label>
+          <div class="field"><span>{{T "范围"}}</span>
+            <div class="check-list">
+              {{range (listScopes)}}<label><input type="checkbox" name="scopes" value="{{.}}" {{if has $.Client.Scopes .}}checked{{end}}> {{.}}</label>{{end}}
+            </div>
           </div>
-          <div class="form-actions"><button class="btn primary" type="submit">{{T "保存配置"}}</button></div>
-        </form>
-      </div>
+        </div>
+        <div class="form-grid two">
+          <label class="field"><span>{{T "后通道登出地址"}}</span><input name="backchannel_logout_uri" type="url" value="{{.Client.BackchannelLogoutURI}}"></label>
+          <label class="field"><span>{{T "公共客户端"}}</span><select name="public"><option value="false" {{if not .Client.IsPublic}}selected{{end}}>{{T "否"}}</option><option value="true" {{if .Client.IsPublic}}selected{{end}}>{{T "是"}}</option></select></label>
+        </div>
+        <div class="form-actions sticky"><button class="btn primary" type="submit">{{T "保存配置"}}</button></div>
+      </form>
     </section>
 
     <section class="panel">
@@ -55,11 +54,11 @@
       <div class="panel-body">
         <p class="muted-block">{{T "应用角色以 app_roles 声明返回，不会与其他客户端的角色混合。"}}</p>
         <div class="table-wrap">
-          <table>
+          <table class="table-cards">
             <thead><tr><th>{{T "标识"}}</th><th>{{T "名称"}}</th><th>{{T "说明"}}</th><th></th></tr></thead>
             <tbody>
             {{range .Roles}}<tr>
-              <td class="mono">{{.Key}}</td><td>{{.Name}}</td><td class="muted">{{.Description}}</td>
+              <td class="mono" data-label="{{T "标识"}}">{{.Key}}</td><td data-label="{{T "名称"}}">{{.Name}}</td><td class="muted" data-label="{{T "说明"}}">{{.Description}}</td>
               <td><form method="post" action="/console/clients/{{$.Client.ClientID}}/roles/{{.ID}}/delete" data-confirm="{{Tf "确认删除应用角色 %s？已分配的绑定会一并删除。" .Key}}"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="btn danger small" type="submit">{{T "删除"}}</button></form></td>
             </tr>{{else}}<tr><td colspan="4" class="empty">{{T "尚未定义应用角色"}}</td></tr>{{end}}
             </tbody>
@@ -67,10 +66,10 @@
         </div>
         <details class="mt">
           <summary class="muted">{{T "新建应用角色"}}</summary>
-          <form method="post" action="/console/clients/{{.Client.ClientID}}/roles" class="mt-sm">
+          <form method="post" action="/console/clients/{{.Client.ClientID}}/roles" class="mt-sm" data-dirty-guard>
             <input type="hidden" name="csrf" value="{{.CSRF}}">
-            <div class="grid">
-              <label class="field"><span>{{T "标识"}}</span><input name="key" required autocomplete="off" placeholder="report.viewer"></label>
+            <div class="form-grid two">
+              <label class="field required"><span>{{T "标识"}}</span><input name="key" required autocomplete="off" placeholder="report.viewer"></label>
               <label class="field"><span>{{T "名称"}}</span><input name="name" autocomplete="off"></label>
             </div>
             <label class="field"><span>{{T "说明"}}</span><input name="description" autocomplete="off"></label>
@@ -84,22 +83,22 @@
       <div class="panel-head"><h2>{{T "角色分配"}}</h2><span class="muted">{{TN "%d 个绑定" (len .Bindings)}}</span></div>
       <div class="panel-body">
         {{if .Roles}}
-        <form method="post" action="/console/clients/{{.Client.ClientID}}/bindings">
+        <form method="post" action="/console/clients/{{.Client.ClientID}}/bindings" data-dirty-guard>
           <input type="hidden" name="csrf" value="{{.CSRF}}">
-          <div class="grid">
-            <label class="field"><span>{{T "用户"}}</span><select name="user_id">{{range .Users}}<option value="{{.ID}}">{{.Username}} · {{.DisplayName}}</option>{{end}}</select></label>
-            <label class="field"><span>{{T "应用角色"}}</span><select name="role_id">{{range .Roles}}<option value="{{.ID}}">{{.Key}} · {{.Name}}</option>{{end}}</select></label>
+          <div class="form-grid two">
+            <label class="field required"><span>{{T "用户"}}</span><select name="user_id" required>{{range .Users}}<option value="{{.ID}}">{{.Username}} · {{.DisplayName}}</option>{{end}}</select></label>
+            <label class="field required"><span>{{T "应用角色"}}</span><select name="role_id" required>{{range .Roles}}<option value="{{.ID}}">{{.Key}} · {{.Name}}</option>{{end}}</select></label>
           </div>
           <div class="form-actions"><button class="btn primary" type="submit">{{T "分配角色"}}</button></div>
         </form>
         {{else}}<p class="muted-block">{{T "先创建应用角色再分配。"}}</p>{{end}}
         <div class="table-wrap mt">
-          <table>
+          <table class="table-cards">
             <thead><tr><th>{{T "用户"}}</th><th>{{T "角色"}}</th><th>{{T "分配时间"}}</th><th></th></tr></thead>
             <tbody>
             {{range .Bindings}}<tr>
-              <td>{{if .Username}}{{.Username}}{{else}}<span class="mono">{{.UserID}}</span>{{end}}</td>
-              <td class="mono">{{.RoleKey}}</td><td class="muted">{{timefmt .CreatedAt}}</td>
+              <td data-label="{{T "用户"}}">{{if .Username}}{{.Username}}{{else}}<span class="mono">{{.UserID}}</span>{{end}}</td>
+              <td class="mono" data-label="{{T "角色"}}">{{.RoleKey}}</td><td class="muted" data-label="{{T "分配时间"}}">{{timefmt .CreatedAt}}</td>
               <td><form method="post" action="/console/clients/{{$.Client.ClientID}}/bindings/delete" data-confirm="{{T "确认移除该应用角色绑定？"}}">
                 <input type="hidden" name="csrf" value="{{$.CSRF}}">
                 <input type="hidden" name="user_id" value="{{.UserID}}">

@@ -18,13 +18,13 @@
 
 {{if not .Available}}<div class="alert">{{T "当前进程没有通过环境文件启动，无法在控制台修改安装配置。"}}</div>{{else}}
 {{if .Error}}<div class="alert">{{T .Error}}</div>{{end}}
-<form method="post" action="/console/settings">
+<form method="post" action="/console/settings" data-dirty-guard>
   <input type="hidden" name="csrf" value="{{.CSRF}}">
   <section class="panel" id="site">
     <div class="panel-head"><h2>{{T "站点"}}</h2><span class="muted">{{T "部署级"}}</span></div>
     <div class="panel-body">
-      <div class="grid">
-        <label class="field"><span>{{T "站点域名"}}</span><input name="domain" value="{{.Domain}}" required {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
+      <div class="form-grid">
+        <label class="field required"><span>{{T "站点域名"}}</span><input name="domain" value="{{.Domain}}" required {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
       </div>
       <p class="muted-block">{{T "修改域名会改变签发者、WebAuthn RPID 与管理控制台地址，现有通行密钥需要重新注册。"}}</p>
     </div>
@@ -37,9 +37,9 @@
         <label class="choice"><input type="radio" name="tls_mode" value="self_signed" checked> <span>{{T "为当前域名生成自签名证书"}}</span></label>
         <label class="choice"><input type="radio" name="tls_mode" value="upload"> <span>{{T "上传证书与私钥 PEM"}}</span></label>
       </div>
-      <div class="grid mt-sm">
-        <label class="field"><span>{{T "证书 PEM"}}</span><textarea name="tls_cert_pem" rows="5" placeholder="-----BEGIN CERTIFICATE-----" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></textarea></label>
-        <label class="field"><span>{{T "私钥 PEM"}}</span><textarea name="tls_key_pem" rows="5" placeholder="-----BEGIN PRIVATE KEY-----" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></textarea></label>
+      <div class="form-grid two mt-sm" data-show-when="tls_mode=upload" hidden>
+        <label class="field"><span>{{T "证书 PEM"}}</span><textarea name="tls_cert_pem" rows="5" data-required-when="tls_mode=upload" placeholder="-----BEGIN CERTIFICATE-----" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></textarea></label>
+        <label class="field"><span>{{T "私钥 PEM"}}</span><textarea name="tls_key_pem" rows="5" data-required-when="tls_mode=upload" placeholder="-----BEGIN PRIVATE KEY-----" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></textarea></label>
       </div>
     </div>
   </section>
@@ -56,24 +56,20 @@
     </div>
   </section>
 
-  <div class="config-actions">
-    <div class="config-actions-text">
-      <strong>{{T "保存并重启"}}</strong>
-      <span>{{T "修改站点域名与 HTTPS 证书。保存后账号服务器自动重启。"}}</span>
-    </div>
+  <div class="form-actions">
+    <span class="muted">{{T "修改站点域名与 HTTPS 证书。保存后账号服务器自动重启。"}}</span>
     {{if $.Allow "deployment.settings.write"}}<button class="btn primary" type="submit">{{T "保存并重启"}}</button>{{else}}<span class="muted">{{T "当前账号没有修改权限。"}}</span>{{end}}
   </div>
 </form>
 
 {{if .HasBackup}}
-<section class="panel" id="rollback">
-  <div class="panel-head"><h2>{{T "回滚上一版配置"}}</h2><span class="muted">{{T "部署级"}}</span></div>
-  <div class="panel-body">
-    <form method="post" action="/console/settings/rollback" data-confirm="{{T "确认回滚上一版配置？服务会再次重启。"}}">
-      <input type="hidden" name="csrf" value="{{.CSRF}}">
-      <div class="form-actions"><button class="btn danger" type="submit">{{T "回滚上一版配置"}}</button></div>
-    </form>
-  </div>
+<section class="form-danger-zone" id="rollback">
+  <h2>{{T "回滚上一版配置"}}</h2>
+  <p class="muted-block">{{T "确认回滚上一版配置？服务会再次重启。"}}</p>
+  <form method="post" action="/console/settings/rollback" data-confirm="{{T "确认回滚上一版配置？服务会再次重启。"}}">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <div class="form-actions"><button class="btn danger" type="submit">{{T "回滚上一版配置"}}</button></div>
+  </form>
 </section>
 {{end}}
 {{end}}

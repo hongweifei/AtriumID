@@ -32,16 +32,16 @@
     </div>
   {{end}}
   <div class="table-wrap">
-    <table>
+    <table class="table-cards">
       <thead><tr>{{if .Allow "platform.identity.manage"}}<th></th>{{end}}<th>{{T "邮箱"}}</th><th>{{T "姓名"}}</th><th>{{T "状态"}}</th><th>{{T "成员关系"}}</th><th>{{T "最近更新"}}</th></tr></thead>
       <tbody>
       {{range .Identities}}<tr>
         {{if $.Allow "platform.identity.manage"}}<td><input type="checkbox" name="identity_ids" value="{{.ID}}" aria-label="{{T "选择平台身份"}}"></td>{{end}}
-        <td><a class="table-link" href="/console/platform/identities/{{.ID}}">{{.PrimaryEmail}}</a></td>
-        <td>{{.DisplayName}}</td>
-        <td><span class="badge {{statusTone .Status}}">{{statusName .Status}}</span></td>
-        <td>{{TN "%d 个" (index $.Counts .ID)}}</td>
-        <td class="muted">{{timefmt .UpdatedAt}}</td>
+        <td data-label="{{T "邮箱"}}"><a class="table-link" href="/console/platform/identities/{{.ID}}">{{.PrimaryEmail}}</a></td>
+        <td data-label="{{T "姓名"}}">{{.DisplayName}}</td>
+        <td data-label="{{T "状态"}}"><span class="badge {{statusTone .Status}}">{{statusName .Status}}</span></td>
+        <td data-label="{{T "成员关系"}}">{{TN "%d 个" (index $.Counts .ID)}}</td>
+        <td class="muted" data-label="{{T "最近更新"}}">{{timefmt .UpdatedAt}}</td>
       </tr>
       {{else}}<tr><td colspan="{{if .Allow "platform.identity.manage"}}6{{else}}5{{end}}" class="empty">{{T "没有匹配的平台身份"}}</td></tr>{{end}}
       </tbody>
@@ -84,16 +84,16 @@
     <section class="panel" id="memberships">
       <div class="panel-head"><h2>{{T "成员关系"}}</h2><span class="muted">{{TN "%d 个" (len .Memberships)}}</span></div>
       <div class="panel-body flush table-wrap">
-        <table class="table-wide">
+        <table class="table-cards table-wide">
           <thead><tr><th>{{T "租户"}}</th><th>{{T "账号"}}</th><th>{{T "邮箱"}}</th><th>{{T "账号状态"}}</th><th>{{T "关联来源"}}</th><th>{{T "关联时间"}}</th><th></th></tr></thead>
           <tbody>
           {{range .Memberships}}<tr>
-            <td><code>{{.TenantSlug}}</code> <span class="muted">{{.TenantName}}</span></td>
-            <td>{{.Username}}</td>
-            <td class="muted">{{.Email}}</td>
-            <td><span class="badge {{statusTone .UserStatus}}">{{statusName .UserStatus}}</span></td>
-            <td><code>{{.LinkSource}}</code></td>
-            <td class="muted">{{timefmt .LinkedAt}}</td>
+            <td data-label="{{T "租户"}}"><code>{{.TenantSlug}}</code> <span class="muted">{{.TenantName}}</span></td>
+            <td data-label="{{T "账号"}}">{{.Username}}</td>
+            <td class="muted" data-label="{{T "邮箱"}}">{{.Email}}</td>
+            <td data-label="{{T "账号状态"}}"><span class="badge {{statusTone .UserStatus}}">{{statusName .UserStatus}}</span></td>
+            <td data-label="{{T "关联来源"}}"><code>{{.LinkSource}}</code></td>
+            <td class="muted" data-label="{{T "关联时间"}}">{{timefmt .LinkedAt}}</td>
             <td>{{if $.Allow "platform.identity.manage"}}<form method="post" action="/console/platform/identities/{{$.Identity.ID}}/memberships/{{.TenantID}}/{{.UserID}}/delete" data-confirm="{{T "确认解除此成员关系？账号本身与凭证不受影响。"}}"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="btn danger small" type="submit">{{T "解除关联"}}</button></form>{{end}}</td>
           </tr>
           {{else}}<tr><td colspan="7" class="empty">{{T "没有关联的租户账号"}}</td></tr>{{end}}
@@ -109,10 +109,12 @@
       <div class="panel-head"><h2>{{T "关联现有账号"}}</h2></div>
       <div class="panel-body">
         {{if .Tenants}}
-        <form method="post" action="/console/platform/identities/{{.Identity.ID}}/memberships">
+        <form method="post" action="/console/platform/identities/{{.Identity.ID}}/memberships" data-dirty-guard>
           <input type="hidden" name="csrf" value="{{.CSRF}}">
-          <label class="field"><span>{{T "租户"}}</span><select name="tenant_slug" required>{{range .Tenants}}<option value="{{.Slug}}">{{.Slug}} · {{.Name}}</option>{{end}}</select></label>
-          <label class="field"><span>{{T "账号"}}</span><input name="username" required autocomplete="off"></label>
+          <div class="form-grid two">
+            <label class="field required"><span>{{T "租户"}}</span><select name="tenant_slug" required>{{range .Tenants}}<option value="{{.Slug}}">{{.Slug}} · {{.Name}}</option>{{end}}</select></label>
+            <label class="field required"><span>{{T "账号"}}</span><input name="username" required autocomplete="off"></label>
+          </div>
           <label class="field"><span>{{T "关联来源（可选）"}}</span><input name="link_source" placeholder="manual" autocomplete="off"></label>
           <div class="form-actions"><button class="btn primary" type="submit">{{T "关联账号"}}</button></div>
         </form>
@@ -143,7 +145,9 @@
       <div class="panel-head"><h2>{{T "合并平台身份"}}</h2></div>
       <div class="panel-body">
         <form method="get" action="/console/platform/identities/{{.Identity.ID}}">
-          <label class="field"><span>{{T "预览目标身份"}}</span><input name="preview_target" required autocomplete="off" placeholder="00000000-0000-0000-0000-000000000000"></label>
+          <div class="form-grid">
+            <label class="field required"><span>{{T "预览目标身份"}}</span><input name="preview_target" required autocomplete="off" placeholder="00000000-0000-0000-0000-000000000000"></label>
+          </div>
           <div class="form-actions"><button class="btn secondary" type="submit">{{T "预览合并影响"}}</button></div>
         </form>
         {{if .Preflight}}
@@ -158,9 +162,11 @@
         {{if .Preflight.Conflicts}}<div class="alert mt-sm">{{T "存在重叠成员关系，最终合并以目标身份为准。"}}</div>{{end}}
         <p class="muted-block">{{T "最终合并仍需在下方表单中确认。"}}</p>
         {{end}}
-        <form method="post" action="/console/platform/identities/{{.Identity.ID}}/merge" data-confirm="{{T "确认合并？源平台身份将标记为已合并，其成员关系迁移到目标身份，重叠关系以目标为准。"}}">
+        <form method="post" action="/console/platform/identities/{{.Identity.ID}}/merge" data-confirm="{{T "确认合并？源平台身份将标记为已合并，其成员关系迁移到目标身份，重叠关系以目标为准。"}}" data-dirty-guard>
           <input type="hidden" name="csrf" value="{{.CSRF}}">
-          <label class="field"><span>{{T "目标平台身份标识"}}</span><input name="target_id" required autocomplete="off" placeholder="00000000-0000-0000-0000-000000000000" {{if .Preflight}}value="{{.Preflight.Target.ID}}"{{end}}></label>
+          <div class="form-grid">
+            <label class="field required"><span>{{T "目标平台身份标识"}}</span><input name="target_id" required autocomplete="off" placeholder="00000000-0000-0000-0000-000000000000" {{if .Preflight}}value="{{.Preflight.Target.ID}}"{{end}}></label>
+          </div>
           <div class="form-actions"><button class="btn danger" type="submit">{{T "合并"}}</button></div>
         </form>
       </div>

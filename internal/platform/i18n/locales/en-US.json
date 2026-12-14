@@ -325,6 +325,7 @@
     "已复制": "Copied",
     "已存在，本次未重置": "Already exists; not reset this time",
     "已完成": "Completed",
+    "已就绪": "Ready",
     "已归档": "Archived",
     "已归档账号不能直接激活": "An archived account cannot be activated directly",
     "已按请求停止。": "Stopped as requested.",
@@ -1658,6 +1659,11 @@
     "协作": "Collaboration",
     "系统": "System",
     "输入 %s 以确认：": "Type %s to confirm:",
-    "复制失败，请手动选择文本": "Copy failed. Select the text manually."
+    "复制失败，请手动选择文本": "Copy failed. Select the text manually.",
+    "锁定账号": "Locked accounts",
+    "禁用账号": "Disabled accounts",
+    "活跃会话": "Active sessions",
+    "多因素覆盖": "MFA coverage",
+    "%d / %d 个活跃账号已覆盖多因素认证": "%d / %d active accounts covered by MFA"
   }
 }

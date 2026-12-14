@@ -23,18 +23,27 @@
   </div>
 </section>
 
+<div class="toolbar">
+  <input type="search" data-table-filter="#samlTable" placeholder="{{T "搜索"}}" aria-label="{{T "SAML 应用"}}" autocomplete="off">
+  <select data-table-status="#samlTable" aria-label="{{T "状态"}}">
+    <option value="all">{{T "全部状态"}}</option>
+    <option value="enabled">{{T "启用"}}</option>
+    <option value="disabled">{{T "停用"}}</option>
+  </select>
+</div>
+
 <section class="panel">
   <div class="panel-head"><h2>{{T "已登记应用"}}</h2><span class="muted">{{Tf "%d 个" (len .Providers)}}</span></div>
   <div class="panel-body flush table-wrap">
-    <table>
+    <table id="samlTable" class="table-cards table-wide" data-table data-page-size="10">
       <thead><tr><th>{{T "Entity ID"}}</th><th>{{T "名称"}}</th><th>{{T "ACS"}}</th><th>{{T "NameID"}}</th><th>{{T "状态"}}</th><th></th></tr></thead>
       <tbody>
-      {{range .Providers}}<tr>
-        <td class="mono"><a class="table-link" href="/console/saml/{{.ServiceProvider.ID}}">{{.ServiceProvider.EntityID}}</a></td>
-        <td>{{if .ServiceProvider.DisplayName}}{{.ServiceProvider.DisplayName}}{{else}}—{{end}}</td>
-        <td class="muted mono">{{.ServiceProvider.ACSURL}}</td>
-        <td>{{.ServiceProvider.NameIDFormat}}</td>
-        <td>{{if .ServiceProvider.Enabled}}<span class="badge success">{{T "启用"}}</span>{{else}}<span class="badge neutral">{{T "停用"}}</span>{{end}}</td>
+      {{range .Providers}}<tr data-status="{{if .ServiceProvider.Enabled}}enabled{{else}}disabled{{end}}">
+        <td class="mono" data-label="{{T "Entity ID"}}"><a class="table-link" href="/console/saml/{{.ServiceProvider.ID}}">{{.ServiceProvider.EntityID}}</a></td>
+        <td data-label="{{T "名称"}}">{{if .ServiceProvider.DisplayName}}{{.ServiceProvider.DisplayName}}{{else}}—{{end}}</td>
+        <td class="muted mono" data-label="{{T "ACS"}}">{{.ServiceProvider.ACSURL}}</td>
+        <td data-label="{{T "NameID"}}">{{.ServiceProvider.NameIDFormat}}</td>
+        <td data-label="{{T "状态"}}">{{if .ServiceProvider.Enabled}}<span class="badge success">{{T "启用"}}</span>{{else}}<span class="badge neutral">{{T "停用"}}</span>{{end}}</td>
         <td><div class="actions">
           <a class="btn small secondary" href="/console/saml/{{.ServiceProvider.ID}}">{{T "编辑"}}</a>
           {{if $.Allow "saml.sp.manage"}}<form method="post" action="/console/saml/{{.ServiceProvider.ID}}/delete" data-confirm="{{Tf "确认删除 SAML 应用 %s？" .ServiceProvider.EntityID}}"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="btn danger small" type="submit">{{T "删除"}}</button></form>{{end}}
@@ -50,23 +59,32 @@
 <details class="panel" id="create-saml">
   <summary>{{T "登记 SAML 应用"}}</summary>
   <div class="panel-body">
-    <form method="post" action="/console/saml">
+    <form method="post" action="/console/saml" data-dirty-guard>
       <input type="hidden" name="csrf" value="{{.CSRF}}">
-      <div class="grid">
-        <label class="field"><span>{{T "Entity ID"}}</span><input name="entity_id" required autocomplete="off" placeholder="https://sp.example.com/saml/metadata"></label>
-        <label class="field"><span>{{T "名称"}}</span><input name="display_name" autocomplete="off"></label>
-      </div>
-      <div class="grid">
-        <label class="field"><span>{{T "ACS 地址（HTTP-POST）"}}</span><input name="acs_url" type="url" required autocomplete="off" placeholder="https://sp.example.com/saml/acs"></label>
-        <label class="field"><span>{{T "SLO 地址"}}</span><input name="slo_url" type="url" autocomplete="off" placeholder="https://sp.example.com/saml/slo"></label>
-      </div>
-      <div class="grid">
-        <label class="field"><span>{{T "NameID 格式"}}</span><select name="name_id_format"><option value="persistent">{{T "持久标识（账号 UUID）"}}</option><option value="email">{{T "邮箱"}}</option><option value="username">{{T "用户名"}}</option></select></label>
-        <label class="field"><span>{{T "状态"}}</span><select name="enabled"><option value="true">{{T "启用"}}</option><option value="false">{{T "停用"}}</option></select></label>
-      </div>
-      <label class="field"><span>{{T "SP 签名证书 PEM（配置后强制校验 AuthnRequest 签名）"}}</span><textarea name="sp_certificate_pem" class="mono" placeholder="-----BEGIN CERTIFICATE-----"></textarea></label>
-      <label class="field"><span>{{T "属性映射 JSON"}}</span><textarea name="attribute_mapping" class="mono" placeholder='{"email":"mail","display_name":"displayName","roles":"roles","org_units":"orgUnits"}'></textarea></label>
-      <div class="form-actions"><button class="btn primary" type="submit">{{T "登记应用"}}</button></div>
+      <section class="form-section">
+        <h2>{{T "应用配置"}}</h2>
+        <div class="form-grid two">
+          <label class="field required"><span>{{T "Entity ID"}}</span><input name="entity_id" required autocomplete="off" placeholder="https://sp.example.com/saml/metadata"></label>
+          <label class="field"><span>{{T "名称"}}</span><input name="display_name" autocomplete="off"></label>
+        </div>
+      </section>
+      <section class="form-section">
+        <h2>{{T "接入信息"}}</h2>
+        <div class="form-grid two">
+          <label class="field required"><span>{{T "ACS 地址（HTTP-POST）"}}</span><input name="acs_url" type="url" required autocomplete="off" placeholder="https://sp.example.com/saml/acs"><small class="field-hint">{{T "只向登记的 ACS 发送断言"}}</small></label>
+          <label class="field"><span>{{T "SLO 地址"}}</span><input name="slo_url" type="url" autocomplete="off" placeholder="https://sp.example.com/saml/slo"></label>
+        </div>
+      </section>
+      <section class="form-section">
+        <h2>{{T "身份提供方"}}</h2>
+        <div class="form-grid two">
+          <label class="field"><span>{{T "NameID 格式"}}</span><select name="name_id_format"><option value="persistent">{{T "持久标识（账号 UUID）"}}</option><option value="email">{{T "邮箱"}}</option><option value="username">{{T "用户名"}}</option></select></label>
+          <label class="field"><span>{{T "状态"}}</span><select name="enabled"><option value="true">{{T "启用"}}</option><option value="false">{{T "停用"}}</option></select></label>
+        </div>
+        <label class="field"><span>{{T "SP 签名证书 PEM（配置后强制校验 AuthnRequest 签名）"}}</span><textarea name="sp_certificate_pem" class="mono" placeholder="-----BEGIN CERTIFICATE-----"></textarea></label>
+        <label class="field"><span>{{T "属性映射 JSON"}}</span><textarea name="attribute_mapping" class="mono" data-validate-json placeholder='{"email":"mail","display_name":"displayName","roles":"roles","org_units":"orgUnits"}'></textarea></label>
+      </section>
+      <div class="form-actions sticky"><button class="btn primary" type="submit">{{T "登记应用"}}</button></div>
     </form>
   </div>
 </details>

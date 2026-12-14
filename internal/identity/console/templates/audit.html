@@ -8,6 +8,13 @@
 </div>
 <form class="toolbar" method="get" action="/console/audit">
   <input name="action" value="{{.Action}}" placeholder="{{T "按操作前缀过滤，例如 identity.user."}}" aria-label="{{T "审计操作过滤"}}">
+  <select data-table-status="#auditTable" aria-label="{{T "状态"}}">
+    <option value="all">{{T "全部状态"}}</option>
+    <option value="success">{{statusName "success"}}</option>
+    <option value="failure">{{statusName "failure"}}</option>
+    <option value="denied">{{statusName "denied"}}</option>
+    <option value="error">{{statusName "error"}}</option>
+  </select>
   <button class="btn secondary" type="submit">{{T "过滤"}}</button>
   {{if .Action}}<a class="btn ghost" href="/console/audit">{{T "清除"}}</a>{{end}}
   <span class="badge neutral">{{TN "%d 项" (len .Entries)}}</span>
@@ -31,16 +38,16 @@
 <section class="panel">
   <div class="panel-head"><h2>{{T "审计"}}</h2><span class="muted">{{if .Action}}<code>{{.Action}}</code>{{else}}{{TN "%d 项" (len .Entries)}}{{end}}</span></div>
   <div class="panel-body flush table-wrap">
-    <table>
+    <table id="auditTable" class="table-cards table-wide" data-table data-page-size="50">
       <thead><tr><th>{{T "序号"}}</th><th>{{T "时间"}}</th><th>{{T "操作"}}</th><th>{{T "操作者"}}</th><th>{{T "目标"}}</th><th>{{T "结果"}}</th></tr></thead>
       <tbody>
-      {{range .Entries}}<tr>
-        <td class="mono muted">{{.Seq}}</td>
-        <td class="muted">{{timefmt .OccurredAt}}</td>
-        <td><div>{{actionName .Action}}</div><span class="muted mono">{{.Action}}</span></td>
-        <td class="mono">{{if gt (len .ActorID) 12}}{{printf "%.8s" .ActorID}}…{{else}}{{.ActorID}}{{end}}</td>
-        <td><span class="badge neutral">{{.TargetType}}</span> <span class="muted mono">{{if gt (len .TargetID) 12}}{{printf "%.8s" .TargetID}}…{{else}}{{.TargetID}}{{end}}</span></td>
-        <td><span class="badge {{statusTone .Outcome}}">{{statusName .Outcome}}</span></td>
+      {{range .Entries}}<tr data-status="{{.Outcome}}">
+        <td class="mono muted" data-label="{{T "序号"}}">{{.Seq}}</td>
+        <td class="muted" data-label="{{T "时间"}}">{{timefmt .OccurredAt}}</td>
+        <td data-label="{{T "操作"}}"><div>{{actionName .Action}}</div><span class="muted mono">{{.Action}}</span></td>
+        <td class="mono" data-label="{{T "操作者"}}">{{if gt (len .ActorID) 12}}{{printf "%.8s" .ActorID}}…{{else}}{{.ActorID}}{{end}}</td>
+        <td data-label="{{T "目标"}}"><span class="badge neutral">{{.TargetType}}</span> <span class="muted mono">{{if gt (len .TargetID) 12}}{{printf "%.8s" .TargetID}}…{{else}}{{.TargetID}}{{end}}</span></td>
+        <td data-label="{{T "结果"}}"><span class="badge {{statusTone .Outcome}}">{{statusName .Outcome}}</span></td>
       </tr>
       {{else}}<tr><td colspan="6" class="empty">
         <p>{{T "没有审计记录"}}</p>

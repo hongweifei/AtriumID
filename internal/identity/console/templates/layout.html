@@ -9,7 +9,7 @@
 <script src="{{asset "i18n.js"}}" defer></script>
 <script src="{{asset "console.js"}}" defer></script>
 </head>
-<body>
+<body{{if .Error}} data-form-error="1"{{end}}>
 <a class="skip-link" href="#main">{{T "跳到主要内容"}}</a>
 <div class="shell">
   <div class="scrim" id="sidebarScrim" hidden></div>

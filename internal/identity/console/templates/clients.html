@@ -21,17 +21,26 @@
   </div>
 </section>
 
+<div class="toolbar">
+  <input type="search" data-table-filter="#clientsTable" placeholder="{{T "搜索"}}" aria-label="{{T "OIDC 客户端"}}" autocomplete="off">
+  <select data-table-status="#clientsTable" aria-label="{{T "类型"}}">
+    <option value="all">{{T "全部状态"}}</option>
+    <option value="public">{{T "公共"}}</option>
+    <option value="confidential">{{T "机密"}}</option>
+  </select>
+</div>
+
 <section class="panel">
   <div class="panel-head"><h2>{{T "客户端"}}</h2><span class="muted">{{Tf "%d 个" (len .Clients)}}</span></div>
   <div class="panel-body flush table-wrap">
-    <table>
+    <table id="clientsTable" class="table-cards" data-table data-page-size="10">
       <thead><tr><th>{{T "标识"}}</th><th>{{T "名称"}}</th><th>{{T "类型"}}</th><th>{{T "回调地址"}}</th><th></th></tr></thead>
       <tbody>
-      {{range .Clients}}<tr>
-        <td class="mono"><a class="table-link" href="/console/clients/{{.ClientID}}">{{.ClientID}}</a></td>
-        <td>{{if .Name}}{{.Name}}{{else}}—{{end}}</td>
-        <td>{{if .IsPublic}}<span class="badge neutral">{{T "公共"}}</span>{{else}}<span class="badge success">{{T "机密"}}</span>{{end}}</td>
-        <td class="muted">{{range .RedirectURIs}}<div class="mono">{{.}}</div>{{end}}</td>
+      {{range .Clients}}<tr data-status="{{if .IsPublic}}public{{else}}confidential{{end}}">
+        <td class="mono" data-label="{{T "标识"}}"><a class="table-link" href="/console/clients/{{.ClientID}}">{{.ClientID}}</a></td>
+        <td data-label="{{T "名称"}}">{{if .Name}}{{.Name}}{{else}}—{{end}}</td>
+        <td data-label="{{T "类型"}}">{{if .IsPublic}}<span class="badge neutral">{{T "公共"}}</span>{{else}}<span class="badge success">{{T "机密"}}</span>{{end}}</td>
+        <td class="muted" data-label="{{T "回调地址"}}">{{range .RedirectURIs}}<div class="mono">{{.}}</div>{{end}}</td>
         <td><div class="actions">
           <a class="btn small secondary" href="/console/clients/{{.ClientID}}">{{T "编辑"}}</a>
           {{if $.Allow "oidc.client.manage"}}<form method="post" action="/console/clients/{{.ClientID}}/delete" data-confirm="{{Tf "确认删除客户端 %s？" .ClientID}}"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="btn danger small" type="submit">{{T "删除"}}</button></form>{{end}}
@@ -48,19 +57,19 @@
   <details class="panel" id="create-client">
     <summary>{{T "注册客户端"}}</summary>
     <div class="panel-body">
-      <form method="post" action="/console/clients">
+      <form method="post" action="/console/clients" data-dirty-guard>
         <input type="hidden" name="csrf" value="{{.CSRF}}">
-        <div class="grid">
-          <label class="field"><span>{{T "标识"}}</span><input name="client_id" required autocomplete="off"></label>
+        <div class="form-grid two">
+          <label class="field required"><span>{{T "标识"}}</span><input name="client_id" required autocomplete="off"></label>
           <label class="field"><span>{{T "名称"}}</span><input name="name" autocomplete="off"></label>
           <label class="field"><span>{{T "授权类型"}}</span><input name="grant_types" value="authorization_code refresh_token"></label>
           <label class="field"><span>{{T "范围"}}</span><input name="scopes" value="openid profile email offline_access"></label>
           <label class="field"><span>{{T "后通道登出地址"}}</span><input name="backchannel_logout_uri" type="url"></label>
           <label class="field"><span>{{T "公共客户端"}}</span><select name="public"><option value="false">{{T "否"}}</option><option value="true">{{T "是"}}</option></select></label>
         </div>
-        <label class="field"><span>{{T "回调地址，每行一个"}}</span><textarea name="redirect_uris" required placeholder="https://app.example.com/oidc/callback"></textarea></label>
+        <label class="field required"><span>{{T "回调地址，每行一个"}}</span><textarea name="redirect_uris" required placeholder="https://app.example.com/oidc/callback"></textarea></label>
         <label class="field"><span>{{T "登出后回调地址，每行一个"}}</span><textarea name="post_logout_redirect_uris" placeholder="https://app.example.com/"></textarea></label>
-        <div class="form-actions"><button class="btn primary" type="submit">{{T "创建客户端"}}</button></div>
+        <div class="form-actions sticky"><button class="btn primary" type="submit">{{T "创建客户端"}}</button></div>
       </form>
     </div>
   </details>
@@ -69,21 +78,21 @@
     <summary>{{T "初始访问令牌"}}</summary>
     <div class="panel-body">
       <p class="muted-block">{{T "用于 RFC 7591 动态客户端注册。令牌只在创建时显示一次，可按需撤销。"}}</p>
-      <form method="post" action="/console/clients/registration-tokens">
+      <form method="post" action="/console/clients/registration-tokens" data-dirty-guard>
         <input type="hidden" name="csrf" value="{{.CSRF}}">
-        <div class="grid">
+        <div class="form-grid">
           <label class="field"><span>{{T "用途说明"}}</span><input name="label" autocomplete="off" placeholder="{{T "例如：CI 注册机器人"}}"></label>
         </div>
-        <div class="form-actions"><button class="btn primary" type="submit">{{T "创建注册令牌"}}</button></div>
+        <div class="form-actions sticky"><button class="btn primary" type="submit">{{T "创建注册令牌"}}</button></div>
       </form>
       <div class="table-wrap mt">
-        <table>
+        <table class="table-cards">
           <thead><tr><th>{{T "用途"}}</th><th>{{T "创建时间"}}</th><th>{{T "状态"}}</th><th></th></tr></thead>
           <tbody>
           {{range .Tokens}}<tr>
-            <td>{{if .Label}}{{.Label}}{{else}}—{{end}}</td>
-            <td class="muted">{{timefmt .CreatedAt}}</td>
-            <td>{{if .RevokedAt}}<span class="badge danger">{{T "已撤销"}}</span>{{else}}<span class="badge success">{{T "有效"}}</span>{{end}}</td>
+            <td data-label="{{T "用途"}}">{{if .Label}}{{.Label}}{{else}}—{{end}}</td>
+            <td class="muted" data-label="{{T "创建时间"}}">{{timefmt .CreatedAt}}</td>
+            <td data-label="{{T "状态"}}">{{if .RevokedAt}}<span class="badge danger">{{T "已撤销"}}</span>{{else}}<span class="badge success">{{T "有效"}}</span>{{end}}</td>
             <td>{{if not .RevokedAt}}<form method="post" action="/console/clients/registration-tokens/{{.ID}}/revoke" data-confirm="{{T "确认撤销此注册令牌？"}}"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="btn danger small" type="submit">{{T "撤销"}}</button></form>{{end}}</td>
           </tr>{{else}}<tr><td colspan="4" class="empty">{{T "尚未创建注册令牌"}}</td></tr>{{end}}
           </tbody>

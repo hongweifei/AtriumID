@@ -14,33 +14,38 @@
 
 <div class="split">
   <div>
-    <section class="panel" id="saml-config">
-      <div class="panel-head"><h2>{{T "应用配置"}}</h2><span class="muted">{{T "只向登记的 ACS 发送断言"}}</span></div>
-      <div class="panel-body">
-        <form method="post" action="/console/saml/{{.ID}}/update">
-          <input type="hidden" name="csrf" value="{{$.CSRF}}">
-          <div class="grid">
-            <label class="field"><span>{{T "Entity ID"}}</span><input name="entity_id" value="{{.EntityID}}" required autocomplete="off"></label>
-            <label class="field"><span>{{T "名称"}}</span><input name="display_name" value="{{.DisplayName}}" autocomplete="off"></label>
-          </div>
-          <div class="grid">
-            <label class="field"><span>{{T "ACS 地址（HTTP-POST）"}}</span><input name="acs_url" type="url" value="{{.ACSURL}}" required autocomplete="off"></label>
-            <label class="field"><span>{{T "SLO 地址"}}</span><input name="slo_url" type="url" value="{{.SLOURL}}" autocomplete="off"></label>
-          </div>
-          <div class="grid">
-            <label class="field"><span>{{T "NameID 格式"}}</span><select name="name_id_format">
-              <option value="persistent" {{if eq .NameIDFormat "persistent"}}selected{{end}}>{{T "持久标识（账号 UUID）"}}</option>
-              <option value="email" {{if eq .NameIDFormat "email"}}selected{{end}}>{{T "邮箱"}}</option>
-              <option value="username" {{if eq .NameIDFormat "username"}}selected{{end}}>{{T "用户名"}}</option>
-            </select></label>
-            <label class="field"><span>{{T "状态"}}</span><select name="enabled"><option value="true" {{if .Enabled}}selected{{end}}>{{T "启用"}}</option><option value="false" {{if not .Enabled}}selected{{end}}>{{T "停用"}}</option></select></label>
-          </div>
-          <label class="field"><span>{{T "SP 签名证书 PEM（配置后强制校验 AuthnRequest 签名）"}}</span><textarea name="sp_certificate_pem" class="mono">{{.SPCertificatePEM}}</textarea></label>
-          <label class="field"><span>{{T "属性映射 JSON"}}</span><textarea name="attribute_mapping" class="mono">{{$.MappingJSON}}</textarea></label>
-          <div class="form-actions"><button class="btn primary" type="submit">{{T "保存配置"}}</button></div>
-        </form>
-      </div>
-    </section>
+    <form method="post" action="/console/saml/{{.ID}}/update" data-dirty-guard>
+      <input type="hidden" name="csrf" value="{{$.CSRF}}">
+      <section class="form-section" id="saml-config">
+        <h2>{{T "应用配置"}}</h2>
+        <p class="field-hint">{{T "只向登记的 ACS 发送断言"}}</p>
+        <div class="form-grid two">
+          <label class="field required"><span>{{T "Entity ID"}}</span><input name="entity_id" value="{{.EntityID}}" required autocomplete="off"></label>
+          <label class="field"><span>{{T "名称"}}</span><input name="display_name" value="{{.DisplayName}}" autocomplete="off"></label>
+        </div>
+      </section>
+      <section class="form-section">
+        <h2>{{T "接入信息"}}</h2>
+        <div class="form-grid two">
+          <label class="field required"><span>{{T "ACS 地址（HTTP-POST）"}}</span><input name="acs_url" type="url" value="{{.ACSURL}}" required autocomplete="off"></label>
+          <label class="field"><span>{{T "SLO 地址"}}</span><input name="slo_url" type="url" value="{{.SLOURL}}" autocomplete="off"></label>
+        </div>
+      </section>
+      <section class="form-section">
+        <h2>{{T "身份提供方"}}</h2>
+        <div class="form-grid two">
+          <label class="field"><span>{{T "NameID 格式"}}</span><select name="name_id_format">
+            <option value="persistent" {{if eq .NameIDFormat "persistent"}}selected{{end}}>{{T "持久标识（账号 UUID）"}}</option>
+            <option value="email" {{if eq .NameIDFormat "email"}}selected{{end}}>{{T "邮箱"}}</option>
+            <option value="username" {{if eq .NameIDFormat "username"}}selected{{end}}>{{T "用户名"}}</option>
+          </select></label>
+          <label class="field"><span>{{T "状态"}}</span><select name="enabled"><option value="true" {{if .Enabled}}selected{{end}}>{{T "启用"}}</option><option value="false" {{if not .Enabled}}selected{{end}}>{{T "停用"}}</option></select></label>
+        </div>
+        <label class="field"><span>{{T "SP 签名证书 PEM（配置后强制校验 AuthnRequest 签名）"}}</span><textarea name="sp_certificate_pem" class="mono">{{.SPCertificatePEM}}</textarea></label>
+        <label class="field"><span>{{T "属性映射 JSON"}}</span><textarea name="attribute_mapping" class="mono" data-validate-json>{{$.MappingJSON}}</textarea></label>
+      </section>
+      <div class="form-actions sticky"><button class="btn primary" type="submit">{{T "保存配置"}}</button></div>
+    </form>
   </div>
   <aside>
     <section class="panel" id="saml-integration">

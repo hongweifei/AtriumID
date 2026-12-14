@@ -46,10 +46,23 @@
   </a>{{end}}
 </section>
 {{end}}
+{{if $identity}}
+<section class="panel">
+  <div class="panel-head"><h2>{{T "安全概览"}}</h2><span class="muted">{{T "身份与权限"}}</span></div>
+  <div class="panel-body">
+    <div class="cards">
+      <div class="stat"><div class="stat-label">{{T "多因素覆盖"}}</div><div class="stat-value">{{.Stats.MFACoveredUsers}} <span class="muted">/ {{.Stats.ActiveUsers}}</span></div><div class="stat-note">{{Tf "%d / %d 个活跃账号已覆盖多因素认证" .Stats.MFACoveredUsers .Stats.ActiveUsers}}</div></div>
+      <div class="stat"><div class="stat-label">{{T "锁定账号"}}</div><div class="stat-value">{{.Stats.LockedUsers}}</div></div>
+      <div class="stat"><div class="stat-label">{{T "禁用账号"}}</div><div class="stat-value">{{.Stats.DisabledUsers}}</div></div>
+      <div class="stat"><div class="stat-label">{{T "活跃会话"}}</div><div class="stat-value">{{.Stats.ActiveSessions}}</div></div>
+    </div>
+  </div>
+</section>
+{{end}}
 {{if or $security $manage}}
 {{if and $security $manage}}<div class="split mt">{{else}}<div class="mt">{{end}}
   {{if $security}}<section class="panel">
-    <div class="panel-head"><h2>{{T "安全概览"}}</h2><span class="muted">{{T "当前策略"}}</span></div>
+    <div class="panel-head"><h2>{{T "当前策略"}}</h2></div>
     <div class="panel-body">
       <div class="stack-list">
         <div class="inline">
@@ -79,7 +92,7 @@
     <div class="panel-head"><h2>{{T "管理"}}</h2></div>
     <div class="panel-body">
       <div class="stack-list">
-        {{if .Allow "identity.role.read"}}<a class="btn secondary" href="/console/roles">{{T "角色"}}</a>{{end}}
+        {{if .Allow "identity.role.read"}}<a class="btn secondary" href="/console/roles">{{T "角色管理"}}</a>{{end}}
         {{if .Allow "identity.user.read"}}<a class="btn secondary" href="/console/directory">{{T "目录"}}</a>{{end}}
         {{if or (.Allow "policy.e2ee.read") (.Allow "policy.mfa.write")}}<a class="btn secondary" href="/console/policies">{{T "策略"}}</a>{{end}}
         {{if .Allow "audit.read"}}<a class="btn secondary" href="/console/audit">{{T "审计"}}</a>{{end}}
@@ -93,14 +106,14 @@
 <section class="panel">
   <div class="panel-head"><h2>{{T "最近审计"}}</h2><span class="muted">{{T "最新 10 条"}}</span><div class="actions"><a class="btn small secondary" href="/console/audit">{{T "查看全部"}}</a></div></div>
   <div class="panel-body flush table-wrap">
-    <table>
+    <table id="recentAuditTable" class="table-cards" data-table data-page-size="10">
       <thead><tr><th>{{T "时间"}}</th><th>{{T "操作"}}</th><th>{{T "操作者"}}</th><th>{{T "结果"}}</th></tr></thead>
       <tbody>
       {{range .Recent}}<tr>
-        <td class="muted">{{timefmt .OccurredAt}}</td>
-        <td><div>{{actionName .Action}}</div><span class="muted mono">{{.Action}}</span></td>
-        <td class="mono">{{if gt (len .ActorID) 12}}{{printf "%.8s" .ActorID}}…{{else}}{{.ActorID}}{{end}}</td>
-        <td><span class="badge {{statusTone .Outcome}}">{{statusName .Outcome}}</span></td>
+        <td class="muted" data-label="{{T "时间"}}">{{timefmt .OccurredAt}}</td>
+        <td data-label="{{T "操作"}}"><div>{{actionName .Action}}</div><span class="muted mono">{{.Action}}</span></td>
+        <td class="mono" data-label="{{T "操作者"}}">{{if gt (len .ActorID) 12}}{{printf "%.8s" .ActorID}}…{{else}}{{.ActorID}}{{end}}</td>
+        <td data-label="{{T "结果"}}"><span class="badge {{statusTone .Outcome}}">{{statusName .Outcome}}</span></td>
       </tr>
       {{else}}<tr><td colspan="4" class="empty"><p>{{T "暂无审计记录"}}</p><a class="btn small secondary" href="/console/audit">{{T "查看全部"}}</a></td></tr>{{end}}
       </tbody>

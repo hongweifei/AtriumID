@@ -176,7 +176,7 @@ func uuidString(id interface{ String() string }) string { return id.String() }
 
 func statusTone(status string) string {
 	switch strings.ToLower(strings.TrimSpace(status)) {
-	case "active", "success", "ok", "healthy":
+	case "active", "ready", "success", "ok", "healthy":
 		return "success"
 	case "disabled", "archived", "failure", "error", "unhealthy", "dead":
 		return "danger"
@@ -189,7 +189,7 @@ func statusTone(status string) string {
 
 func statusName(localizer *i18n.Localizer, value string) string {
 	labels := map[string]string{
-		"active": "有效", "success": "成功", "ok": "正常",
+		"active": "有效", "ready": "已就绪", "success": "成功", "ok": "正常",
 		"disabled": "已禁用", "archived": "已归档", "pending": "待激活",
 		"failure": "失败", "error": "错误", "denied": "拒绝",
 		"revoked": "已撤销", "created": "已创建", "provisioning": "开通中",

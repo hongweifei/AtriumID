@@ -10,13 +10,14 @@
   <section class="panel">
     <div class="panel-head"><h2>{{T "端到端加密"}}</h2><span class="badge neutral">{{policyName .E2EE}}</span></div>
     <div class="panel-body">
-      <form method="post" action="/console/policies/e2ee">
+      <form method="post" action="/console/policies/e2ee" data-dirty-guard>
         <input type="hidden" name="csrf" value="{{.CSRF}}">
         <div class="choice-grid">
-          {{range .E2EEOptions}}<label class="choice"><input type="radio" name="policy" value="{{.}}" {{if eq (printf "%s" .) (printf "%s" $.E2EE)}}checked{{end}} {{if not ($.Allow "policy.e2ee.write")}}disabled{{end}}><span>{{policyName .}}</span></label>{{end}}
+          {{range .E2EEOptions}}<label class="choice"><input type="radio" name="policy" value="{{.}}" {{if eq (printf "%s" .) (printf "%s" $.E2EE)}}checked{{end}} required {{if not ($.Allow "policy.e2ee.write")}}disabled{{end}}><span>{{policyName .}}</span></label>{{end}}
         </div>
+        <p class="field-hint">{{T "策略修改立即生效。加密策略只影响新建房间，不重写存量房间。"}}</p>
         {{if .Allow "policy.e2ee.write"}}
-        <div class="form-actions"><button class="btn primary" type="submit">{{T "保存加密策略"}}</button></div>
+        <div class="form-actions sticky"><button class="btn primary" type="submit">{{T "保存加密策略"}}</button></div>
         {{else}}<p class="muted">{{T "当前账号没有修改权限。"}}</p>{{end}}
       </form>
     </div>
@@ -25,10 +26,10 @@
   <section class="panel">
     <div class="panel-head"><h2>{{T "多因素认证"}}</h2><span class="badge neutral">{{mfaName .MFA}}</span></div>
     <div class="panel-body">
-      <form method="post" action="/console/policies/mfa">
+      <form method="post" action="/console/policies/mfa" data-dirty-guard>
         <input type="hidden" name="csrf" value="{{.CSRF}}">
         <div class="choice-grid">
-          {{range .MFAOptions}}<label class="choice"><input type="radio" name="requirement" value="{{.}}" {{if eq (printf "%s" .) (printf "%s" $.MFA)}}checked{{end}} {{if not ($.Allow "policy.mfa.write")}}disabled{{end}}><span>{{mfaName .}}</span></label>{{end}}
+          {{range .MFAOptions}}<label class="choice"><input type="radio" name="requirement" value="{{.}}" {{if eq (printf "%s" .) (printf "%s" $.MFA)}}checked{{end}} required {{if not ($.Allow "policy.mfa.write")}}disabled{{end}}><span>{{mfaName .}}</span></label>{{end}}
         </div>
         <fieldset class="mt">
           <legend>{{T "触发条件"}}</legend>
@@ -37,7 +38,7 @@
           </div>
         </fieldset>
         {{if .Allow "policy.mfa.write"}}
-        <div class="form-actions"><button class="btn primary" type="submit">{{T "保存多因素策略"}}</button></div>
+        <div class="form-actions sticky"><button class="btn primary" type="submit">{{T "保存多因素策略"}}</button></div>
         {{else}}<p class="muted">{{T "当前账号没有修改权限。"}}</p>{{end}}
       </form>
     </div>

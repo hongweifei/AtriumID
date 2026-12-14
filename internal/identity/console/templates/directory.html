@@ -7,24 +7,24 @@
   </div>
 </div>
 <div class="split">
-  <section class="panel">
+  <section class="panel" id="directory-units">
     <div class="panel-head"><h2>{{T "组织单元"}}</h2><span class="muted">{{Tf "%d 个" (len .Units)}}</span></div>
-    <div class="panel-body flush table-wrap">
-      <table><thead><tr><th>{{T "路径"}}</th><th>{{T "名称"}}</th></tr></thead><tbody>
-      {{range .Units}}<tr>
-        <td class="mono">{{.Path}}</td>
-        <td>{{.Name}}{{if not .ParentID}} <span class="badge neutral">{{T "根节点"}}</span>{{end}}</td>
-      </tr>
-      {{else}}<tr><td colspan="2" class="empty">{{T "还没有组织单元"}}</td></tr>{{end}}
-      </tbody></table>
+    {{if .Units}}
+    <div class="panel-body">
+      <div data-tree aria-label="{{T "组织单元"}}">
+        {{range .Units}}<a class="tree-leaf" href="#directory-units" data-path="{{.Path}}">{{.Name}}{{if not .ParentID}} <span class="badge neutral">{{T "根节点"}}</span>{{end}}</a>{{end}}
+      </div>
     </div>
+    {{else}}
+    <p class="empty">{{T "还没有组织单元"}}</p>
+    {{end}}
     {{if .Allow "directory.org_unit.manage"}}
     <div class="panel-body">
-      <form method="post" action="/console/org-units">
+      <form method="post" action="/console/org-units" data-dirty-guard>
         <input type="hidden" name="csrf" value="{{.CSRF}}">
-        <div class="grid">
-          <label class="field"><span>{{T "标识"}}</span><input name="key" required autocomplete="off"></label>
-          <label class="field"><span>{{T "名称"}}</span><input name="name" required autocomplete="off"></label>
+        <div class="form-grid three">
+          <label class="field required"><span>{{T "标识"}}</span><input name="key" required autocomplete="off"></label>
+          <label class="field required"><span>{{T "名称"}}</span><input name="name" required autocomplete="off"></label>
           <label class="field"><span>{{T "上级"}}</span><select name="parent"><option value="">{{T "根节点"}}</option>{{range .Units}}<option value="{{.Key}}">{{.Path}}</option>{{end}}</select></label>
         </div>
         <div class="form-actions"><button class="btn primary" type="submit">{{T "创建组织单元"}}</button></div>
@@ -36,18 +36,18 @@
   <section class="panel">
     <div class="panel-head"><h2>{{T "用户组"}}</h2><span class="muted">{{Tf "%d 个" (len .Groups)}}</span></div>
     <div class="panel-body flush table-wrap">
-      <table><thead><tr><th>{{T "标识"}}</th><th>{{T "名称"}}</th></tr></thead><tbody>
-      {{range .Groups}}<tr><td class="mono">{{.Key}}</td><td>{{.Name}}</td></tr>
+      <table class="table-cards"><thead><tr><th>{{T "标识"}}</th><th>{{T "名称"}}</th></tr></thead><tbody>
+      {{range .Groups}}<tr><td class="mono" data-label="{{T "标识"}}">{{.Key}}</td><td data-label="{{T "名称"}}">{{.Name}}</td></tr>
       {{else}}<tr><td colspan="2" class="empty">{{T "还没有用户组"}}</td></tr>{{end}}
       </tbody></table>
     </div>
     {{if .Allow "directory.group.manage"}}
     <div class="panel-body">
-      <form method="post" action="/console/groups">
+      <form method="post" action="/console/groups" data-dirty-guard>
         <input type="hidden" name="csrf" value="{{.CSRF}}">
-        <div class="grid">
-          <label class="field"><span>{{T "标识"}}</span><input name="key" required autocomplete="off"></label>
-          <label class="field"><span>{{T "名称"}}</span><input name="name" required autocomplete="off"></label>
+        <div class="form-grid two">
+          <label class="field required"><span>{{T "标识"}}</span><input name="key" required autocomplete="off"></label>
+          <label class="field required"><span>{{T "名称"}}</span><input name="name" required autocomplete="off"></label>
         </div>
         <div class="form-actions"><button class="btn primary" type="submit">{{T "创建用户组"}}</button></div>
       </form>
@@ -60,15 +60,15 @@
 <section class="panel">
   <div class="panel-head"><h2>{{T "管理组成员"}}</h2><span class="muted">{{T "用户组"}}</span></div>
   <div class="panel-body">
-    <form method="post" action="/console/groups/members">
+    <form method="post" action="/console/groups/members" data-confirm="{{T "确认操作"}}" data-dirty-guard>
       <input type="hidden" name="csrf" value="{{.CSRF}}">
-      <div class="grid">
-        <label class="field"><span>{{T "用户组"}}</span><select name="group_key">{{range .Groups}}<option value="{{.Key}}">{{.Key}}</option>{{end}}</select></label>
-        <label class="field"><span>{{T "账号"}}</span><input name="username" required autocomplete="off"></label>
+      <div class="form-grid two">
+        <label class="field required"><span>{{T "用户组"}}</span><select name="group_key" required>{{range .Groups}}<option value="{{.Key}}">{{.Key}}</option>{{end}}</select></label>
+        <label class="field required"><span>{{T "账号"}}</span><input name="username" required autocomplete="off"></label>
       </div>
-      <div class="field"><span>{{T "操作"}}</span>
+      <div class="field required"><span>{{T "操作"}}</span>
         <div class="choice-grid">
-          <label class="choice"><input type="radio" name="action" value="add" checked><span>{{T "加入"}}</span></label>
+          <label class="choice"><input type="radio" name="action" value="add" checked required><span>{{T "加入"}}</span></label>
           <label class="choice"><input type="radio" name="action" value="remove"><span>{{T "移除"}}</span></label>
         </div>
       </div>

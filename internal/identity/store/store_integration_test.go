@@ -775,3 +775,110 @@ func TestInConsumerLockTx(t *testing.T) {
 	}
 	lock.Release()
 }
+
+func TestTenantStatsSecurityBoundaries(t *testing.T) {
+	st := openStore(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	tenant := &store.Tenant{ID: uuid.New(), Slug: "stats-" + uuid.NewString()[:8], Name: "统计租户", Status: "active", CreatedAt: now, UpdatedAt: now}
+	if err := st.CreateTenant(ctx, tenant); err != nil {
+		t.Fatalf("tenant: %v", err)
+	}
+	newUser := func(name, status string) *store.User {
+		u := &store.User{
+			ID: uuid.New(), TenantID: tenant.ID, Username: name, Email: name + "@example.test",
+			DisplayName: name, Status: status, PasswordHash: "hash",
+			PasswordUpdatedAt: now, CreatedAt: now, UpdatedAt: now,
+		}
+		if status == "disabled" {
+			u.DisabledAt = &now
+		}
+		if err := st.CreateUser(ctx, u); err != nil {
+			t.Fatalf("user %s: %v", name, err)
+		}
+		return u
+	}
+	locked := newUser("locked", "active")
+	plain := newUser("plain", "active")
+	newUser("disabled", "disabled")
+	confirmed := newUser("confirmed", "active")
+	unconfirmed := newUser("unconfirmed", "active")
+	webauthn := newUser("webauthn", "active")
+	if _, _, err := st.RecordLoginFailure(ctx, locked.ID, now, 1, time.Hour); err != nil {
+		t.Fatalf("lock user: %v", err)
+	}
+	if err := st.UpsertTOTP(ctx, confirmed.ID, []byte("cipher"), now); err != nil {
+		t.Fatalf("totp confirmed: %v", err)
+	}
+	if err := st.ConfirmTOTP(ctx, confirmed.ID, now); err != nil {
+		t.Fatalf("confirm totp: %v", err)
+	}
+	if err := st.UpsertTOTP(ctx, unconfirmed.ID, []byte("cipher"), now); err != nil {
+		t.Fatalf("totp unconfirmed: %v", err)
+	}
+	addCredential := func(userID uuid.UUID, name string) {
+		c := &store.WebAuthnCredential{
+			ID: uuid.New(), UserID: userID, CredentialID: []byte("cred-" + uuid.NewString()),
+			PublicKey: []byte("key"), AttestationType: "none", Transports: []string{"usb"},
+			AAGUID: make([]byte, 16), Attachment: "cross-platform", Name: name, CreatedAt: now,
+		}
+		if err := st.CreateWebAuthnCredential(ctx, c); err != nil {
+			t.Fatalf("credential %s: %v", name, err)
+		}
+	}
+	// A user with several authenticators still counts once, and a user holding both
+	// TOTP and WebAuthn is also counted once.
+	addCredential(webauthn.ID, "primary")
+	addCredential(webauthn.ID, "backup")
+	addCredential(confirmed.ID, "totp-and-webauthn")
+	live := &store.Session{
+		ID: uuid.New(), TenantID: tenant.ID, UserID: plain.ID, ClientID: "console",
+		AuthTime: now, AMR: []string{"pwd"}, ACR: "urn:atrium:acr:mfa",
+		SourceIP: "203.0.113.9", UserAgent: "test", CreatedAt: now, LastSeenAt: now,
+		IdleExpiresAt: now.Add(30 * time.Minute), AbsoluteExpiresAt: now.Add(time.Hour),
+	}
+	expired := &store.Session{
+		ID: uuid.New(), TenantID: tenant.ID, UserID: plain.ID, ClientID: "console",
+		AuthTime: now.Add(-2 * time.Hour), AMR: []string{"pwd"}, ACR: "urn:atrium:acr:mfa",
+		SourceIP: "203.0.113.9", UserAgent: "test", CreatedAt: now.Add(-2 * time.Hour), LastSeenAt: now.Add(-2 * time.Hour),
+		IdleExpiresAt: now.Add(-time.Hour), AbsoluteExpiresAt: now.Add(-time.Hour),
+	}
+	revoked := &store.Session{
+		ID: uuid.New(), TenantID: tenant.ID, UserID: plain.ID, ClientID: "console",
+		AuthTime: now, AMR: []string{"pwd"}, ACR: "urn:atrium:acr:mfa",
+		SourceIP: "203.0.113.9", UserAgent: "test", CreatedAt: now, LastSeenAt: now,
+		IdleExpiresAt: now.Add(30 * time.Minute), AbsoluteExpiresAt: now.Add(time.Hour),
+	}
+	for _, session := range []*store.Session{live, expired, revoked} {
+		if err := st.CreateSession(ctx, session); err != nil {
+			t.Fatalf("session: %v", err)
+		}
+	}
+	if err := st.RevokeSession(ctx, revoked.ID, "test", now); err != nil {
+		t.Fatalf("revoke session: %v", err)
+	}
+	stats, err := st.TenantStats(ctx, tenant.ID)
+	if err != nil {
+		t.Fatalf("stats: %v", err)
+	}
+	for _, tc := range []struct {
+		name string
+		got  int
+		want int
+	}{
+		{"users", stats.Users, 6},
+		{"active users", stats.ActiveUsers, 5},
+		{"locked users", stats.LockedUsers, 1},
+		{"disabled users", stats.DisabledUsers, 1},
+		{"mfa covered users", stats.MFACoveredUsers, 2},
+		{"active sessions", stats.ActiveSessions, 1},
+		{"org units", stats.OrgUnits, 0},
+		{"groups", stats.Groups, 0},
+		{"clients", stats.Clients, 0},
+		{"spaces", stats.Spaces, 0},
+	} {
+		if tc.got != tc.want {
+			t.Fatalf("%s = %d, want %d", tc.name, tc.got, tc.want)
+		}
+	}
+}
