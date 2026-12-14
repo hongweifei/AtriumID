@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/mail"
 	"net/url"
@@ -293,92 +294,10 @@ func (s *Server) installationSave(w http.ResponseWriter, r *http.Request) {
 	}
 
 	matrixMode := installationMatrixMode(env, s.cfg.Matrix) || env["ATRIUM_ARCHIVER_USER_ID"] != ""
-	matrixChanged := false
-	if matrixMode {
-		matrixFields := map[string]string{
-			"ATRIUM_MATRIX_SERVER_NAME":     strings.TrimSpace(r.PostFormValue("matrix_server_name")),
-			"ATRIUM_MATRIX_HOMESERVER_URL":  strings.TrimSpace(r.PostFormValue("matrix_homeserver_url")),
-			"ATRIUM_MATRIX_ADMIN_URL":       strings.TrimSpace(r.PostFormValue("matrix_admin_url")),
-			"ATRIUM_MATRIX_REDIRECT_URI":    strings.TrimSpace(r.PostFormValue("matrix_redirect_uri")),
-			"ATRIUM_MATRIX_BACKCHANNEL_URI": strings.TrimSpace(r.PostFormValue("matrix_backchannel_uri")),
-		}
-		for key, value := range matrixFields {
-			if installationUnsafe.MatchString(value) {
-				s.renderInstallationError(w, r, "配置值包含不安全字符")
-				return
-			}
-			updates[key] = value
-			if env[key] != value {
-				matrixChanged = true
-			}
-		}
-		if !installationDomainPattern.MatchString(updates["ATRIUM_MATRIX_SERVER_NAME"]) {
-			s.renderInstallationError(w, r, "消息服务名称无效")
-			return
-		}
-		if err := validateInstallationURL(updates["ATRIUM_MATRIX_HOMESERVER_URL"]); err != nil {
-			s.renderInstallationErrorf(w, r, "消息服务地址无效：%s", err)
-			return
-		}
-		if updates["ATRIUM_MATRIX_ADMIN_URL"] != "" {
-			if err := validateInstallationURL(updates["ATRIUM_MATRIX_ADMIN_URL"]); err != nil {
-				s.renderInstallationErrorf(w, r, "消息服务管理地址无效：%s", err)
-				return
-			}
-		}
-		credentials, err := resolveMatrixCredentialUpdates(r, env, s.cfg.Matrix)
-		if err != nil {
-			s.renderInstallationError(w, r, err.Error())
-			return
-		}
-		for key, value := range credentials {
-			updates[key] = value
-			if env[key] != value {
-				matrixChanged = true
-			}
-		}
-		if err := validateInstallationHTTPS(updates["ATRIUM_MATRIX_REDIRECT_URI"]); err != nil {
-			s.renderInstallationErrorf(w, r, "OIDC 回调地址无效：%s", err)
-			return
-		}
-		if updates["ATRIUM_MATRIX_BACKCHANNEL_URI"] != "" {
-			if err := validateInstallationHTTPS(updates["ATRIUM_MATRIX_BACKCHANNEL_URI"]); err != nil {
-				s.renderInstallationErrorf(w, r, "后通道登出地址无效：%s", err)
-				return
-			}
-		}
-	}
-	archiveChanged := false
-	if env["ATRIUM_ARCHIVER_USER_ID"] != "" {
-		archiveFields := map[string]string{
-			"ATRIUM_MATRIX_ARCHIVER_MXID": strings.TrimSpace(r.PostFormValue("archive_mxid")),
-			"ATRIUM_ARCHIVER_USER_ID":     strings.TrimSpace(r.PostFormValue("archive_user_id")),
-		}
-		for key, value := range archiveFields {
-			if value == "" {
-				s.renderInstallationError(w, r, "归档配置不能为空")
-				return
-			}
-			if installationUnsafe.MatchString(value) {
-				s.renderInstallationError(w, r, "归档配置包含不安全字符")
-				return
-			}
-			updates[key] = value
-			if env[key] != value {
-				archiveChanged = true
-			}
-		}
-		credentials, err := resolveArchiveCredentialUpdates(r, env)
-		if err != nil {
-			s.renderInstallationError(w, r, err.Error())
-			return
-		}
-		for key, value := range credentials {
-			updates[key] = value
-			if env[key] != value {
-				archiveChanged = true
-			}
-		}
+	matrixChanged, archiveChanged, err := applyInstallationConnectionSettings(r, env, s.cfg, updates)
+	if err != nil {
+		s.renderInstallationError(w, r, err.Error())
+		return
 	}
 
 	tlsMode := r.PostFormValue("tls_mode")
@@ -407,21 +326,7 @@ func (s *Server) installationSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	retention := strings.TrimSpace(r.PostFormValue("audit_retention"))
-	if retention == "" {
-		retention = "0"
-	}
-	retentionValue, err := time.ParseDuration(retention)
-	if err != nil || retentionValue < 0 {
-		s.renderInstallationError(w, r, "审计保留期无效")
-		return
-	}
-	updates["ATRIUM_AUDIT_RETENTION"] = retention
-	if err := applySMTPFields(r, env, s.cfg.SMTP, updates); err != nil {
-		s.renderInstallationError(w, r, err.Error())
-		return
-	}
-	if err := applySocialLoginFields(r, origin, env, updates); err != nil {
+	if err := applyInstallationAlertSettings(r, env, s.cfg, origin, updates); err != nil {
 		s.renderInstallationError(w, r, err.Error())
 		return
 	}
@@ -433,7 +338,7 @@ func (s *Server) installationSave(w http.ResponseWriter, r *http.Request) {
 		s.renderInstallationErrorf(w, r, "写入配置失败：%s", err)
 		return
 	}
-	if matrixMode {
+	if _, submitted := updates["ATRIUM_MATRIX_REDIRECT_URI"]; submitted {
 		ctxTx := r.Context()
 		_ = s.st.UpdateClientRedirects(ctxTx, "matrix", []string{updates["ATRIUM_MATRIX_REDIRECT_URI"]}, updates["ATRIUM_MATRIX_BACKCHANNEL_URI"])
 	}
@@ -532,6 +437,136 @@ func (s *Server) installationDataDir() string {
 		return filepath.Dir(s.cfg.EnvFile)
 	}
 	return ""
+}
+
+// formHasAny reports whether the submitted form carries any of the named fields. A
+// missing field group means the console page no longer edits those database-backed
+// settings, so its environment mirror values must be preserved.
+func formHasAny(r *http.Request, names ...string) bool {
+	if r.PostForm == nil {
+		if err := r.ParseForm(); err != nil {
+			return false
+		}
+	}
+	for _, name := range names {
+		if _, ok := r.PostForm[name]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+// applyInstallationConnectionSettings handles the optional Matrix and archive blocks
+// only when their form fields were submitted. It returns whether either block changed.
+func applyInstallationConnectionSettings(r *http.Request, env map[string]string, cfg *config.Config, updates map[string]string) (matrixChanged, archiveChanged bool, err error) {
+	matrixMode := installationMatrixMode(env, cfg.Matrix) || env["ATRIUM_ARCHIVER_USER_ID"] != ""
+	if matrixMode && formHasAny(r, "matrix_server_name", "matrix_homeserver_url", "matrix_admin_url",
+		"matrix_redirect_uri", "matrix_backchannel_uri", "matrix_as_token", "matrix_hs_token",
+		"matrix_admin_token", "clear_matrix_admin_token") {
+		matrixFields := map[string]string{
+			"ATRIUM_MATRIX_SERVER_NAME":     strings.TrimSpace(r.PostFormValue("matrix_server_name")),
+			"ATRIUM_MATRIX_HOMESERVER_URL":  strings.TrimSpace(r.PostFormValue("matrix_homeserver_url")),
+			"ATRIUM_MATRIX_ADMIN_URL":       strings.TrimSpace(r.PostFormValue("matrix_admin_url")),
+			"ATRIUM_MATRIX_REDIRECT_URI":    strings.TrimSpace(r.PostFormValue("matrix_redirect_uri")),
+			"ATRIUM_MATRIX_BACKCHANNEL_URI": strings.TrimSpace(r.PostFormValue("matrix_backchannel_uri")),
+		}
+		for key, value := range matrixFields {
+			if installationUnsafe.MatchString(value) {
+				return false, false, errors.New("配置值包含不安全字符")
+			}
+			updates[key] = value
+			if env[key] != value {
+				matrixChanged = true
+			}
+		}
+		if !installationDomainPattern.MatchString(updates["ATRIUM_MATRIX_SERVER_NAME"]) {
+			return false, false, errors.New("消息服务名称无效")
+		}
+		if err := validateInstallationURL(updates["ATRIUM_MATRIX_HOMESERVER_URL"]); err != nil {
+			return false, false, fmt.Errorf("消息服务地址无效：%w", err)
+		}
+		if updates["ATRIUM_MATRIX_ADMIN_URL"] != "" {
+			if err := validateInstallationURL(updates["ATRIUM_MATRIX_ADMIN_URL"]); err != nil {
+				return false, false, fmt.Errorf("消息服务管理地址无效：%w", err)
+			}
+		}
+		credentials, err := resolveMatrixCredentialUpdates(r, env, cfg.Matrix)
+		if err != nil {
+			return false, false, err
+		}
+		for key, value := range credentials {
+			updates[key] = value
+			if env[key] != value {
+				matrixChanged = true
+			}
+		}
+		if err := validateInstallationHTTPS(updates["ATRIUM_MATRIX_REDIRECT_URI"]); err != nil {
+			return false, false, fmt.Errorf("OIDC 回调地址无效：%w", err)
+		}
+		if updates["ATRIUM_MATRIX_BACKCHANNEL_URI"] != "" {
+			if err := validateInstallationHTTPS(updates["ATRIUM_MATRIX_BACKCHANNEL_URI"]); err != nil {
+				return false, false, fmt.Errorf("后通道登出地址无效：%w", err)
+			}
+		}
+	}
+	if env["ATRIUM_ARCHIVER_USER_ID"] != "" && formHasAny(r, "archive_mxid", "archive_user_id", "archive_access_token", "archive_api_token") {
+		archiveFields := map[string]string{
+			"ATRIUM_MATRIX_ARCHIVER_MXID": strings.TrimSpace(r.PostFormValue("archive_mxid")),
+			"ATRIUM_ARCHIVER_USER_ID":     strings.TrimSpace(r.PostFormValue("archive_user_id")),
+		}
+		for key, value := range archiveFields {
+			if value == "" {
+				return false, false, errors.New("归档配置不能为空")
+			}
+			if installationUnsafe.MatchString(value) {
+				return false, false, errors.New("归档配置包含不安全字符")
+			}
+			updates[key] = value
+			if env[key] != value {
+				archiveChanged = true
+			}
+		}
+		credentials, err := resolveArchiveCredentialUpdates(r, env)
+		if err != nil {
+			return false, false, err
+		}
+		for key, value := range credentials {
+			updates[key] = value
+			if env[key] != value {
+				archiveChanged = true
+			}
+		}
+	}
+	return matrixChanged, archiveChanged, nil
+}
+
+// applyInstallationAlertSettings handles audit retention, SMTP and social login only
+// when the corresponding form fields were submitted.
+func applyInstallationAlertSettings(r *http.Request, env map[string]string, cfg *config.Config, origin string, updates map[string]string) error {
+	if formHasAny(r, "audit_retention") {
+		retention := strings.TrimSpace(r.PostFormValue("audit_retention"))
+		if retention == "" {
+			retention = "0"
+		}
+		retentionValue, err := time.ParseDuration(retention)
+		if err != nil || retentionValue < 0 {
+			return errors.New("审计保留期无效")
+		}
+		updates["ATRIUM_AUDIT_RETENTION"] = retention
+	}
+	if formHasAny(r, "smtp_host", "smtp_port", "smtp_mode", "smtp_username", "smtp_password",
+		"smtp_from", "smtp_to", "smtp_timeout") {
+		if err := applySMTPFields(r, env, cfg.SMTP, updates); err != nil {
+			return err
+		}
+	}
+	if formHasAny(r, "github_client_id", "github_client_secret", "qq_app_id", "qq_app_key",
+		"wechat_app_id", "wechat_app_secret") {
+		if err := applySocialLoginFields(r, origin, env, updates); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func applySocialLoginFields(r *http.Request, origin string, env map[string]string, updates map[string]string) error {

@@ -121,55 +121,79 @@ func extendMatrixWriteDeadline(w http.ResponseWriter) {
 // file and renames it over the environment file, keeping a .bak copy of the
 // previous contents.
 func mergeEnvAtomic(path string, updates map[string]string) error {
+	commit, abort, err := stageEnvMerge(path, updates)
+	if err != nil {
+		return err
+	}
+	_ = abort
+	return commit()
+}
+
+// stageEnvMerge prepares the merged environment file without touching path. commit
+// replaces the file and keeps a .bak copy; abort discards the staging file. Callers
+// that must not partially write use commit only after their other writes succeeded.
+func stageEnvMerge(path string, updates map[string]string) (commit func() error, abort func(), err error) {
 	info, statErr := os.Stat(path)
 	exists := statErr == nil
 	if statErr != nil && !os.IsNotExist(statErr) {
-		return statErr
+		return nil, nil, statErr
 	}
 	mode := os.FileMode(0o600)
 	if exists {
 		mode = info.Mode().Perm()
 	}
+	var original []byte
+	if exists {
+		original, err = os.ReadFile(path)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
 	temp, err := os.CreateTemp(filepath.Dir(path), ".atrium-env-*")
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	tempPath := temp.Name()
-	defer os.Remove(tempPath)
 	if exists {
-		data, err := os.ReadFile(path)
-		if err != nil {
+		if _, err := temp.Write(original); err != nil {
 			temp.Close()
-			return err
+			os.Remove(tempPath)
+			return nil, nil, err
 		}
-		if _, err := temp.Write(data); err != nil {
-			temp.Close()
-			return err
-		}
-		_ = os.WriteFile(path+".bak", data, 0o600)
 	}
 	if err := temp.Close(); err != nil {
-		return err
+		os.Remove(tempPath)
+		return nil, nil, err
 	}
 	if err := os.Chmod(tempPath, mode); err != nil {
-		return err
+		os.Remove(tempPath)
+		return nil, nil, err
 	}
 	if err := envfile.Merge(tempPath, updates); err != nil {
-		return err
+		os.Remove(tempPath)
+		return nil, nil, err
 	}
-	if err := os.Rename(tempPath, path); err != nil {
-		merged, readErr := os.ReadFile(tempPath)
-		if readErr != nil {
-			return errors.Join(err, readErr)
+	abort = func() { os.Remove(tempPath) }
+	commit = func() error {
+		defer os.Remove(tempPath)
+		if exists {
+			_ = os.WriteFile(path+".bak", original, 0o600)
 		}
-		// The environment file may be a bind-mounted file inside a container;
-		// renaming over it fails with EBUSY even though the file is writable.
-		if writeErr := writeMergedEnvInPlace(path, merged, mode); writeErr != nil {
-			return errors.Join(err, writeErr)
+		if err := os.Rename(tempPath, path); err != nil {
+			merged, readErr := os.ReadFile(tempPath)
+			if readErr != nil {
+				return errors.Join(err, readErr)
+			}
+			// The environment file may be a bind-mounted file inside a container;
+			// renaming over it fails with EBUSY even though the file is writable.
+			if writeErr := writeMergedEnvInPlace(path, merged, mode); writeErr != nil {
+				return errors.Join(err, writeErr)
+			}
+			return nil
 		}
-		return nil
+		return os.Chmod(path, 0o600)
 	}
-	return os.Chmod(path, 0o600)
+	return commit, abort, nil
 }
 
 // writeMergedEnvInPlace rewrites an environment file that cannot be replaced by

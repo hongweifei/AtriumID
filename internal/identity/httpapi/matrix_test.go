@@ -1453,7 +1453,7 @@ func installationPostForm(values url.Values) *http.Request {
 	return request
 }
 
-func TestInstallationPageHidesTokenValues(t *testing.T) {
+func TestInstallationPageOmitsRuntimeSettings(t *testing.T) {
 	server := newMatrixTestServer(t, &fakeMatrix{})
 	issuer, err := url.Parse("https://example.test")
 	if err != nil {
@@ -1502,18 +1502,24 @@ func TestInstallationPageHidesTokenValues(t *testing.T) {
 			t.Fatalf("settings page rendered secret %q", secret)
 		}
 	}
+	for _, removed := range []string{
+		`name="matrix_as_token"`,
+		`name="archive_access_token"`,
+		`name="smtp_password"`,
+		`name="github_client_secret"`,
+		`name="wechat_app_secret"`,
+		`name="audit_retention"`,
+	} {
+		if strings.Contains(body, removed) {
+			t.Fatalf("settings page still renders runtime field %q", removed)
+		}
+	}
 	for _, want := range []string{
-		`name="matrix_as_token" type="password" autocomplete="off"`,
-		`name="matrix_hs_token" type="password" autocomplete="off"`,
-		`name="matrix_admin_token" type="password" autocomplete="off"`,
-		`name="archive_access_token" type="password" autocomplete="off"`,
-		`name="archive_api_token" type="password" autocomplete="off"`,
-		`name="smtp_password" type="password" autocomplete="off"`,
-		`name="github_client_secret" type="password" autocomplete="off"`,
-		`name="qq_app_key" type="password" autocomplete="off"`,
-		`name="wechat_app_secret" type="password" autocomplete="off"`,
-		`name="clear_matrix_admin_token"`,
-		"已配置",
+		`href="/console/config"`,
+		"运行时配置已移至应用配置",
+		`name="domain"`,
+		`name="tls_cert_pem"`,
+		`name="tls_key_pem"`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("settings page missing %q", want)
@@ -1603,39 +1609,13 @@ func TestMatrixCredentialsUseConfigFallbackAndRejectClearConflict(t *testing.T) 
 
 func TestInstallationMatrixFlagsUseConfigWhenEnvEmpty(t *testing.T) {
 	server := newMatrixTestServer(t, &fakeMatrix{})
-	issuer, err := url.Parse("https://example.test")
-	if err != nil {
-		t.Fatal(err)
-	}
-	server.cfg.Issuer = issuer
 	server.cfg.Matrix.ASToken = "cfg-as-secret"
 	server.cfg.Matrix.HSToken = "cfg-hs-secret"
 	server.cfg.Matrix.AdminToken = "cfg-admin-secret"
 	server.cfg.Matrix.ServerName = "matrix.example.test"
 	server.cfg.Matrix.HomeserverURL = "https://matrix.example.test"
-	envText := "ATRIUM_AUDIT_RETENTION=\"1h\"\n"
-	if err := os.WriteFile(server.cfg.EnvFile, []byte(envText), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	if !installationMatrixMode(map[string]string{}, server.cfg.Matrix) {
 		t.Fatal("config-only Matrix tokens were not detected as Matrix mode")
-	}
-	recorder := httptest.NewRecorder()
-	server.installationPage(recorder, matrixTestRequest(http.MethodGet, "/console/settings", matrixTestState("deployment.settings.read"), nil))
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("settings page = %d", recorder.Code)
-	}
-	body := recorder.Body.String()
-	if !strings.Contains(body, `name="matrix_server_name"`) {
-		t.Fatalf("config-only Matrix deployment did not render the Matrix section: %s", body)
-	}
-	for _, secret := range []string{"cfg-as-secret", "cfg-hs-secret", "cfg-admin-secret"} {
-		if strings.Contains(body, secret) {
-			t.Fatalf("settings page rendered config secret %q", secret)
-		}
-	}
-	if strings.Count(body, "已配置") < 3 {
-		t.Fatalf("configured badges missing for config-derived tokens: %s", body)
 	}
 	updates, err := resolveMatrixCredentialUpdates(installationPostForm(url.Values{}), map[string]string{}, server.cfg.Matrix)
 	if err != nil || updates["ATRIUM_MATRIX_AS_TOKEN"] != "cfg-as-secret" {
@@ -1696,27 +1676,7 @@ func TestSocialAndSMTPSecretsPreserveAndReplace(t *testing.T) {
 
 func TestSMTPPasswordUsesConfigFallback(t *testing.T) {
 	server := newMatrixTestServer(t, &fakeMatrix{})
-	issuer, err := url.Parse("https://example.test")
-	if err != nil {
-		t.Fatal(err)
-	}
-	server.cfg.Issuer = issuer
 	server.cfg.SMTP.Password = "cfg-smtp-secret"
-	if err := os.WriteFile(server.cfg.EnvFile, []byte("ATRIUM_AUDIT_RETENTION=\"1h\"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	recorder := httptest.NewRecorder()
-	server.installationPage(recorder, matrixTestRequest(http.MethodGet, "/console/settings", matrixTestState("deployment.settings.read"), nil))
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("settings page = %d", recorder.Code)
-	}
-	body := recorder.Body.String()
-	if strings.Contains(body, "cfg-smtp-secret") {
-		t.Fatal("settings page rendered the config SMTP password")
-	}
-	if !strings.Contains(body, `name="smtp_password" type="password" autocomplete="off"`) || strings.Count(body, "已配置") < 1 {
-		t.Fatalf("config SMTP password was not shown as configured")
-	}
 
 	updates := map[string]string{}
 	form := installationPostForm(url.Values{

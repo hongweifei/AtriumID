@@ -24,6 +24,7 @@ import (
 	"github.com/atrium-platform/atrium/internal/platform/config"
 	"github.com/atrium-platform/atrium/internal/platform/envfile"
 	"github.com/atrium-platform/atrium/internal/platform/id"
+	"github.com/atrium-platform/atrium/internal/platform/settings"
 	"github.com/atrium-platform/atrium/internal/setup"
 	"github.com/atrium-platform/atrium/migrations"
 )
@@ -115,6 +116,17 @@ func run(ctx context.Context) error {
 			return err
 		}
 	}
+	// The database is the source of truth for user-facing settings once it is open. Seed
+	// it from the environment on first start, then reload config so every consumer sees
+	// the database values.
+	if err := settings.New(st).Apply(ctx); err != nil {
+		return fmt.Errorf("identityd: 运行时设置: %w", err)
+	}
+	cfg, err = config.Load()
+	if err != nil {
+		return err
+	}
+	st.SetEmailLinkPolicy(store.EmailLinkPolicy(cfg.PlatformEmailLinkPolicy))
 	app, err := httpapi.New(cfg, log, st)
 	if err != nil {
 		return err

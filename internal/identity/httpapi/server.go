@@ -35,6 +35,7 @@ import (
 	"github.com/atrium-platform/atrium/internal/platform/i18n"
 	"github.com/atrium-platform/atrium/internal/platform/id"
 	"github.com/atrium-platform/atrium/internal/platform/mail"
+	"github.com/atrium-platform/atrium/internal/platform/settings"
 )
 
 // Server carries every dependency of the HTTP surface.
@@ -59,6 +60,7 @@ type Server struct {
 	i18n      i18n.Handler
 	limiter   *ratelimit.Limiter
 	metrics   *requestMetrics
+	settings  *settings.Service
 }
 
 // New assembles the server, failing on any invalid configuration.
@@ -156,6 +158,7 @@ func New(cfg *config.Config, log *slog.Logger, st *store.Store) (*Server, error)
 		i18n:      i18n.Handler{Bundle: bundle, Default: cfg.DefaultLocale, CookieName: i18n.CookieName},
 		limiter:   ratelimit.New(st),
 		metrics:   newRequestMetrics(),
+		settings:  settings.New(st),
 	}
 	srv.i18n.Preferences = srv.localePreferences
 	return srv, nil
@@ -278,6 +281,8 @@ func (s *Server) Handler() http.Handler {
 			pr.Get("/settings", s.installationPage)
 			pr.Post("/settings", s.installationSave)
 			pr.Post("/settings/rollback", s.installationRollback)
+			pr.Get("/config", s.consoleConfig)
+			pr.Post("/config", s.consoleConfigSave)
 		})
 	})
 

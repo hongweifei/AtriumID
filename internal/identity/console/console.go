@@ -215,6 +215,7 @@ func actionName(localizer *i18n.Localizer, value string) string {
 		"collab.space.updated":              "更新协作空间",
 		"deployment.settings.updated":       "更新部署设置",
 		"deployment.settings.rolled_back":   "回滚部署设置",
+		"runtime.settings.updated":          "更新应用配置",
 		"directory.group.created":           "用户组创建",
 		"directory.group.member_changed":    "变更组成员",
 		"directory.org_unit.created":        "组织单元创建",

@@ -1,8 +1,17 @@
 {{define "console_installation"}}{{template "console_start" .}}
 <div class="page-head">
-  <div><h1>{{T "安装配置"}}</h1><p>{{T "修改站点、证书与集成参数。保存后账号服务器自动重启，同步与归档服务按需重启。"}}</p></div>
+  <div><h1>{{T "安装配置"}}</h1><p>{{T "修改站点域名与 HTTPS 证书。保存后账号服务器自动重启。"}}</p></div>
   <div class="actions"><a class="btn secondary" href="/console/settings">{{T "重新读取"}}</a></div>
 </div>
+
+<section class="panel">
+  <div class="panel-head"><h2>{{T "运行时配置已移至应用配置"}}</h2></div>
+  <div class="panel-body">
+    <p class="muted-block">{{T "SMTP、Matrix、第三方登录、审计与口令策略等运行时设置已由数据库管理，本页不再保存这些字段。"}}</p>
+    <div class="actions"><a class="btn primary" href="/console/config">{{T "前往应用配置"}}</a></div>
+  </div>
+</section>
+
 {{if not .Available}}<div class="alert">{{T "当前进程没有通过环境文件启动，无法在控制台修改安装配置。"}}</div>{{else}}
 {{if .Error}}<div class="alert">{{T .Error}}</div>{{end}}
 <form method="post" action="/console/settings">
@@ -24,77 +33,6 @@
       </div>
       <label class="field"><span>{{T "证书 PEM"}}</span><textarea name="tls_cert_pem" rows="5" placeholder="-----BEGIN CERTIFICATE-----" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></textarea></label>
       <label class="field"><span>{{T "私钥 PEM"}}</span><textarea name="tls_key_pem" rows="5" placeholder="-----BEGIN PRIVATE KEY-----" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></textarea></label>
-    </div>
-  </section>
-
-  {{if .Matrix}}
-  <section class="panel">
-    <div class="panel-head"><h2>{{T "Matrix"}}</h2></div>
-    <div class="panel-body">
-      <div class="grid">
-        <label class="field"><span>{{T "消息服务名称"}}</span><input name="matrix_server_name" value="{{.MatrixServer}}" required {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
-        <label class="field"><span>{{T "消息服务地址"}}</span><input name="matrix_homeserver_url" value="{{.MatrixHomeserver}}" required {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
-        <label class="field"><span>{{T "消息服务管理地址"}}</span><input name="matrix_admin_url" value="{{.MatrixAdminURL}}" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
-        <label class="field"><span>{{T "应用服务令牌"}} {{if .MatrixASConfigured}}<span class="badge success">{{T "已配置"}}</span>{{else}}<span class="badge danger">{{T "未配置"}}</span>{{end}}</span><input name="matrix_as_token" type="password" autocomplete="off" placeholder="{{T "留空保留现有令牌"}}" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
-        <label class="field"><span>{{T "消息服务令牌"}} {{if .MatrixHSConfigured}}<span class="badge success">{{T "已配置"}}</span>{{else}}<span class="badge danger">{{T "未配置"}}</span>{{end}}</span><input name="matrix_hs_token" type="password" autocomplete="off" placeholder="{{T "留空保留现有令牌"}}" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
-        <label class="field"><span>{{T "消息服务管理员令牌"}} {{if .MatrixAdminConfigured}}<span class="badge success">{{T "已配置"}}</span>{{else}}<span class="badge neutral">{{T "未配置"}}</span>{{end}}</span><input name="matrix_admin_token" type="password" autocomplete="off" placeholder="{{T "留空保留现有令牌"}}" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
-        <label class="field"><span>{{T "OIDC 回调地址"}}</span><input name="matrix_redirect_uri" value="{{.MatrixRedirect}}" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
-        <label class="field"><span>{{T "后通道登出地址"}}</span><input name="matrix_backchannel_uri" value="{{.MatrixBackchannel}}" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
-      </div>
-      {{if .MatrixAdminConfigured}}<label class="inline"><input type="checkbox" name="clear_matrix_admin_token" value="true" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}> {{T "清除现有管理员令牌"}}</label>{{end}}
-      {{if .MatrixManage}}
-      <p class="muted-block">{{T "保存后会同步调用部署控制脚本应用 Matrix 配置，因此保存可能需要等待数分钟。"}}</p>
-      {{else}}
-      <div class="alert">{{T "Matrix 自动应用不可用：未启用 Matrix 控制面（ATRIUM_MATRIX_MANAGE）或控制脚本配置缺失。保存后请手动运行 deploy/matrix/control.sh apply。"}}</div>
-      {{end}}
-    </div>
-  </section>
-  {{end}}
-
-  {{if .Archive}}
-  <section class="panel">
-    <div class="panel-head"><h2>{{T "归档"}}</h2></div>
-    <div class="panel-body">
-      <div class="grid">
-        <label class="field"><span>{{T "归档账号标识"}}</span><input name="archive_mxid" value="{{.ArchiveMXID}}" required {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
-        <label class="field"><span>{{T "归档用户标识"}}</span><input name="archive_user_id" value="{{.ArchiveUserID}}" required {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
-        <label class="field"><span>{{T "归档访问令牌"}} {{if .ArchiveAccessConfigured}}<span class="badge success">{{T "已配置"}}</span>{{else}}<span class="badge danger">{{T "未配置"}}</span>{{end}}</span><input name="archive_access_token" type="password" autocomplete="off" placeholder="{{T "留空保留现有令牌"}}" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
-        <label class="field"><span>{{T "归档检索令牌"}} {{if .ArchiveAPIConfigured}}<span class="badge success">{{T "已配置"}}</span>{{else}}<span class="badge danger">{{T "未配置"}}</span>{{end}}</span><input name="archive_api_token" type="password" autocomplete="off" placeholder="{{T "留空保留现有令牌"}}" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
-      </div>
-    </div>
-  </section>
-  {{end}}
-
-  <section class="panel">
-    <div class="panel-head"><h2>{{T "第三方登录"}}</h2></div>
-    <div class="panel-body">
-      <p class="muted-block">{{T "在对应平台登记回调地址后填写。留空表示关闭该入口。"}}</p>
-      <div class="grid">
-        <label class="field"><span>GitHub Client ID</span><input name="github_client_id" value="{{.GitHubClientID}}" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
-        <label class="field"><span>GitHub Client Secret {{if .GitHubSecretConfigured}}<span class="badge success">{{T "已配置"}}</span>{{else}}<span class="badge neutral">{{T "未配置"}}</span>{{end}}</span><input name="github_client_secret" type="password" autocomplete="off" placeholder="{{T "留空保留现有令牌"}}" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
-        <label class="field"><span>QQ App ID</span><input name="qq_app_id" value="{{.QQAppID}}" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
-        <label class="field"><span>QQ App Key {{if .QQAppKeyConfigured}}<span class="badge success">{{T "已配置"}}</span>{{else}}<span class="badge neutral">{{T "未配置"}}</span>{{end}}</span><input name="qq_app_key" type="password" autocomplete="off" placeholder="{{T "留空保留现有令牌"}}" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
-        <label class="field"><span>{{T "微信 App ID"}}</span><input name="wechat_app_id" value="{{.WeChatAppID}}" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
-        <label class="field"><span>{{T "微信 App Secret"}} {{if .WeChatSecretConfigured}}<span class="badge success">{{T "已配置"}}</span>{{else}}<span class="badge neutral">{{T "未配置"}}</span>{{end}}</span><input name="wechat_app_secret" type="password" autocomplete="off" placeholder="{{T "留空保留现有令牌"}}" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
-      </div>
-      <p class="muted-block">{{T "回调地址由站点域名自动生成："}}<code>/upstream/github/callback</code>、<code>/upstream/qq/callback</code>、<code>/upstream/wechat/callback</code>{{T "。"}}</p>
-    </div>
-  </section>
-
-  <section class="panel">
-    <div class="panel-head"><h2>{{T "审计保留与邮件告警"}}</h2></div>
-    <div class="panel-body">
-      <div class="grid">
-        <label class="field"><span>{{T "审计保留期（Go duration，0 为永久）"}}</span><input name="audit_retention" value="{{.AuditRetention}}" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
-        <label class="field"><span>{{T "SMTP 主机（留空关闭邮件）"}}</span><input name="smtp_host" value="{{.SMTPHost}}" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
-        <label class="field"><span>{{T "SMTP 端口"}}</span><input name="smtp_port" value="{{.SMTPPort}}" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
-        <label class="field"><span>{{T "SMTP 加密方式"}}</span><input name="smtp_mode" value="{{.SMTPMode}}" placeholder="{{T "starttls、tls 或 plain"}}" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
-        <label class="field"><span>{{T "SMTP 用户名"}}</span><input name="smtp_username" value="{{.SMTPUsername}}" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
-        <label class="field"><span>{{T "SMTP 口令"}} {{if .SMTPPasswordConfigured}}<span class="badge success">{{T "已配置"}}</span>{{else}}<span class="badge neutral">{{T "未配置"}}</span>{{end}}</span><input name="smtp_password" type="password" autocomplete="off" placeholder="{{T "留空保留现有令牌"}}" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
-        <label class="field"><span>{{T "SMTP 发件人"}}</span><input name="smtp_from" value="{{.SMTPFrom}}" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
-        <label class="field"><span>{{T "SMTP 收件人（逗号分隔）"}}</span><input name="smtp_to" value="{{.SMTPTo}}" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
-        <label class="field"><span>{{T "SMTP 超时"}}</span><input name="smtp_timeout" value="{{.SMTPTimeout}}" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
-      </div>
     </div>
   </section>
 

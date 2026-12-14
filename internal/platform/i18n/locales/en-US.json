@@ -1468,6 +1468,21 @@
     "Matrix 控制面未启用，无法清理媒体缓存。": "The Matrix control plane is disabled; the media cache cannot be purged.",
     "留空保留现有令牌": "Leave blank to keep the current token",
     "清除现有管理员令牌": "Clear the current administrator token",
-    "不能同时填写和清除管理员令牌": "The administrator token cannot be set and cleared at the same time"
+    "不能同时填写和清除管理员令牌": "The administrator token cannot be set and cleared at the same time",
+    "以下设置存储在数据库中，保存后账号服务器会自动重启。": "These settings are stored in the database. Saving restarts the account server.",
+    "保存应用配置": "Save application settings",
+    "保存后账号服务器将在数秒后自动重启，未提交的空白密钥保持原值。": "The account server restarts automatically a few seconds after saving; blank secrets keep their current values.",
+    "启动配置": "Launch configuration",
+    "HTTP 监听地址": "HTTP listen address",
+    "数据库连接": "Database connection",
+    "TLS 证书": "TLS certificate",
+    "TLS 私钥": "TLS private key",
+    "密钥提供方": "Secrets provider",
+    "留空保持当前值": "Leave blank to keep the current value",
+    "这些是启动时的环境配置，需要修改配置文件或服务设置后重启，不能在本页修改。": "These are start-up values from the environment. Change the configuration file or service settings and restart; they cannot be edited on this page.",
+    "修改站点域名与 HTTPS 证书。保存后账号服务器自动重启。": "Change the site domain and HTTPS certificate. Saving restarts the account server.",
+    "运行时配置已移至应用配置": "Runtime settings moved to application settings",
+    "前往应用配置": "Go to application settings",
+    "SMTP、Matrix、第三方登录、审计与口令策略等运行时设置已由数据库管理，本页不再保存这些字段。": "Runtime settings such as SMTP, Matrix, third-party sign-in, audit, and password policy are now managed by the database and are no longer saved on this page."
   }
 }

@@ -258,3 +258,26 @@ details.panel > summary + .panel-body { border-top: 1px solid var(--line); }
 .lang-switch a:hover, .lang-switch a.active { color: var(--fg); }
 
 .logs { margin: 0; padding: 18px; font-size: 12px; line-height: 1.55; white-space: pre-wrap; word-break: break-word; max-height: 70vh; overflow: auto; }
+
+.config-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.config-grid .field { margin-bottom: 0; }
+.config-grid .field .muted-block { margin: 0; }
+.config-section .panel-head { background: color-mix(in srgb, var(--surface-2) 60%, transparent); }
+.config-secret-state { margin-left: 4px; }
+.config-actions {
+  position: sticky; bottom: 0; z-index: 5;
+  display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+  margin-top: 18px; padding: 13px 18px;
+  background: color-mix(in srgb, var(--surface) 94%, transparent);
+  border: 1px solid var(--line); border-radius: var(--radius);
+  box-shadow: var(--shadow); backdrop-filter: blur(8px);
+}
+.config-actions-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.config-actions-text strong { font-size: 13px; }
+.config-actions-text span { color: var(--muted); font-size: 12px; }
+.config-actions .btn, .config-actions button { margin-left: auto; }
+@media (max-width: 760px) {
+  .config-grid { grid-template-columns: 1fr; }
+  .config-actions { align-items: stretch; }
+  .config-actions .btn, .config-actions button { margin-left: 0; width: 100%; justify-content: center; }
+}
