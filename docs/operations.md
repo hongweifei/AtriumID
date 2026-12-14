@@ -228,47 +228,6 @@ curl -H "Authorization: Bearer $ATRIUM_METRICS_TOKEN" https://id.example.com/met
 
 原生备份包含 `etc/atrium` 与 `var/lib/atrium`，Windows 包含 `ProgramData\Atrium`；恢复脚本会重建 ACL/属主并重启服务。实际演练至少每季度一次。
 
-## 迁移 0019 预检（跨租户社交身份）
-
-`0019_upstream_identity_tenant.sql` 需要把每条 `upstream_identity` 记录映射到其本地账号所属租户。升级前可单独运行：
-
-```bash
-docker compose ... run --rm identityd /usr/local/bin/identityd migrate preflight
-```
-
-`migrate up`（包括服务启动时的自动迁移）在应用 0019 前自动执行同一检查；`migrate baseline` 也会先检查。若存在 `user_id` 已无对应账号或账号租户无效的记录，迁移会中止并输出总数以及每条 `provider`、`subject`、`user_id`，不会擅自推测租户。请先恢复相关账号/租户或删除无效绑定，再重试。检查通过时输出 `upstream_identity 预检通过`；该预检不改变任何迁移记录或业务数据。
-
-## 迁移基线（旧版数据库）
-
-早期部署可能已有账号、审计与归档表，却没有 `schema_migration` 表。直接运行 `migrate` 会把所有迁移重新执行并因对象已存在而失败。先建立基线，再正常前向迁移：
-
-```bash
-# 1. 快照并停止服务（升级脚本或 backup.sh）
-./upgrade.sh snapshot
-docker compose --env-file atrium.env -f compose.yaml -f compose.postgres.yaml stop identityd syncsd
-
-# 2. 确认 schema_migration 不存在或为空
-docker compose ... run --rm identityd /usr/local/bin/identityd migrate status
-
-# 3. 选择与现有库结构完全一致的、已发布的迁移文件名
-docker compose ... run --rm identityd /usr/local/bin/identityd migrate baseline \
-  --version 0003_seed.sql --yes
-
-# 4. 复核并继续
-docker compose ... run --rm identityd /usr/local/bin/identityd migrate status
-docker compose ... run --rm identityd /usr/local/bin/identityd migrate up
-docker compose ... run --rm identityd /usr/local/bin/identityd migrate status --require-current
-```
-
-`baseline` 的安全条件：
-
-- `schema_migration` 必须不存在或为空；已有任何版本记录时拒绝执行。
-- `--version` 必须是当前二进制内嵌的精确文件名，例如 `0003_seed.sql`，不能只写 `0003`。
-- 从迁移 SQL 中解析并核验该版本之前创建的全部表、`ALTER TABLE ... ADD COLUMN` 列；同时核验后续迁移的表/列尚不存在。缺失或“未来对象已存在”都视为歧义并拒绝。
-- `--yes` 是显式确认；命令只写入 `schema_migration` 行和对应 SQL 的 SHA-256，不执行 DDL、不修改业务表。
-- 基线无法证明种子 INSERT（权限、角色等）已经执行。操作员必须依据旧版发布记录或结构对比选择版本；不确定时先恢复快照，不要猜测更晚的版本。
-- 写入后由普通 `identityd migrate up` 继续应用后续迁移；也可由服务启动时的自动迁移继续。
-
 ## 升级与回滚
 
 迁移是只进不退的前向迁移。`schema_migration` 记录版本与 SQL 校验和；`Migrate` 在应用前校验已记录迁移，文件被改动时直接拒绝启动，不会静默跳过。仓库不提供 `down` 迁移，因为对账号、审计与加密材料执行猜测式的逆向 DDL 可能损坏数据。

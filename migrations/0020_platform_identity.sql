@@ -18,8 +18,11 @@ CREATE TABLE platform_identity (
         CHECK (merged_into IS NULL OR merged_into <> id)
 );
 
--- A merged source surrenders its email so a fresh directory row can be created later.
-CREATE UNIQUE INDEX platform_identity_email_uq
+-- The directory does not assume one row per normalised email: under the verified and
+-- manual policies an account without a verified email gets its own placeholder identity,
+-- which may legitimately share an email with another account's identity. Uniqueness is
+-- enforced by policy and by the verification merge rather than by the schema.
+CREATE INDEX platform_identity_email_ix
     ON platform_identity (primary_email)
     WHERE status <> 'merged' AND primary_email <> '';
 CREATE INDEX platform_identity_status_ix ON platform_identity (status);
@@ -40,49 +43,6 @@ CREATE INDEX platform_identity_member_identity_ix
     ON platform_identity_member (platform_identity_id);
 CREATE INDEX platform_identity_member_user_ix
     ON platform_identity_member (user_id);
-
--- Backfill one durable identity per normalised email and link every matching account.
--- IDs are derived from md5(lower(btrim(email))) so the backfill is stable across reruns
--- and deployments: 8-4-4-4-12 with version nibble 5 and a fixed RFC 4122 variant nibble.
--- Archived accounts and anonymised archive placeholders are never auto-linked; when an
--- email only belongs to archived accounts no directory row is created.
-WITH candidates AS (
-    SELECT u.id AS user_id,
-           u.tenant_id,
-           u.display_name,
-           u.created_at,
-           lower(btrim(u.email)) AS email
-      FROM app_user u
-     WHERE u.status <> 'archived'
-       AND btrim(u.email) <> ''
-       AND lower(btrim(u.email)) NOT LIKE 'archived-%'
-),
-representatives AS (
-    SELECT DISTINCT ON (email) email, display_name
-      FROM candidates
-     ORDER BY email, created_at, user_id
-)
-INSERT INTO platform_identity (id, primary_email, display_name, status, created_at, updated_at)
-SELECT (substr(md5(email), 1, 8) || '-' ||
-        substr(md5(email), 9, 4) || '-' ||
-        '5' || substr(md5(email), 13, 3) || '-' ||
-        '8' || substr(md5(email), 17, 3) || '-' ||
-        substr(md5(email), 20, 12))::uuid,
-       email,
-       display_name,
-       'active',
-       now(),
-       now()
-  FROM representatives;
-
-INSERT INTO platform_identity_member (platform_identity_id, tenant_id, user_id, link_source, linked_at)
-SELECT identity.id, u.tenant_id, u.id, 'backfill', now()
-  FROM app_user u
-  JOIN platform_identity identity
-    ON identity.primary_email = lower(btrim(u.email))
- WHERE u.status <> 'archived'
-   AND btrim(u.email) <> ''
-   AND identity.status <> 'merged';
 
 -- A future tenant transfer changes app_user.tenant_id; the membership must follow so the
 -- unique (tenant_id,user_id) invariant and tenant-scoped lookups stay correct.

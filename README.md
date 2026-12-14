@@ -110,7 +110,7 @@ curl -sS -X POST https://id.example.com/admin/v1/clients \
 ## 平台身份层
 
 - `platform_identity` 是跨租户的全局人员目录与成员关系图：`platform_identity_member` 把一个 `(tenant_id, user_id)` 租户账号关联到目录行。租户账号仍是口令、MFA、角色与租户资料的唯一所有者；目录 `suspended` 会在同一事务内撤销关联账号的登录会话与刷新令牌并阻止新令牌签发（激活不恢复会话，用户需重新登录），解除关联或合并不会停用租户账号或修改凭证。
-- 迁移 `0020_platform_identity.sql` 按规范化邮箱回填目录；迁移 `0021_platform_enforcement.sql` 增加 `app_user.email_verified_at`，并把目录邮箱唯一索引改为普通查找索引。`ATRIUM_PLATFORM_EMAIL_LINK_POLICY` 控制新建账号的邮箱关联：`all` 始终按邮箱关联，`verified`（默认）仅在邮箱已验证时关联、否则建立独立占位身份，`manual` 不自动关联；验证邮箱会安全合并私有占位身份。所有建号路径仍保证有可用目录身份，支持显式 merge/墓碑、平台审计与领域事件。
+- 迁移 `0020_platform_identity.sql` 建立跨租户人员目录，目录邮箱索引为普通查找索引；迁移 `0021_platform_enforcement.sql` 增加 `app_user.email_verified_at`。`ATRIUM_PLATFORM_EMAIL_LINK_POLICY` 控制新建账号的邮箱关联：`all` 始终按邮箱关联，`verified`（默认）仅在邮箱已验证时关联、否则建立独立占位身份，`manual` 不自动关联；验证邮箱会安全合并私有占位身份。所有建号路径仍保证有可用目录身份，支持显式 merge/墓碑、平台审计与领域事件。
 - 访问令牌、ID 令牌与 `/userinfo` 携带跨租户稳定的 `platform_id`（`sub` 仍是租户账号）；发现文档的 `claims_supported` 包含 `platform_id`。没有有效目录关联或目录不可用时签发、自省、`/userinfo` 与会话接口显式失败，不猜测声明；自省与会话校验按 `tenant_id` + `sub` 解析当前状态，旧令牌的 `platform_id` 声明不被信任。
 - 管理 API `/platform/v1` 提供身份列表/详情、成员关系、关联/解除、状态切换与合并，要求平台服务凭据或 `platform.identity.read` / `platform.identity.manage`；租户管理员的权限目录不包含这两个键。持有 `platform.identity.read` 的运营账号还可在管理控制台“平台身份”页（`/console/platform/identities`）完成同一组操作：目录支持按筛选条件前后翻页、批量激活/暂停（单次最多 100 个）与带公式转义的 UTF-8 CSV 导出（上限 10000 行，超限拒绝而不是截断），详情页可在最终合并前预览成员关系迁移与冲突数量；写操作要求 `platform.identity.manage` 与控制台 CSRF 校验。
 - 契约：[`docs/platform-identity.md`](docs/platform-identity.md)；OpenAPI：[`docs/openapi/platform-identity.yaml`](docs/openapi/platform-identity.yaml)；TypeScript SDK：[`sdk/typescript`](sdk/typescript/README.md)。

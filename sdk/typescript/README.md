@@ -196,10 +196,6 @@ const userInfo = await fetchUserInfo(
   discovery.userinfo_endpoint,
   tokens.access_token,
 );
-
-if (!userInfo.platform_id) {
-  // Legacy token: force re-authentication/refresh before cross-tenant linking.
-}
 ```
 
 ID token parsing is available through `decodeIdTokenClaims`. It **does not
@@ -223,6 +219,3 @@ related option types are exported from the package root.
   reactivation does not restore revoked sessions. Existing access tokens fail
   server-side checks even though their JWT lifetime is unchanged.
 - The platform API contract, OpenAPI document, SDK and Go implementation are maintained in this repository; endpoint or shape changes must update all four and the integration tests together.
-- Tokens issued before platform identity backfill may omit `platform_id`; a
-  refresh or re-authentication is required for the claim. Server-side validity
-  still resolves the linked identity by `tenant_id` and `sub`.
