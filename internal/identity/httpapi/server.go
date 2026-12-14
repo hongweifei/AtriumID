@@ -239,6 +239,8 @@ func (s *Server) Handler() http.Handler {
 			pr.Use(s.consoleSession)
 			pr.Post("/logout", s.consoleLogout)
 			pr.Get("/", s.consoleDashboard)
+			pr.Get("/accounts", s.consoleAccounts)
+			pr.Post("/accounts/switch", s.consoleSwitchAccount)
 			pr.Get("/users", s.consoleUsers)
 			pr.Post("/users", s.consoleCreateUser)
 			pr.Get("/users/{userID}", s.consoleUser)

@@ -130,6 +130,24 @@ GET /logout?id_token_hint=<id_token>&client_id=<client_id>&post_logout_redirect_
 - 登出会撤销当前会话及该会话的全部刷新令牌。
 - 注册了后通道登出地址的客户端会收到签名登出令牌（`sid` / `sub`），应据此清理本地会话。
 
+## 5.1 跨租户账号切换与会话复用
+
+同一自然人通过平台身份关联多个租户账号后，Atrium 可以在两个场景复用已认证会话：
+
+- 用户在 `/console/accounts` 查看并切换到同一平台身份下的其他 active 租户账号；切换撤销当前租户会话与 refresh token，并为目标账号建立新会话。审计 `session.tenant_switched`。
+- 用户浏览器已有租户 A 的会话，而授权请求属于租户 B 的已注册客户端时，服务端可为 B 中已关联的 active 账号建立会话并替换 session cookie，然后继续原授权请求。审计 `session.tenant_sso`。
+
+OIDC SSO 仅在以下条件全部满足时发生：
+
+- 没有 `prompt=login`，且会话仍满足 `max_age`。
+- 当前账号的平台身份为 `active`。
+- 目标租户与目标账号均为 active、已关联，且客户端属于目标租户。
+- 目标租户的 MFA 策略可由当前会话的 `amr` 满足（按目标账号的角色计算）。
+
+否则回退到目标租户的正常登录；平台身份 suspended、目标账号 disabled/archived、无关联或 MFA 不满足时不会静默切换。
+
+切换不会合并凭证或 MFA：目标账号的口令、密码策略、TOTP/WebAuthn/恢复码、角色与租户内权限仍独立。若目标租户要求 MFA 而当前会话未满足，用户必须在目标租户重新完成验证。应用仍须按 `sub` + `tenant_id` 授权；`platform_id` 相同不代表跨租户数据访问。
+
 ## 6. 范围与声明
 
 | 范围 | 作用 |

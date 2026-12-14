@@ -105,6 +105,12 @@ func (s *Server) deviceID(w http.ResponseWriter, r *http.Request) string {
 
 // newSession persists an authenticated session.
 func (s *Server) newSession(ctx context.Context, tx *store.Store, user *store.User, clientID string, amr []string, acr string, r *http.Request) (*store.Session, error) {
+	return s.newSessionAt(ctx, tx, user, clientID, amr, acr, s.now().UTC(), r)
+}
+
+// newSessionAt persists a session while preserving the authentication instant. Cross-tenant
+// switching reuses an existing authentication, so max_age and auth_time keep their meaning.
+func (s *Server) newSessionAt(ctx context.Context, tx *store.Store, user *store.User, clientID string, amr []string, acr string, authTime time.Time, r *http.Request) (*store.Session, error) {
 	now := s.now().UTC()
 	absolute := now.Add(s.cfg.Session.AbsoluteTTL)
 	session := &store.Session{
@@ -112,7 +118,7 @@ func (s *Server) newSession(ctx context.Context, tx *store.Store, user *store.Us
 		TenantID:          user.TenantID,
 		UserID:            user.ID,
 		ClientID:          clientID,
-		AuthTime:          now,
+		AuthTime:          authTime,
 		AMR:               amr,
 		ACR:               acr,
 		SourceIP:          s.clientIP(r),

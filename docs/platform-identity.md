@@ -386,14 +386,25 @@ const userInfo = await fetchUserInfo(fetch, discovery.userinfo_endpoint, tokens.
 
 旧 token 可能没有 `platform_id`。应用应刷新 token 或重新认证后再做跨租户关联；不要用邮箱回退猜测。服务端校验不依赖该声明：自省与会话接口按 `tenant_id` + `sub` 解析当前目录行，因此目录暂停后旧访问令牌同样失效。
 
-### 4.4 租户选择
+### 4.4 租户选择与关联账号会话复用
 
-**租户/客户端选择仍由应用完成**，平台身份不提供“全局租户切换”端点：
+**租户/客户端选择仍由应用完成**：应用决定本次要登录哪个租户，并选择该租户绑定的 `client_id`、redirect URI 与策略。平台身份不是选择租户的输入，也不能把一个租户的 access token 用于另一个租户。
 
-- 应用决定当前要登录哪个租户，并选择该租户绑定的 `client_id`、redirect URI 与策略。
-- 授权请求先确定租户，再完成登录；`platform_id` 是登录结果，不是选择租户的输入。
-- 同一个应用若支持多租户，可在用户已登录一个租户后，用该 `platform_id` 关联其他租户的已有账号；但进入另一租户仍需对该租户的客户端重新发起授权。
-- 应用可按 `platform_id` 建立自己的“最近使用租户”视图，但每个租户的会话与 token 独立，不能把一个租户的 access token 用于另一个租户。
+在同一个人已经通过平台身份关联多个租户账号的前提下，服务端提供两类**会话复用**：
+
+1. **控制台账号切换**（`/console/accounts`）
+   - 已登录任一租户账号的用户可看到同一 `platform_id` 下状态为 active 的关联账号。
+   - 切换会撤销当前租户会话及其 refresh token，并为目标租户账号建立新会话；不会复制或修改目标账号的口令、MFA 因子、角色。
+   - 若目标租户的 MFA 策略无法由当前会话的 `amr` 满足，切换被拒绝，用户必须退出后使用目标租户账号正常登录并完成验证。
+   - 所有切换要求控制台 CSRF 校验，并写入 `session.tenant_switched` 审计。
+2. **OIDC 链接感知 SSO**
+   - 浏览器已有租户 A 的会话，而本次授权请求属于租户 B 的客户端时，服务端可复用该已认证会话，为目标租户 B 中已关联的 active 账号建立会话并替换浏览器 session cookie，然后继续原来的授权请求。
+   - 仅当以下条件全部成立时才复用：会话未过期且满足 `max_age`、`prompt` 不是 `login`、平台身份为 `active`、B 侧存在 active 且已关联的账号、B 的 MFA 策略可由当前会话的 `amr`/`acr` 满足。
+   - 任一条不成立（包括无关联、目标账号 disabled/archived、目标租户停用、平台身份 suspended、MFA 不满足）都会回退到租户 B 的正常登录流程，而不是静默切换。
+   - 切换会撤销原租户 A 的会话与 refresh token，并写入 `session.tenant_sso` 审计；浏览器随后只持有 B 的会话 cookie。
+   - 目标租户账号的 `sub` 改变、`tenant_id` 改变，`platform_id` 不变。应用仍必须按 `sub` + `tenant_id` 做租户内授权。
+
+**边界**：关联账号只共享“同一自然人”与“已认证会话可被复用”。口令、密码策略、MFA 因子、恢复码、角色、权限、租户账号状态和审计仍分别属于各租户账号；MFA 因子不会从 A 复制到 B。若 B 要求 MFA 而当前会话没有满足，用户必须在 B 完成验证。控制台切换与 OIDC SSO 都不是跨租户数据访问授权。
 
 ## 5. 分页
 
@@ -452,6 +463,8 @@ const userInfo = await fetchUserInfo(fetch, discovery.userinfo_endpoint, tokens.
 
 - 本契约没有“取消合并”“删除平台身份”“批量合并”端点；合并是单向墓碑。
 - 没有按租户过滤身份列表的查询参数；该 API 面向平台治理，不是租户目录 API。
+- 关联账号切换只复用已经认证的会话；它不会合并口令、MFA 因子、角色或租户账号状态，也不会绕过目标租户的 MFA 策略。
+- 同一 `platform_id` 在同一租户关联多个账号时，OIDC 链接感知 SSO 只能按用户名/用户 ID 确定性选择其中一个；控制台切换则要求明确的目标账号。
 - 成员关系集合不分页；若未来出现超大成员集合，需要新增分页契约而不是静默截断。
 - 平台状态不级联到租户账号状态、凭证或 MFA；但 `suspended` 会撤销关联账号的会话与 refresh token，并让现有访问令牌在服务端校验中失效。
 - 邮箱自动关联受 `ATRIUM_PLATFORM_EMAIL_LINK_POLICY` 控制；非 `all` 策略会产生同邮箱的多个目录行，需要验证合并或人工合并收敛，不要假设邮箱在目录中始终唯一。
@@ -468,6 +481,7 @@ const userInfo = await fetchUserInfo(fetch, discovery.userinfo_endpoint, tokens.
 - [x] `sub` 仍为租户用户 ID；授权判断仍使用租户范围 roles/permissions。
 - [x] 平台权限 `platform.identity.read` / `platform.identity.manage` 与租户管理员路径隔离。
 - [x] merge 的 membership 重指向、墓碑、幂等与并发错误符合本契约。
+- [x] 控制台账号切换与 OIDC 链接感知 SSO 只在 active 平台身份、active 目标账号/租户、满足目标 MFA 策略时复用已认证会话，并分别审计 `session.tenant_switched` / `session.tenant_sso`。
 - [x] 新账号按 `ATRIUM_PLATFORM_EMAIL_LINK_POLICY` 关联，`link_source` 为 `email`/`unverified`/`manual`。
 - [x] 暂停在同一事务内撤销会话与 refresh token，现有 access token 在自省与用户信息接口失效，激活不恢复会话。
 - [x] 审计记录覆盖 add/remove/status/merge。

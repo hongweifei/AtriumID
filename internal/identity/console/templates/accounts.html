@@ -1,0 +1,45 @@
+{{define "console_accounts"}}{{template "console_start" .}}
+<div class="page-head">
+  <div>
+    <h1>{{T "切换账号"}}</h1>
+    <p>{{T "使用同一个已登录的平台身份切换到其他租户账号。口令与多因素状态仍各自独立。"}}</p>
+  </div>
+  <div class="actions"><a class="btn secondary" href="/console/">{{T "返回控制台"}}</a></div>
+</div>
+{{if .Identity}}<section class="panel">
+  <div class="panel-body">
+    <dl class="dl">
+      <dt>{{T "平台身份"}}</dt><dd>{{.Identity.DisplayName}} · <span class="mono">{{.Identity.ID}}</span> · <span class="badge {{statusTone .Identity.Status}}">{{statusName .Identity.Status}}</span></dd>
+      <dt>{{T "当前租户"}}</dt><dd>{{.Tenant.Name}}</dd>
+    </dl>
+  </div>
+</section>{{end}}
+<section class="panel">
+  <div class="panel-head"><h2>{{T "关联的租户账号"}}</h2><span class="muted">{{T "每个租户账号独立保存凭证、MFA、角色与审计。"}}</span></div>
+  <div class="panel-body flush table-wrap">
+    <table>
+      <thead><tr><th>{{T "租户"}}</th><th>{{T "账号"}}</th><th>{{T "多因素"}}</th><th>{{T "状态"}}</th><th></th></tr></thead>
+      <tbody>
+      {{range .Accounts}}<tr>
+        <td><strong>{{.TenantName}}</strong><div class="muted mono">{{.TenantSlug}}</div></td>
+        <td>{{.Username}}<div class="muted">{{.Email}}</div></td>
+        <td>{{if .MFARequired}}<span class="badge success">{{T "需要"}}</span>{{else}}<span class="badge neutral">{{T "不需要"}}</span>{{end}}</td>
+        <td>{{if .Current}}<span class="badge success">{{T "当前"}}</span>{{else if .Ready}}<span class="badge success">{{T "可切换"}}</span>{{else}}<span class="badge danger">{{T "需重新验证"}}</span>{{end}}</td>
+        <td>
+          {{if .Current}}<span class="muted">{{T "正在使用"}}</span>
+          {{else if .Ready}}<form method="post" action="/console/accounts/switch">
+            <input type="hidden" name="csrf" value="{{$.CSRF}}">
+            <input type="hidden" name="tenant_id" value="{{.TenantID}}">
+            <input type="hidden" name="user_id" value="{{.UserID}}">
+            <button class="btn primary small" type="submit">{{T "切换"}}</button>
+          </form>
+          {{else}}<span class="muted">{{T "目标租户要求多因素认证；请退出后使用该租户账号完成验证。"}}</span>{{end}}
+        </td>
+      </tr>
+      {{else}}<tr><td colspan="5" class="empty">{{T "没有其他可切换的关联账号"}}</td></tr>{{end}}
+      </tbody>
+    </table>
+  </div>
+</section>
+<p class="muted">{{T "切换后当前租户会话会被撤销，并建立目标租户的新会话。不会复制口令、MFA 因子或角色。"}}</p>
+{{template "console_end" .}}{{end}}

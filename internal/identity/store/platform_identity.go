@@ -224,6 +224,85 @@ func (s *Store) PlatformIdentityMemberships(ctx context.Context, identityID uuid
 	return out, rows.Err()
 }
 
+// PlatformLinkedAccount is one active tenant account linked to a platform identity.
+// It is the cross-tenant account-switcher view: no credentials, factors or sessions.
+type PlatformLinkedAccount struct {
+	PlatformIdentityID uuid.UUID `json:"platform_identity_id"`
+	TenantID           uuid.UUID `json:"tenant_id"`
+	TenantSlug         string    `json:"tenant_slug"`
+	TenantName         string    `json:"tenant_name"`
+	TenantStatus       string    `json:"tenant_status"`
+	UserID             uuid.UUID `json:"user_id"`
+	Username           string    `json:"username"`
+	Email              string    `json:"email"`
+	UserStatus         string    `json:"user_status"`
+	LinkedAt           time.Time `json:"linked_at"`
+}
+
+const activeLinkedAccountColumns = `m.platform_identity_id, m.tenant_id, t.slug, t.name, t.status,
+	m.user_id, u.username, u.email, u.status, m.linked_at`
+
+func scanActiveLinkedAccount(row pgx.Row) (*PlatformLinkedAccount, error) {
+	var account PlatformLinkedAccount
+	if err := row.Scan(&account.PlatformIdentityID, &account.TenantID, &account.TenantSlug,
+		&account.TenantName, &account.TenantStatus, &account.UserID, &account.Username,
+		&account.Email, &account.UserStatus, &account.LinkedAt); err != nil {
+		return nil, notFound(err)
+	}
+	return &account, nil
+}
+
+// ActivePlatformLinkedAccounts lists the tenant accounts of an identity that can accept a
+// switched session: the tenant and the account must both be active.
+func (s *Store) ActivePlatformLinkedAccounts(ctx context.Context, identityID uuid.UUID) ([]PlatformLinkedAccount, error) {
+	rows, err := s.q().Query(ctx,
+		`SELECT `+activeLinkedAccountColumns+`
+		   FROM platform_identity_member m
+		   JOIN app_tenant t ON t.id = m.tenant_id
+		   JOIN app_user u ON u.id = m.user_id
+		  WHERE m.platform_identity_id = $1 AND t.status = 'active' AND u.status = 'active'
+		  ORDER BY t.name, t.slug, u.username, u.user_id`, identityID)
+	if err != nil {
+		return nil, fmt.Errorf("store: active platform linked accounts: %w", err)
+	}
+	defer rows.Close()
+	var out []PlatformLinkedAccount
+	for rows.Next() {
+		account, err := scanActiveLinkedAccount(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *account)
+	}
+	return out, rows.Err()
+}
+
+// ActivePlatformLinkedAccount resolves one specific active linked account. Either side not
+// matching, being inactive, or missing yields ErrNotFound.
+func (s *Store) ActivePlatformLinkedAccount(ctx context.Context, identityID, tenantID, userID uuid.UUID) (*PlatformLinkedAccount, error) {
+	return scanActiveLinkedAccount(s.q().QueryRow(ctx,
+		`SELECT `+activeLinkedAccountColumns+`
+		   FROM platform_identity_member m
+		   JOIN app_tenant t ON t.id = m.tenant_id
+		   JOIN app_user u ON u.id = m.user_id
+		  WHERE m.platform_identity_id = $1 AND m.tenant_id = $2 AND m.user_id = $3
+		    AND t.status = 'active' AND u.status = 'active'`, identityID, tenantID, userID))
+}
+
+// ActivePlatformLinkedAccountForTenant resolves the deterministic active account of an
+// identity in one tenant. The schema permits several accounts per tenant, so callers use
+// this only when the tenant is the selector and the account is not user-visible.
+func (s *Store) ActivePlatformLinkedAccountForTenant(ctx context.Context, identityID, tenantID uuid.UUID) (*PlatformLinkedAccount, error) {
+	return scanActiveLinkedAccount(s.q().QueryRow(ctx,
+		`SELECT `+activeLinkedAccountColumns+`
+		   FROM platform_identity_member m
+		   JOIN app_tenant t ON t.id = m.tenant_id
+		   JOIN app_user u ON u.id = m.user_id
+		  WHERE m.platform_identity_id = $1 AND m.tenant_id = $2
+		    AND t.status = 'active' AND u.status = 'active'
+		  ORDER BY u.username, u.user_id LIMIT 1`, identityID, tenantID))
+}
+
 // PlatformIdentityMembershipCounts counts the accounts linked to each requested directory
 // row in one round trip. Identifiers without memberships are absent from the map.
 func (s *Store) PlatformIdentityMembershipCounts(ctx context.Context, identityIDs []uuid.UUID) (map[uuid.UUID]int, error) {

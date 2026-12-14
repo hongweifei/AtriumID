@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -119,16 +120,39 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 			platform.InternalError(w, r, s.log, err)
 			return
 		}
-		if session != nil && session.TenantID == client.TenantID {
+		if session != nil {
 			fresh := maxAge == nil || now.Sub(session.AuthTime) <= time.Duration(*maxAge)*time.Second
-			if fresh {
-				satisfied, err := s.sessionMeetsMFA(ctx, session, client.TenantID)
+			if session.TenantID == client.TenantID {
+				if fresh {
+					satisfied, err := s.sessionMeetsMFA(ctx, session, client.TenantID)
+					if err != nil {
+						platform.InternalError(w, r, s.log, err)
+						return
+					}
+					if satisfied {
+						if err := s.st.SetAuthRequestUser(ctx, request.ID, session.UserID, session.ID, session.AuthTime, session.AMR, session.ACR); err != nil {
+							platform.InternalError(w, r, s.log, err)
+							return
+						}
+						if err := s.authorizeAfterAuthentication(w, r, request); err != nil {
+							platform.InternalError(w, r, s.log, err)
+						}
+						return
+					}
+				}
+			} else if fresh {
+				switched, didSwitch, err := s.linkedTenantSSO(ctx, r, session, client, fresh)
 				if err != nil {
+					if errors.Is(err, errPlatformIdentityInactive) {
+						s.authorizeError(w, r, redirectURI, state, "access_denied", "账号的平台身份不可用")
+						return
+					}
 					platform.InternalError(w, r, s.log, err)
 					return
 				}
-				if satisfied {
-					if err := s.st.SetAuthRequestUser(ctx, request.ID, session.UserID, session.ID, session.AuthTime, session.AMR, session.ACR); err != nil {
+				if didSwitch {
+					s.setSessionCookie(w, switched, s.cfg.Session.IdleTTL)
+					if err := s.st.SetAuthRequestUser(ctx, request.ID, switched.UserID, switched.ID, switched.AuthTime, switched.AMR, switched.ACR); err != nil {
 						platform.InternalError(w, r, s.log, err)
 						return
 					}
@@ -149,7 +173,14 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 
 // sessionMeetsMFA reports whether the session's authentication strength satisfies the current policy.
 func (s *Server) sessionMeetsMFA(ctx context.Context, session *store.Session, tenantID uuid.UUID) (bool, error) {
-	decision, err := s.mfaDecision(ctx, tenantID, session.UserID, policy.LoginContext{})
+	return s.sessionMeetsMFAForUser(ctx, session, tenantID, session.UserID)
+}
+
+// sessionMeetsMFAForUser evaluates the policy of another tenant account against the AMR of
+// an existing session. Cross-tenant switching uses the target user's roles, never the
+// current tenant account's roles.
+func (s *Server) sessionMeetsMFAForUser(ctx context.Context, session *store.Session, tenantID, userID uuid.UUID) (bool, error) {
+	decision, err := s.mfaDecision(ctx, tenantID, userID, policy.LoginContext{})
 	if err != nil {
 		return false, err
 	}

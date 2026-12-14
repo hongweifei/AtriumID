@@ -143,6 +143,26 @@ func (s *Server) verifyConsoleCSRF(sessionID uuid.UUID, submitted string) bool {
 	return hmac.Equal([]byte(s.consoleCSRF(sessionID)), []byte(submitted))
 }
 
+// consoleAccessible reports whether a permission set can reach at least one management page.
+func consoleAccessible(permissions policy.PermissionSet) bool {
+	return permissions.Has("identity.user.read") || permissions.Has("platform.tenant.manage") ||
+		permissions.Has("identity.role.read") || permissions.Has("archive.legal_hold.manage") ||
+		permissions.Has("platform.identity.read") || permissions.Has("deployment.settings.read") ||
+		permissions.Has("saml.sp.read") || permissions.Has("saml.sp.manage")
+}
+
+// consolePermissionlessPath lists console routes that any active account may use. The
+// account switcher must remain reachable from a tenant account without management
+// permissions so a user can switch back or sign out.
+func consolePermissionlessPath(path string) bool {
+	switch path {
+	case "/console/accounts", "/console/accounts/switch", "/console/logout":
+		return true
+	default:
+		return false
+	}
+}
+
 // consoleSession resolves the signed-in operator and the permissions held in the tenant.
 func (s *Server) consoleSession(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -177,10 +197,7 @@ func (s *Server) consoleSession(next http.Handler) http.Handler {
 			platform.InternalError(w, r, s.log, err)
 			return
 		}
-		if !permissions.Has("identity.user.read") && !permissions.Has("platform.tenant.manage") &&
-			!permissions.Has("identity.role.read") && !permissions.Has("archive.legal_hold.manage") &&
-			!permissions.Has("platform.identity.read") && !permissions.Has("deployment.settings.read") &&
-			!permissions.Has("saml.sp.read") && !permissions.Has("saml.sp.manage") {
+		if !consoleAccessible(permissions) && !consolePermissionlessPath(r.URL.Path) {
 			localizer := i18n.FromContext(r.Context())
 			s.renderConsole(w, http.StatusForbidden, "console_message", consoleView{
 				Locale: localizer.Locale(), Title: localizer.T("没有控制台权限"),

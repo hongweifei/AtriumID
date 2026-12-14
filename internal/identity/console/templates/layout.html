@@ -18,7 +18,7 @@
     <nav class="nav" aria-label="{{T "主导航"}}">
       {{range .Nav}}<a class="nav-link {{if eq .Key $.Active}}active{{end}}" href="{{.Href}}">{{navIcon .Key}}<span>{{.Label}}</span></a>{{end}}
     </nav>
-    {{if .Tenant}}<div class="sidebar-foot"><strong>{{.Tenant.Name}}</strong><span>{{.User.Username}}</span></div>{{end}}
+    {{if .Tenant}}<div class="sidebar-foot"><strong>{{.Tenant.Name}}</strong><span>{{.User.Username}}</span><a class="btn small secondary mt-sm" href="/console/accounts">{{T "切换账号"}}</a></div>{{end}}
   </aside>
   <div class="main">
     <header class="topbar">
