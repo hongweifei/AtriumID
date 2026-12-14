@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/google/uuid"
@@ -62,6 +63,7 @@ type consoleView struct {
 	Tenant    *store.Tenant
 	Perms     policy.PermissionSet
 	LoginCSRF string
+	ReturnTo  string
 }
 
 func (v consoleView) Allow(permission string) bool { return v.Perms.Has(permission) }
@@ -77,6 +79,7 @@ func (s *Server) consoleNav() []navEntry {
 		{Key: "policies", Href: "/console/policies", Label: "策略"},
 		{Key: "archive", Href: "/console/archive", Label: "归档"},
 		{Key: "clients", Href: "/console/clients", Label: "客户端"},
+		{Key: "saml", Href: "/console/saml", Label: "SAML 应用"},
 		{Key: "branding", Href: "/console/branding", Label: "品牌"},
 		{Key: "matrix", Href: "/console/matrix", Label: "Matrix"},
 		{Key: "installation", Href: "/console/settings", Label: "安装配置"},
@@ -104,6 +107,7 @@ func (s *Server) newConsoleView(ctx context.Context, title, active string) conso
 		"policies":     "policy.e2ee.read",
 		"archive":      "archive.legal_hold.manage",
 		"clients":      "oidc.client.manage",
+		"saml":         "saml.sp.read",
 		"branding":     "deployment.settings.read",
 		"matrix":       "deployment.settings.read",
 		"installation": "deployment.settings.read",
@@ -175,7 +179,8 @@ func (s *Server) consoleSession(next http.Handler) http.Handler {
 		}
 		if !permissions.Has("identity.user.read") && !permissions.Has("platform.tenant.manage") &&
 			!permissions.Has("identity.role.read") && !permissions.Has("archive.legal_hold.manage") &&
-			!permissions.Has("platform.identity.read") && !permissions.Has("deployment.settings.read") {
+			!permissions.Has("platform.identity.read") && !permissions.Has("deployment.settings.read") &&
+			!permissions.Has("saml.sp.read") && !permissions.Has("saml.sp.manage") {
 			localizer := i18n.FromContext(r.Context())
 			s.renderConsole(w, http.StatusForbidden, "console_message", consoleView{
 				Locale: localizer.Locale(), Title: localizer.T("没有控制台权限"),
@@ -201,10 +206,67 @@ func (s *Server) consoleMutationsAllowed(ctx context.Context, state *consoleCont
 	return mfaPolicySatisfied(decision, state.Session.AMR)
 }
 
+// safeSAMLLoginReturnTo only accepts a local SAML endpoint as the post-login
+// destination. This keeps the interactive login from becoming an open redirect.
+func safeSAMLLoginReturnTo(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Scheme != "" || parsed.Host != "" || parsed.User != nil {
+		return ""
+	}
+	if !strings.HasPrefix(parsed.Path, "/saml/") {
+		return ""
+	}
+	for _, char := range raw {
+		if char < 0x20 || char == 0x7f {
+			return ""
+		}
+	}
+	return parsed.RequestURI()
+}
+
+// samlReturnToTenant extracts the tenant slug of a /saml/<slug>/... URL.
+func samlReturnToTenant(raw string) string {
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	parts := strings.Split(strings.TrimPrefix(parsed.Path, "/"), "/")
+	if len(parts) < 2 || parts[0] != "saml" {
+		return ""
+	}
+	return parts[1]
+}
+
 func (s *Server) consoleLoginPage(w http.ResponseWriter, r *http.Request) {
+	returnTo := safeSAMLLoginReturnTo(r.URL.Query().Get("return_to"))
+	tenantSlug := strings.TrimSpace(r.URL.Query().Get("tenant"))
 	if session, err := s.currentSession(r); err == nil && session != nil {
-		http.Redirect(w, r, "/console/", http.StatusFound)
-		return
+		// A session belonging to another tenant must not bounce back to the
+		// SAML endpoint: that would loop through this page forever.
+		sameTenant := true
+		if returnTo != "" {
+			slug := tenantSlug
+			if slug == "" {
+				slug = samlReturnToTenant(returnTo)
+			}
+			if tenant, lookupErr := s.st.TenantBySlug(r.Context(), slug); lookupErr == nil {
+				sameTenant = tenant.ID == session.TenantID
+			} else {
+				sameTenant = false
+			}
+		}
+		if returnTo != "" && sameTenant {
+			http.Redirect(w, r, returnTo, http.StatusFound)
+			return
+		}
+		if returnTo == "" {
+			http.Redirect(w, r, "/console/", http.StatusFound)
+			return
+		}
 	}
 	nonce := randomNonce()
 	http.SetCookie(w, &http.Cookie{
@@ -212,8 +274,8 @@ func (s *Server) consoleLoginPage(w http.ResponseWriter, r *http.Request) {
 		HttpOnly: true, Secure: !s.cfg.InsecureHTTP, SameSite: http.SameSiteStrictMode, MaxAge: 600,
 	})
 	s.renderConsoleLogin(w, r, http.StatusOK, consoleView{
-		Title: "管理控制台登录", LoginCSRF: s.signedValue(nonce), Tenant: nil,
-	}, "")
+		Title: "管理控制台登录", LoginCSRF: s.signedValue(nonce), Tenant: nil, ReturnTo: returnTo,
+	}, tenantSlug)
 }
 
 func randomNonce() string {
@@ -256,9 +318,11 @@ func (s *Server) consoleLoginSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tenantSlug := strings.TrimSpace(r.PostFormValue("tenant_slug"))
+	returnTo := safeSAMLLoginReturnTo(r.PostFormValue("return_to"))
 	if !s.verifyLoginNonce(r, r.PostFormValue("csrf")) {
 		s.renderConsoleLogin(w, r, http.StatusForbidden, consoleView{
 			Title: "管理控制台登录", Error: "页面已过期，请重新打开登录页。", LoginCSRF: s.signedValue(randomNonce()),
+			ReturnTo: returnTo,
 		}, tenantSlug)
 		return
 	}
@@ -272,7 +336,7 @@ func (s *Server) consoleLoginSubmit(w http.ResponseWriter, r *http.Request) {
 	}
 	password := r.PostFormValue("password")
 	otp := strings.TrimSpace(r.PostFormValue("otp"))
-	view := consoleView{Title: "管理控制台登录", LoginCSRF: s.signedValue(randomNonce())}
+	view := consoleView{Title: "管理控制台登录", LoginCSRF: s.signedValue(randomNonce()), ReturnTo: returnTo}
 	tenant, err := s.st.TenantBySlug(ctx, tenantSlug)
 	if err != nil {
 		view.Error = "租户标识或账号不正确"
@@ -403,7 +467,11 @@ func (s *Server) consoleLoginSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.setSessionCookie(w, session, s.cfg.Session.IdleTTL)
-	http.Redirect(w, r, "/console/", http.StatusFound)
+	target := "/console/"
+	if returnTo != "" && strings.HasPrefix(returnTo, "/saml/"+url.PathEscape(tenant.Slug)+"/") {
+		target = returnTo
+	}
+	http.Redirect(w, r, target, http.StatusFound)
 }
 
 func (s *Server) consoleRecordFailure(ctx context.Context, r *http.Request, tenantID uuid.UUID, username string, userID uuid.UUID) {

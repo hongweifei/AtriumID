@@ -18,6 +18,7 @@
     {{if .Error}}<div class="alert">{{T .Error}}</div>{{end}}
     <form method="post" action="/console/login">
       <input type="hidden" name="csrf" value="{{.LoginCSRF}}">
+      <input type="hidden" name="return_to" value="{{.ReturnTo}}">
       <label class="field"><span>{{T "租户"}}</span>
         {{if .Tenants}}<select id="tenant_slug" name="tenant_slug" required autofocus>{{range .Tenants}}<option value="{{.Slug}}" {{if eq .Slug $.TenantSlug}}selected{{end}}>{{.Name}} · {{.Slug}}</option>{{end}}</select>
         {{else}}<input id="tenant_slug" name="tenant_slug" required autofocus autocomplete="organization" placeholder="{{T "租户标识"}}">{{end}}

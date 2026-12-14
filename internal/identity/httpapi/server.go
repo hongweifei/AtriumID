@@ -27,6 +27,7 @@ import (
 	"github.com/atrium-platform/atrium/internal/identity/detect"
 	"github.com/atrium-platform/atrium/internal/identity/oidc"
 	"github.com/atrium-platform/atrium/internal/identity/ratelimit"
+	"github.com/atrium-platform/atrium/internal/identity/samlidp"
 	"github.com/atrium-platform/atrium/internal/identity/store"
 	"github.com/atrium-platform/atrium/internal/identity/upstream"
 	"github.com/atrium-platform/atrium/internal/platform"
@@ -40,27 +41,30 @@ import (
 
 // Server carries every dependency of the HTTP surface.
 type Server struct {
-	cfg       *config.Config
-	log       *slog.Logger
-	st        *store.Store
-	issuer    *oidc.Issuer
-	fields    *crypto.FieldCipher
-	totp      auth.TOTPEngine
-	webauthn  *auth.WebAuthnService
-	detect    *detect.Service
-	cookieKey []byte
-	dummyHash string
-	breach    auth.BreachChecker
-	now       func() time.Time
-	restart   chan struct{}
-	console   *consoleui.Renderer
-	mailer    *mail.Client
-	matrix    matrixManager
-	upstreams map[string]upstream.Provider
-	i18n      i18n.Handler
-	limiter   *ratelimit.Limiter
-	metrics   *requestMetrics
-	settings  *settings.Service
+	cfg         *config.Config
+	log         *slog.Logger
+	st          *store.Store
+	issuer      *oidc.Issuer
+	fields      *crypto.FieldCipher
+	totp        auth.TOTPEngine
+	webauthn    *auth.WebAuthnService
+	detect      *detect.Service
+	cookieKey   []byte
+	dummyHash   string
+	breach      auth.BreachChecker
+	now         func() time.Time
+	restart     chan struct{}
+	console     *consoleui.Renderer
+	mailer      *mail.Client
+	matrix      matrixManager
+	upstreams   map[string]upstream.Provider
+	i18n        i18n.Handler
+	limiter     *ratelimit.Limiter
+	metrics     *requestMetrics
+	settings    *settings.Service
+	samlSigning *samlidp.SigningMaterial
+	samlReplay  *samlidp.MemoryReplayCache
+	samlPending samlPendingStore
 }
 
 // New assembles the server, failing on any invalid configuration.
@@ -137,28 +141,34 @@ func New(cfg *config.Config, log *slog.Logger, st *store.Store) (*Server, error)
 		}
 		manager = controlPlane
 	}
+	samlSigning, err := loadSAMLSigningMaterial(cfg, log)
+	if err != nil {
+		return nil, err
+	}
 	srv := &Server{
-		cfg:       cfg,
-		log:       log,
-		st:        st,
-		issuer:    issuer,
-		fields:    fields,
-		totp:      auth.TOTPEngine{Issuer: cfg.Issuer.Host, Skew: 1},
-		webauthn:  webauthnService,
-		detect:    detector,
-		cookieKey: cookieDigest[:],
-		dummyHash: dummyHash,
-		breach:    auth.NewHIBPClient(8 * time.Second),
-		now:       time.Now,
-		restart:   make(chan struct{}, 1),
-		console:   consoleRenderer,
-		mailer:    mailer,
-		matrix:    manager,
-		upstreams: upstreams,
-		i18n:      i18n.Handler{Bundle: bundle, Default: cfg.DefaultLocale, CookieName: i18n.CookieName},
-		limiter:   ratelimit.New(st),
-		metrics:   newRequestMetrics(),
-		settings:  settings.New(st),
+		cfg:         cfg,
+		log:         log,
+		st:          st,
+		issuer:      issuer,
+		fields:      fields,
+		totp:        auth.TOTPEngine{Issuer: cfg.Issuer.Host, Skew: 1},
+		webauthn:    webauthnService,
+		detect:      detector,
+		cookieKey:   cookieDigest[:],
+		dummyHash:   dummyHash,
+		breach:      auth.NewHIBPClient(8 * time.Second),
+		now:         time.Now,
+		restart:     make(chan struct{}, 1),
+		console:     consoleRenderer,
+		mailer:      mailer,
+		matrix:      manager,
+		upstreams:   upstreams,
+		i18n:        i18n.Handler{Bundle: bundle, Default: cfg.DefaultLocale, CookieName: i18n.CookieName},
+		limiter:     ratelimit.New(st),
+		metrics:     newRequestMetrics(),
+		settings:    settings.New(st),
+		samlSigning: samlSigning,
+		samlReplay:  samlidp.NewMemoryReplayCache(),
 	}
 	srv.i18n.Preferences = srv.localePreferences
 	return srv, nil
@@ -209,6 +219,12 @@ func (s *Server) Handler() http.Handler {
 	r.Post("/reset-password", s.resetSubmit)
 	r.Get("/consent", s.consentPage)
 	r.Post("/consent", s.consentSubmit)
+
+	r.Get("/saml/{tenantSlug}/metadata", s.samlMetadata)
+	r.Get("/saml/{tenantSlug}/sso", s.samlSSO)
+	r.Post("/saml/{tenantSlug}/sso", s.samlSSO)
+	r.Get("/saml/{tenantSlug}/slo", s.samlSLO)
+	r.Post("/saml/{tenantSlug}/slo", s.samlSLO)
 
 	r.Handle("/console/assets/*", s.console.Assets())
 
@@ -292,6 +308,11 @@ func (s *Server) Handler() http.Handler {
 			pr.Post("/settings/rollback", s.installationRollback)
 			pr.Get("/config", s.consoleConfig)
 			pr.Post("/config", s.consoleConfigSave)
+			pr.Get("/saml", s.consoleSAML)
+			pr.Post("/saml", s.consoleCreateSAMLProvider)
+			pr.Get("/saml/{spID}", s.consoleSAMLProvider)
+			pr.Post("/saml/{spID}/update", s.consoleUpdateSAMLProvider)
+			pr.Post("/saml/{spID}/delete", s.consoleDeleteSAMLProvider)
 		})
 	})
 
@@ -381,6 +402,39 @@ func (s *Server) Handler() http.Handler {
 		r.Post("/recovery-request", s.selfServiceRecoveryRequest)
 	})
 	return r
+}
+
+// loadSAMLSigningMaterial resolves the IdP signing key. The TLS key pair is the
+// default; ATRIUM_SAML_CERT_FILE and ATRIUM_SAML_KEY_FILE override it. With
+// ATRIUM_SAML_ENABLED=true an unusable pair is a startup error.
+func loadSAMLSigningMaterial(cfg *config.Config, log *slog.Logger) (*samlidp.SigningMaterial, error) {
+	if cfg == nil || !cfg.SAMLEnabled {
+		return nil, nil
+	}
+	certFile, keyFile := cfg.SAMLCertFile, cfg.SAMLKeyFile
+	if (certFile == "") != (keyFile == "") {
+		return nil, errors.New("server: ATRIUM_SAML_CERT_FILE 与 ATRIUM_SAML_KEY_FILE 必须同时设置")
+	}
+	if certFile == "" && keyFile == "" {
+		certFile, keyFile = cfg.TLSCertFile, cfg.TLSKeyFile
+	}
+	if certFile == "" || keyFile == "" {
+		if cfg.SAMLExplicit {
+			return nil, errors.New("server: SAML 已启用但没有可用的证书或私钥")
+		}
+		log.Warn("SAML identity provider disabled: no signing certificate is configured")
+		return nil, nil
+	}
+	material, err := samlidp.LoadSigningMaterial(certFile, keyFile)
+	if err != nil {
+		if cfg.SAMLExplicit {
+			return nil, fmt.Errorf("server: SAML 签名材料：%w", err)
+		}
+		log.Warn("SAML identity provider disabled: signing material is unusable", "error", err)
+		return nil, nil
+	}
+	log.Info("SAML identity provider enabled", "certificate", certFile)
+	return material, nil
 }
 
 func (s *Server) cors(next http.Handler) http.Handler {

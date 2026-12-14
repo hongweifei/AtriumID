@@ -27,6 +27,10 @@ type Config struct {
 	TLSCertFile             string
 	TLSKeyFile              string
 	InsecureHTTP            bool
+	SAMLEnabled             bool
+	SAMLExplicit            bool
+	SAMLCertFile            string
+	SAMLKeyFile             string
 	SigningKeyDir           string
 	SigningKeyFile          string
 	ActiveSigningKid        string
@@ -464,6 +468,18 @@ func Load() (*Config, error) {
 	if cfg.InsecureHTTP, err = envBool("ATRIUM_INSECURE_HTTP", false); err != nil {
 		return nil, err
 	}
+	// SAML is on by default when a usable key pair exists. ATRIUM_SAML_ENABLED=true
+	// makes a missing key a startup error instead of a warning that disables SAML.
+	if raw := env("ATRIUM_SAML_ENABLED"); raw != "" {
+		if cfg.SAMLEnabled, err = strconv.ParseBool(raw); err != nil {
+			return nil, fmt.Errorf("config: ATRIUM_SAML_ENABLED: %w", err)
+		}
+		cfg.SAMLExplicit = true
+	} else {
+		cfg.SAMLEnabled = true
+	}
+	cfg.SAMLCertFile = env("ATRIUM_SAML_CERT_FILE")
+	cfg.SAMLKeyFile = env("ATRIUM_SAML_KEY_FILE")
 	if !cfg.InsecureHTTP {
 		if cfg.TLSCertFile, err = mustEnv("ATRIUM_TLS_CERT_FILE"); err != nil {
 			return nil, err

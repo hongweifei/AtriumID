@@ -2,7 +2,7 @@
 
 本文面向接入 Atrium 账号服务的后端服务、单页应用与移动应用负责人。Atrium 提供标准 OIDC 授权码流程、PKCE、刷新令牌轮换、RP 主动登出、后通道登出、动态客户端注册（RFC 7591）和客户端级应用角色。
 
-> 本文只描述 OIDC 接入。SAML 不在当前版本范围内。
+> 本文只描述 OIDC 接入。SAML 2.0 接入见 [`docs/saml-integration.md`](saml-integration.md)。
 
 ## 1. 发现与端点
 

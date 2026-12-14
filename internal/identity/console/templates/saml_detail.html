@@ -1,0 +1,70 @@
+{{define "console_saml_detail"}}{{template "console_start" .}}
+{{with .Editing}}
+<div class="page-head">
+  <div>
+    <h1>{{if .DisplayName}}{{.DisplayName}}{{else}}{{.EntityID}}{{end}}</h1>
+    <p><code>{{.EntityID}}</code> · {{T "创建于"}} {{timefmt .CreatedAt}}</p>
+  </div>
+  <div class="actions">
+    <a class="btn secondary" href="/console/saml">{{T "返回列表"}}</a>
+    {{if .Enabled}}<span class="badge success">{{T "启用"}}</span>{{else}}<span class="badge neutral">{{T "停用"}}</span>{{end}}
+  </div>
+</div>
+
+<div class="split">
+  <div>
+    <section class="panel">
+      <div class="panel-head"><h2>{{T "应用配置"}}</h2><span class="muted">{{T "只向登记的 ACS 发送断言"}}</span></div>
+      <div class="panel-body">
+        <form method="post" action="/console/saml/{{.ID}}/update">
+          <input type="hidden" name="csrf" value="{{$.CSRF}}">
+          <div class="grid">
+            <label class="field"><span>{{T "Entity ID"}}</span><input name="entity_id" value="{{.EntityID}}" required autocomplete="off"></label>
+            <label class="field"><span>{{T "名称"}}</span><input name="display_name" value="{{.DisplayName}}" autocomplete="off"></label>
+          </div>
+          <div class="grid">
+            <label class="field"><span>{{T "ACS 地址（HTTP-POST）"}}</span><input name="acs_url" type="url" value="{{.ACSURL}}" required autocomplete="off"></label>
+            <label class="field"><span>{{T "SLO 地址"}}</span><input name="slo_url" type="url" value="{{.SLOURL}}" autocomplete="off"></label>
+          </div>
+          <div class="grid">
+            <label class="field"><span>{{T "NameID 格式"}}</span><select name="name_id_format">
+              <option value="persistent" {{if eq .NameIDFormat "persistent"}}selected{{end}}>{{T "持久标识（账号 UUID）"}}</option>
+              <option value="email" {{if eq .NameIDFormat "email"}}selected{{end}}>{{T "邮箱"}}</option>
+              <option value="username" {{if eq .NameIDFormat "username"}}selected{{end}}>{{T "用户名"}}</option>
+            </select></label>
+            <label class="field"><span>{{T "状态"}}</span><select name="enabled"><option value="true" {{if .Enabled}}selected{{end}}>{{T "启用"}}</option><option value="false" {{if not .Enabled}}selected{{end}}>{{T "停用"}}</option></select></label>
+          </div>
+          <label class="field"><span>{{T "SP 签名证书 PEM（配置后强制校验 AuthnRequest 签名）"}}</span><textarea name="sp_certificate_pem" class="mono">{{.SPCertificatePEM}}</textarea></label>
+          <label class="field"><span>{{T "属性映射 JSON"}}</span><textarea name="attribute_mapping" class="mono">{{$.MappingJSON}}</textarea></label>
+          <button class="btn primary" type="submit">{{T "保存配置"}}</button>
+        </form>
+      </div>
+    </section>
+  </div>
+  <aside>
+    <section class="panel">
+      <div class="panel-head"><h2>{{T "接入信息"}}</h2></div>
+      <div class="panel-body">
+        <dl class="dl">
+          <dt>{{T "IdP 元数据"}}</dt><dd>{{if $.MetadataURL}}<code id="samlMetadataURL">{{$.MetadataURL}}</code> <button class="btn small secondary" type="button" data-copy="#samlMetadataURL">{{T "复制"}}</button>{{else}}—{{end}}</dd>
+          <dt>{{T "SP Entity ID"}}</dt><dd><code>{{.EntityID}}</code></dd>
+          <dt>{{T "登录接收方"}}</dt><dd class="mono">{{.ACSURL}}</dd>
+          <dt>{{T "登出接收方"}}</dt><dd class="mono">{{if .SLOURL}}{{.SLOURL}}{{else}}—{{end}}</dd>
+          <dt>{{T "签名校验"}}</dt><dd>{{if .SPCertificatePEM}}<span class="badge success">{{T "强制签名"}}</span>{{else}}<span class="badge warning">{{T "未配置 SP 证书"}}</span>{{end}}</dd>
+        </dl>
+      </div>
+    </section>
+    {{if $.SigningCert}}
+    <section class="panel">
+      <div class="panel-head"><h2>{{T "IdP 签名证书"}}</h2></div>
+      <div class="panel-body">
+        <pre id="samlSigningCert">{{$.SigningCert}}</pre>
+        <button class="btn small secondary" type="button" data-copy="#samlSigningCert">{{T "复制证书"}}</button>
+        <p class="muted mt-sm">{{T "服务提供方必须用该证书验证断言与元数据的签名。"}}</p>
+      </div>
+    </section>
+    {{end}}
+  </aside>
+</div>
+{{end}}
+{{template "console_end" .}}{{end}}

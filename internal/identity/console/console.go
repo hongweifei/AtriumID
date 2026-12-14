@@ -331,6 +331,7 @@ func navIcon(key string) template.HTML {
 		"policies":     `<path d="M12 3l8 3v6c0 5-3.4 8.2-8 10-4.6-1.8-8-5-8-10V6z"/><path d="M9 12l2 2 4-4"/>`,
 		"archive":      `<path d="M4 5h16v14H4z"/><path d="M4 9h16M8 9v10M14 13l2 2-2 2"/>`,
 		"clients":      `<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 9h8M8 13h5"/>`,
+		"saml":         `<path d="M12 3l7 3v6c0 4.4-3 7.2-7 9-4-1.8-7-4.6-7-9V6z"/><path d="M9 9l6 7M15 9l-6 7"/>`,
 		"installation": `<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/>`,
 		"spaces":       `<path d="M4 5h16v14H4z"/><path d="M4 9h16M9 9v10"/>`,
 		"audit":        `<path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5M9 12h6M9 16h6"/>`,

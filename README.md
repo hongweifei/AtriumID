@@ -148,3 +148,4 @@ curl -sS -X POST https://id.example.com/admin/v1/clients \
 - `docs/architecture.md`：部署拓扑、认证时序、同步链路、数据模型
 - `docs/operations.md`：密钥轮换、时钟、降级策略、数据保留
 - `docs/scim.md`：SCIM 2.0 租户预配、令牌管理与字段映射
+- `docs/saml-integration.md`：SAML 2.0 IdP 元数据、SP 登记、NameID/属性与安全边界
