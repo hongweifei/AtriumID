@@ -1,6 +1,8 @@
 -- Platform identity is the durable person directory that correlates the same human
--- across tenant-scoped accounts. Tenant accounts remain the authentication principal;
--- passwords, MFA factors and sessions stay owned by each tenant account.
+-- across tenant-scoped accounts. Every linked tenant account authenticates against one
+-- credential owner account: the owner holds the password, MFA factors, recovery codes
+-- and lockout state, while roles, status, sessions and audit identity remain
+-- tenant-scoped on each linked account.
 
 CREATE TABLE platform_identity (
     id uuid PRIMARY KEY,
@@ -8,6 +10,8 @@ CREATE TABLE platform_identity (
     display_name text NOT NULL,
     status text NOT NULL CHECK (status IN ('active', 'suspended', 'merged')),
     merged_into uuid,
+    -- Shared credential owner: linked accounts authenticate against this account's
+    -- password, MFA factors, recovery codes and lockout state. NULL before resolution.
     credential_user_id uuid REFERENCES app_user (id),
     created_at timestamptz NOT NULL,
     updated_at timestamptz NOT NULL,

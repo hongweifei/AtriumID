@@ -7,8 +7,10 @@ info:
     Platform-admin contract for the global `platform_identity` directory and its
     tenant-scoped account memberships.
 
-    A platform identity represents one person across tenants. Tenant accounts
-    keep their own credentials, MFA state and roles. Directory `status` controls
+    A platform identity represents one person across tenants. Linked tenant accounts
+    authenticate against one credential owner: passwords, MFA factors, recovery codes
+    and lockout state are shared, while roles, account status, sessions and audit
+    identity stay tenant-scoped. Directory `status` controls
     authentication: suspending an identity revokes the sessions and refresh
     tokens of every linked account in the same transaction, blocks new token
     issuance, and makes existing access tokens fail introspection and `/userinfo`,
@@ -267,8 +269,9 @@ paths:
       operationId: removeIdentityMembership
       summary: Unlink a tenant account from an identity
       description: |
-        Removes only the directory link. The tenant account, its credentials,
-        MFA state, and sessions are not modified.
+        Removes only the directory link. The tenant account, its roles, status and
+        sessions are not modified; shared credentials and MFA state are neither copied
+        nor deleted, and an unlinked credential owner is replaced by the next active link.
       x-required-permission: platform.identity.manage
       parameters:
         - $ref: '#/components/parameters/IdentityID'
@@ -295,7 +298,7 @@ paths:
       description: |
         Suspension revokes every live session and refresh token of the linked
         tenant accounts in the same transaction and prevents new token issuance.
-        It does not delete tenant credentials, change tenant account status or
+        It does not delete shared credentials, change tenant account status or
         revoke MFA enrollment. Reactivation restores issuance but never the
         revoked sessions: users must authenticate again. A merged identity
         cannot be reactivated.
@@ -551,8 +554,10 @@ components:
     IdentityMembership:
       type: object
       description: |
-        A tenant-scoped account linked to a platform identity. Credentials, MFA,
-        roles, and sessions remain owned by the tenant account.
+        A tenant-scoped account linked to a platform identity. It authenticates
+        against the identity's credential owner for passwords, MFA factors, recovery
+        codes and lockout state; roles, account status, sessions and audit identity
+        remain owned by the tenant account.
       required:
         - tenant_id
         - tenant_slug

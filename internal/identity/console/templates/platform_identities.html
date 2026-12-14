@@ -1,6 +1,6 @@
 {{define "console_platform_identities"}}{{template "console_start" .}}
 <div class="page-head">
-  <div><h1>{{T "平台身份"}}</h1><p>{{T "跨租户人员目录：一个自然人可关联多个租户账号，账号凭证仍由各租户独立管理。"}}</p></div>
+  <div><h1>{{T "平台身份"}}</h1><p>{{T "跨租户人员目录：一个自然人可关联多个租户账号，关联账号共用一个凭据主账号。"}}</p></div>
   <div class="actions"><a class="btn secondary" href="{{.ExportHref}}">{{T "导出 CSV"}}</a></div>
 </div>
 <form class="toolbar" method="get" action="/console/platform/identities">

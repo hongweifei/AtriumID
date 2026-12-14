@@ -215,7 +215,7 @@ related option types are exported from the package root.
 ## Limitations
 
 - Directory suspension revokes the linked accounts' sessions and refresh tokens
-  and blocks new issuance; it does not delete tenant credentials or MFA, and
+  and blocks new issuance; it does not delete shared credentials or MFA, and
   reactivation does not restore revoked sessions. Existing access tokens fail
   server-side checks even though their JWT lifetime is unchanged.
 - The platform API contract, OpenAPI document, SDK and Go implementation are maintained in this repository; endpoint or shape changes must update all four and the integration tests together.
