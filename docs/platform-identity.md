@@ -4,7 +4,7 @@
 
 > **契约状态**
 >
-> 本契约已与 `main` 上的 Go 实现和 PostgreSQL/HTTP 集成测试对齐（迁移 `0020_platform_identity.sql`、`0021_platform_enforcement.sql`、`0026_platform_credentials.sql` 与 `0027_platform_credential_repair.sql`、`/platform/v1`、令牌与 `/userinfo` 的 `platform_id`）。修改字段、状态码、合并语义或 claim 时必须同步本契约、OpenAPI、SDK 与集成测试，不能由客户端静默兼容两套行为。
+> 本契约已与 `main` 上的 Go 实现和 PostgreSQL/HTTP 集成测试对齐（迁移 `0020_platform_identity.sql`、`0021_platform_enforcement.sql`、`/platform/v1`、令牌与 `/userinfo` 的 `platform_id`）。修改字段、状态码、合并语义或 claim 时必须同步本契约、OpenAPI、SDK 与集成测试，不能由客户端静默兼容两套行为。
 
 ## 1. 目标与边界
 
@@ -105,7 +105,7 @@ erDiagram
 ### 2.3 凭据主账号
 
 - 一个 `platform_identity` 最多记录一个 `credential_user_id`，它必须是**该身份下的 active 关联账号**；跨身份账号永远不能被设为主账号。
-- 迁移 `0026_platform_credentials.sql` 为既有身份回填最早的 active 关联账号（按 `linked_at`、`user_id` 确定性排序）；`0027_platform_credential_repair.sql` 再把空 `password_hash` 的主账号修复为最早的、具有可用本地口令的 active 关联账号，没有则清空。
+- `credential_user_id` 是 `platform_identity` 表内的可空列，外键指向 `app_user(id)`；身份建立或成员变化时由运行时按上述顺序解析并写入。
 - 选择顺序优先“有可用本地口令的 active 关联账号”（同组内按 `linked_at`、`user_id` 最早），只有所有 active 关联账号都没有口令时才回退到无口令账号。无口令主账号仍可承载 TOTP/WebAuthn 等因子，但口令登录会明确失败，直到管理员设置口令。
 - 新账号加入目录、显式关联或合并后，若主账号为空则选最早的 active 关联账号；已有健康主账号不会被覆盖。
 - 解除关联或停用/归档当前主账号时，自动改选最早的 active 关联账号；没有则清空。重新激活某个关联账号后，登录解析会重新选择它，无需人工回填。

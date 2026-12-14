@@ -112,7 +112,7 @@ ATRIUM_SECRETS_COMMAND='aws secretsmanager get-secret-value --secret-id atrium/p
 
 - 登录、自助注册、找回密码、令牌、内省与撤销接口按来源地址、账号或客户端施加固定窗口速率限制，计数保存在 PostgreSQL 的 `request_rate_limit` 表中，窗口由 `ATRIUM_RATE_LIMIT_WINDOW` 配置，各接口上限见 `.env.example` 的 `ATRIUM_RATE_LIMIT_*`。超限返回 429 与 `Retry-After`；限流存储不可达时请求直接返回 503，不会放行。健康检查与内嵌静态资源不参与限流。
 - 设置 `ATRIUM_PASSWORD_MAX_AGE` 后，超过该期限的本地口令在登录时先完成口令校验，随后被拒绝并提示通过找回密码重置；通行密钥与第三方登录不受口令年龄限制。`ATRIUM_PASSWORD_MAX_AGE=0` 关闭过期检查。
-- 同一平台身份的关联账号共用一个凭据主账号（`platform_identity.credential_user_id`）：口令、密码历史、TOTP、WebAuthn、恢复码与锁定状态都以主账号为准，但会话、角色、权限与账号状态仍属于本次登录的目标租户账号。主账号选择优先有可用本地口令的 active 关联账号；只有全部关联账号都没有口令时才回退到无口令账号，此时口令登录会失败，直到管理员设置口令（迁移 `0027_platform_credential_repair.sql` 修复旧的空口令主账号）。自助修改密码或重置密码会撤销该身份下所有关联账号的旧会话与刷新令牌；停用/归档主账号会自动迁移到最早的、有口令的 active 关联账号（其次才是无口令账号）。
+- 同一平台身份的关联账号共用一个凭据主账号（`platform_identity.credential_user_id`）：口令、密码历史、TOTP、WebAuthn、恢复码与锁定状态都以主账号为准，但会话、角色、权限与账号状态仍属于本次登录的目标租户账号。主账号选择优先有可用本地口令的 active 关联账号；只有全部关联账号都没有口令时才回退到无口令账号，此时口令登录会失败，直到管理员设置口令。自助修改密码或重置密码会撤销该身份下所有关联账号的旧会话与刷新令牌；停用/归档主账号会自动迁移到最早的、有口令的 active 关联账号（其次才是无口令账号）。
 - 管理员为任一关联账号设置新口令使用 `POST /admin/v1/users/{userID}/password`，请求体为 `{"password":"..."}`，需要 `identity.user.modify`（服务凭据可操作任意租户）。服务端只更新该身份的凭据主账号，撤销所有关联账号的会话与刷新令牌，并在审计 `identity.password.admin_reset` 中同时记录目标账号与 `credential_user_id`；不会写入目标租户账号自己的哈希。
 - 通行密钥只有在断言完成用户验证（UV，AMR 含 `mfa`）时才满足租户的多因素策略；未经 UV 的断言仍可登录，但不能通过需要 MFA 的授权或控制台写入检查。通行密钥登录同样记录设备与地理位置观测，并参与 `new_device`、`geo_anomaly` 触发。WebAuthn user handle 固定为凭据主账号，因此在关联账号（包括其他租户）登录时仍能验证既有注册；会话随后属于目标租户账号。
 - GitHub、QQ、微信与通用 OIDC 的外部账号绑定以 `(tenant_id, provider, subject)` 为键。同一外部身份在不同租户中分别解析、分别绑定，不会把一个租户的账号带入另一个租户；已验证邮箱的合并同样只在当前登录请求所属租户内查找。

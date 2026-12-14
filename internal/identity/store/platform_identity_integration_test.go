@@ -5,17 +5,13 @@ package store_test
 import (
 	"context"
 	"errors"
-	"io/fs"
-	"os"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 
 	"github.com/atrium-platform/atrium/internal/identity/store"
-	"github.com/atrium-platform/atrium/migrations"
 )
 
 func createPlatformTestUser(t *testing.T, st *store.Store, tenantID uuid.UUID, email string, at time.Time) *store.User {
@@ -800,12 +796,13 @@ func TestPlatformCredentialOwnerPrefersPasswordCapableAccount(t *testing.T) {
 		t.Fatalf("owner = %+v, %v; want password-capable account %s", owner, err, capable.ID)
 	}
 
-	// Simulate the pre-repair state: an explicit passwordless owner must be repaired.
+	// An explicit passwordless owner is replaced at runtime when another active linked
+	// account has a usable password.
 	if err := st.SetPlatformCredentialUser(ctx, identity.ID, oldest.ID); err != nil {
 		t.Fatalf("force passwordless owner: %v", err)
 	}
 	if owner, err = st.EnsurePlatformCredentialUser(ctx, identity.ID); err != nil || owner.ID != capable.ID {
-		t.Fatalf("ensure did not repair passwordless owner: %+v, %v", owner, err)
+		t.Fatalf("ensure did not select password-capable owner: %+v, %v", owner, err)
 	}
 
 	// Without any password-capable account, the oldest active account still owns the
@@ -821,67 +818,5 @@ func TestPlatformCredentialOwnerPrefersPasswordCapableAccount(t *testing.T) {
 	}
 	if _, err := st.PlatformCredentialUser(ctx, identity.ID); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("disabled passwordless owner not cleared: %v", err)
-	}
-}
-
-func applyPlatformCredentialRepair(t *testing.T) {
-	t.Helper()
-	dsn := os.Getenv("ATRIUM_TEST_DATABASE_URL")
-	ctx := context.Background()
-	conn, err := pgx.Connect(ctx, dsn)
-	if err != nil {
-		t.Fatalf("connect repair database: %v", err)
-	}
-	defer conn.Close(ctx)
-	body, err := fs.ReadFile(migrations.FS, "0027_platform_credential_repair.sql")
-	if err != nil {
-		t.Fatalf("read repair migration: %v", err)
-	}
-	if _, err := conn.PgConn().Exec(ctx, string(body)).ReadAll(); err != nil {
-		t.Fatalf("apply repair migration: %v", err)
-	}
-}
-
-func TestPlatformCredentialRepairMigration(t *testing.T) {
-	st := openStore(t)
-	st.SetEmailLinkPolicy(store.EmailLinkAll)
-	ctx := context.Background()
-	now := time.Now().UTC().Truncate(time.Microsecond)
-	newTenant := func(label string) *store.Tenant {
-		tenant := &store.Tenant{ID: uuid.New(), Slug: label + "-" + uuid.NewString()[:8], Name: "修复 " + label, Status: "active", CreatedAt: now, UpdatedAt: now}
-		if err := st.CreateTenant(ctx, tenant); err != nil {
-			t.Fatalf("tenant: %v", err)
-		}
-		return tenant
-	}
-	tenantA, tenantB, tenantC := newTenant("a"), newTenant("b"), newTenant("c")
-	email := "repair-" + uuid.NewString()[:8] + "@example.test"
-	passwordless := createPasswordlessPlatformTestUser(t, st, tenantA.ID, email, now)
-	capable := createPlatformTestUser(t, st, tenantB.ID, email, now.Add(time.Minute))
-	identity, err := st.PlatformIdentityByEmail(ctx, email)
-	if err != nil {
-		t.Fatalf("identity: %v", err)
-	}
-	if err := st.SetPlatformCredentialUser(ctx, identity.ID, passwordless.ID); err != nil {
-		t.Fatalf("force broken owner: %v", err)
-	}
-
-	onlyPasswordlessEmail := "repair-only-" + uuid.NewString()[:8] + "@example.test"
-	onlyPasswordless := createPasswordlessPlatformTestUser(t, st, tenantC.ID, onlyPasswordlessEmail, now)
-	onlyIdentity, err := st.PlatformIdentityByEmail(ctx, onlyPasswordlessEmail)
-	if err != nil {
-		t.Fatalf("only identity: %v", err)
-	}
-	if owner, err := st.PlatformCredentialUser(ctx, onlyIdentity.ID); err != nil || owner.ID != onlyPasswordless.ID {
-		t.Fatalf("only passwordless owner = %+v, %v", owner, err)
-	}
-
-	applyPlatformCredentialRepair(t)
-
-	if owner, err := st.PlatformCredentialUser(ctx, identity.ID); err != nil || owner.ID != capable.ID {
-		t.Fatalf("repair did not select password-capable owner: %+v, %v", owner, err)
-	}
-	if _, err := st.PlatformCredentialUser(ctx, onlyIdentity.ID); !errors.Is(err, store.ErrNotFound) {
-		t.Fatalf("repair did not clear a passwordless-only identity: %v", err)
 	}
 }

@@ -8,6 +8,7 @@ CREATE TABLE platform_identity (
     display_name text NOT NULL,
     status text NOT NULL CHECK (status IN ('active', 'suspended', 'merged')),
     merged_into uuid,
+    credential_user_id uuid REFERENCES app_user (id),
     created_at timestamptz NOT NULL,
     updated_at timestamptz NOT NULL,
     CONSTRAINT platform_identity_merged_into_fk
@@ -26,6 +27,8 @@ CREATE INDEX platform_identity_email_ix
     ON platform_identity (primary_email)
     WHERE status <> 'merged' AND primary_email <> '';
 CREATE INDEX platform_identity_status_ix ON platform_identity (status);
+CREATE INDEX platform_identity_credential_user_ix
+    ON platform_identity (credential_user_id);
 
 CREATE TABLE platform_identity_member (
     platform_identity_id uuid NOT NULL REFERENCES platform_identity (id) ON DELETE CASCADE,
