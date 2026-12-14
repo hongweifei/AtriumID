@@ -203,6 +203,54 @@ func TestIDTokenAuthorizationClaimsRoundTrip(t *testing.T) {
 	assertClaimSlice(t, "permissions", claims.Permissions, []string{"audit.read", "identity.user.read"})
 }
 
+func TestAppRolesClaims(t *testing.T) {
+	issuer := testIssuer(t)
+	now := time.Now()
+	idToken, err := issuer.SignID(IDClaims{
+		Subject: "subject", Audience: "reports", Expiry: now.Add(time.Minute).Unix(), IssuedAt: now.Unix(),
+		AppRoles: []string{"billing.admin", "report.viewer"},
+	})
+	if err != nil {
+		t.Fatalf("sign id: %v", err)
+	}
+	claims, err := issuer.VerifyID(idToken, "reports")
+	if err != nil {
+		t.Fatalf("verify id: %v", err)
+	}
+	if len(claims.AppRoles) != 2 || claims.AppRoles[0] != "billing.admin" || claims.AppRoles[1] != "report.viewer" {
+		t.Fatalf("id app_roles = %v", claims.AppRoles)
+	}
+	emptyID, err := issuer.SignID(IDClaims{
+		Subject: "subject", Audience: "reports", Expiry: now.Add(time.Minute).Unix(), IssuedAt: now.Unix(),
+	})
+	if err != nil {
+		t.Fatalf("sign empty id: %v", err)
+	}
+	empty, err := issuer.VerifyID(emptyID, "reports")
+	if err != nil {
+		t.Fatalf("verify empty id: %v", err)
+	}
+	if empty.AppRoles == nil || len(empty.AppRoles) != 0 {
+		t.Fatalf("unset app_roles = %v, want empty array", empty.AppRoles)
+	}
+
+	accessToken, err := issuer.SignAccess(AccessClaims{
+		Subject: "subject", Audience: []string{"atrium"}, Expiry: now.Add(time.Minute).Unix(),
+		IssuedAt: now.Unix(), JTI: "jti", ClientID: "reports",
+		AppRoles: []string{"report.viewer"},
+	})
+	if err != nil {
+		t.Fatalf("sign access: %v", err)
+	}
+	access, err := issuer.VerifyAccess(accessToken)
+	if err != nil {
+		t.Fatalf("verify access: %v", err)
+	}
+	if len(access.AppRoles) != 1 || access.AppRoles[0] != "report.viewer" {
+		t.Fatalf("access app_roles = %v", access.AppRoles)
+	}
+}
+
 func assertClaimSlice(t *testing.T, name string, got *[]string, want []string) {
 	t.Helper()
 	if got == nil {

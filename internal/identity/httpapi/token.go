@@ -51,11 +51,16 @@ func (s *Server) authenticateClient(r *http.Request) (*store.Client, error) {
 	if secret == "" {
 		return nil, errors.New("client secret is required")
 	}
-	digest := sha256.Sum256([]byte(secret))
-	if subtle.ConstantTimeCompare(digest[:], client.SecretHash) != 1 {
+	if !clientSecretMatches(client, secret) {
 		return nil, errors.New("client authentication failed")
 	}
 	return client, nil
+}
+
+// clientSecretMatches compares a presented secret with the stored hash in constant time.
+func clientSecretMatches(client *store.Client, secret string) bool {
+	digest := sha256.Sum256([]byte(secret))
+	return subtle.ConstantTimeCompare(digest[:], client.SecretHash) == 1
 }
 
 func (s *Server) token(w http.ResponseWriter, r *http.Request) {
@@ -123,6 +128,10 @@ func (s *Server) exchangeCode(w http.ResponseWriter, r *http.Request, client *st
 			oauthError(w, http.StatusBadRequest, "invalid_grant", "PKCE 校验失败")
 			return
 		}
+	}
+	if err := s.scopeAllowed(client, request.Scopes); err != nil {
+		oauthError(w, http.StatusBadRequest, "invalid_scope", "客户端范围已变更，请重新授权")
+		return
 	}
 	user, err := s.st.UserByID(ctx, *request.UserID)
 	if err != nil || user.Status != "active" {
@@ -220,6 +229,10 @@ func (s *Server) issueTokens(ctx context.Context, user *store.User, client *stor
 	if err != nil {
 		return "", "", 0, err
 	}
+	appRoles, err := s.st.ClientRoleKeys(ctx, user.TenantID, user.ID, client.ClientID)
+	if err != nil {
+		return "", "", 0, err
+	}
 	accessExpiry := now.Add(s.cfg.Token.AccessTTL)
 	access := oidc.AccessClaims{
 		Subject:    user.ID.String(),
@@ -236,6 +249,7 @@ func (s *Server) issueTokens(ctx context.Context, user *store.User, client *stor
 		AMR:        amr,
 		ACR:        acr,
 		E2EE:       string(level),
+		AppRoles:   appRoles,
 	}
 	accessToken, err := s.issuer.SignAccess(access)
 	if err != nil {
@@ -258,6 +272,7 @@ func (s *Server) issueTokens(ctx context.Context, user *store.User, client *stor
 			SessionID:         sessionID,
 			TenantID:          user.TenantID.String(),
 			PlatformID:        identity.ID.String(),
+			AppRoles:          appRoles,
 		}
 		if s.authorizationClaimsIncluded(scopes) {
 			authorization, err := s.authorizationClaims(ctx, user.TenantID, user.ID)
@@ -325,6 +340,10 @@ func (s *Server) exchangeRefresh(w http.ResponseWriter, r *http.Request, client 
 	}
 	if record.ClientID != client.ClientID {
 		oauthError(w, http.StatusBadRequest, "invalid_grant", "刷新令牌与客户端不匹配")
+		return
+	}
+	if err := s.scopeAllowed(client, record.Scopes); err != nil {
+		oauthError(w, http.StatusBadRequest, "invalid_scope", "客户端范围已变更，请重新授权")
 		return
 	}
 	now := s.now().UTC()

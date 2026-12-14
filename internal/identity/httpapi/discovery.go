@@ -22,6 +22,7 @@ func (s *Server) discovery(w http.ResponseWriter, r *http.Request) {
 		"introspection_endpoint":                        base + "/introspect",
 		"revocation_endpoint":                           base + "/revoke",
 		"end_session_endpoint":                          base + "/logout",
+		"registration_endpoint":                         base + "/register",
 		"response_types_supported":                      []string{"code"},
 		"response_modes_supported":                      []string{"query"},
 		"grant_types_supported":                         []string{"authorization_code", "refresh_token"},
@@ -35,7 +36,7 @@ func (s *Server) discovery(w http.ResponseWriter, r *http.Request) {
 		"claims_supported": []string{
 			"iss", "sub", "aud", "exp", "iat", "auth_time", "nonce", "amr", "acr",
 			"name", "preferred_username", "email", "email_verified", "sid", "tenant_id", "platform_id",
-			"roles", "groups", "org_units", "permissions",
+			"roles", "groups", "org_units", "permissions", "app_roles",
 		},
 		"backchannel_logout_supported":         true,
 		"backchannel_logout_session_supported": true,

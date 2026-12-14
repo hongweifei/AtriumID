@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"net/http"
 	"strings"
 
@@ -313,9 +314,26 @@ func (s *Server) consolePutMFA(w http.ResponseWriter, r *http.Request) {
 
 type consoleClientsData struct {
 	consoleView
-	Clients     []store.Client
-	NewClientID string
-	NewSecret   string
+	Clients      []store.Client
+	Tokens       []store.ClientRegistrationToken
+	DiscoveryURL string
+	NewClientID  string
+	NewSecret    string
+	NewToken     string
+	NewTokenName string
+}
+
+func (s *Server) clientsPageData(ctx context.Context, state *consoleContext) (consoleClientsData, error) {
+	clients, err := s.st.ListClients(ctx, state.Tenant.ID)
+	if err != nil {
+		return consoleClientsData{}, err
+	}
+	tokens, err := s.st.ListClientRegistrationTokens(ctx, state.Tenant.ID)
+	if err != nil {
+		return consoleClientsData{}, err
+	}
+	view := s.newConsoleView(ctx, "客户端", "clients")
+	return consoleClientsData{consoleView: view, Clients: clients, Tokens: tokens, DiscoveryURL: s.discoveryURL()}, nil
 }
 
 func (s *Server) consoleClients(w http.ResponseWriter, r *http.Request) {
@@ -324,14 +342,13 @@ func (s *Server) consoleClients(w http.ResponseWriter, r *http.Request) {
 	if !s.consoleRequireView(w, r, state, "oidc.client.manage") {
 		return
 	}
-	clients, err := s.st.ListClients(ctx, state.Tenant.ID)
+	data, err := s.clientsPageData(ctx, state)
 	if err != nil {
 		platform.InternalError(w, r, s.log, err)
 		return
 	}
-	view := s.newConsoleView(ctx, "客户端", "clients")
-	view.Notice = i18n.FromContext(r.Context()).T(r.URL.Query().Get("notice"))
-	s.renderConsole(w, http.StatusOK, "console_clients", consoleClientsData{consoleView: view, Clients: clients})
+	data.Notice = i18n.FromContext(r.Context()).T(r.URL.Query().Get("notice"))
+	s.renderConsole(w, http.StatusOK, "console_clients", data)
 }
 
 func splitLines(raw string) []string {
@@ -371,7 +388,7 @@ func (s *Server) consoleCreateClient(w http.ResponseWriter, r *http.Request) {
 	isPublic := r.PostFormValue("public") == "true"
 	client := &store.Client{
 		ID: id.New(), TenantID: state.Tenant.ID, ClientID: clientID, Name: name,
-		IsPublic: isPublic, RedirectURIs: redirects, PostLogoutRedirectURIs: []string{},
+		IsPublic: isPublic, RedirectURIs: redirects, PostLogoutRedirectURIs: splitLines(r.PostFormValue("post_logout_redirect_uris")),
 		GrantTypes: grantTypes, Scopes: scopes, RequirePKCE: true,
 		BackchannelLogoutURI: strings.TrimSpace(r.PostFormValue("backchannel_logout_uri")),
 		CreatedAt:            s.now().UTC(),
@@ -386,6 +403,10 @@ func (s *Server) consoleCreateClient(w http.ResponseWriter, r *http.Request) {
 		secret = generated
 		client.SecretHash = hashToken(generated)
 	}
+	if err := validateClientSettings(client); err != nil {
+		s.consoleForbidden(w, r, err.Error())
+		return
+	}
 	err := s.st.InTx(ctx, func(tx *store.Store) error {
 		if err := tx.CreateClient(ctx, client); err != nil {
 			return err
@@ -393,7 +414,7 @@ func (s *Server) consoleCreateClient(w http.ResponseWriter, r *http.Request) {
 		return s.appendAudit(ctx, tx, r, auditInput{
 			TenantID: &state.Tenant.ID, ActorType: "user", ActorID: state.User.ID.String(),
 			Action: "oidc.client.created", TargetType: "client", TargetID: client.ClientID,
-			Outcome: "success", Detail: map[string]any{"redirect_uris": redirects, "public": isPublic},
+			Outcome: "success", Detail: map[string]any{"redirect_uris": client.RedirectURIs, "public": isPublic},
 		})
 	})
 	if err != nil {
@@ -404,11 +425,15 @@ func (s *Server) consoleCreateClient(w http.ResponseWriter, r *http.Request) {
 		platform.InternalError(w, r, s.log, err)
 		return
 	}
-	clients, _ := s.st.ListClients(ctx, state.Tenant.ID)
-	view := s.newConsoleView(ctx, "客户端", "clients")
-	s.renderConsole(w, http.StatusCreated, "console_clients", consoleClientsData{
-		consoleView: view, Clients: clients, NewClientID: clientID, NewSecret: secret,
-	})
+	data, err := s.clientsPageData(ctx, state)
+	if err != nil {
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	data.NewClientID = clientID
+	data.NewSecret = secret
+	data.Notice = i18n.FromContext(ctx).T("客户端已创建，密钥只显示一次。")
+	s.renderConsole(w, http.StatusCreated, "console_clients", data)
 }
 
 func (s *Server) consoleDeleteClient(w http.ResponseWriter, r *http.Request) {

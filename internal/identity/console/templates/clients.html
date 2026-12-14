@@ -4,23 +4,68 @@
   <div class="actions"><a class="btn primary" href="#create-client">{{T "注册客户端"}}</a></div>
 </div>
 {{if .NewSecret}}<div class="notice">客户端 <code>{{.NewClientID}}</code> {{T "已创建，密钥"}} <code id="clientSecret">{{.NewSecret}}</code> {{T "只显示一次。"}}<button class="btn small secondary" type="button" data-copy="#clientSecret">{{T "复制"}}</button></div>{{end}}
+{{if .NewToken}}<div class="notice">{{if .NewTokenName}}{{.NewTokenName}} · {{end}}{{T "注册令牌"}} <code id="registrationToken">{{.NewToken}}</code> {{T "只显示一次。"}}<button class="btn small secondary" type="button" data-copy="#registrationToken">{{T "复制"}}</button></div>{{end}}
+
 <section class="panel">
+  <div class="panel-head"><h2>{{T "应用接入"}}</h2><span class="muted">{{T "OIDC 发现与动态注册"}}</span></div>
+  <div class="panel-body">
+    <dl class="dl">
+      <dt>{{T "发现地址"}}</dt><dd><code id="discoveryURL">{{.DiscoveryURL}}</code> <button class="btn small secondary" type="button" data-copy="#discoveryURL">{{T "复制"}}</button></dd>
+      <dt>{{T "动态注册"}}</dt><dd><code>POST /register</code> · {{T "使用租户初始访问令牌作为 Bearer 凭证"}}</dd>
+      <dt>{{T "应用文档"}}</dt><dd><code>docs/oidc-app-integration.md</code></dd>
+    </dl>
+  </div>
+</section>
+
+<section class="panel">
+  <div class="panel-head"><h2>{{T "客户端"}}</h2><span class="muted">{{Tf "%d 个" (len .Clients)}}</span></div>
   <div class="panel-body flush table-wrap">
     <table>
       <thead><tr><th>{{T "标识"}}</th><th>{{T "名称"}}</th><th>{{T "类型"}}</th><th>{{T "回调地址"}}</th><th></th></tr></thead>
       <tbody>
       {{range .Clients}}<tr>
-        <td class="mono">{{.ClientID}}</td><td>{{.Name}}</td>
+        <td class="mono"><a class="table-link" href="/console/clients/{{.ClientID}}">{{.ClientID}}</a></td><td>{{.Name}}</td>
         <td>{{if .IsPublic}}<span class="badge neutral">{{T "公共"}}</span>{{else}}<span class="badge success">{{T "机密"}}</span>{{end}}</td>
         <td class="muted">{{range .RedirectURIs}}<div class="mono">{{.}}</div>{{end}}</td>
-        <td>{{if $.Allow "oidc.client.manage"}}<form method="post" action="/console/clients/{{.ClientID}}/delete" data-confirm="{{Tf "确认删除客户端 %s？" .ClientID}}"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="btn danger small" type="submit">{{T "删除"}}</button></form>{{end}}</td>
+        <td><div class="actions">
+          <a class="btn small secondary" href="/console/clients/{{.ClientID}}">{{T "编辑"}}</a>
+          {{if $.Allow "oidc.client.manage"}}<form method="post" action="/console/clients/{{.ClientID}}/delete" data-confirm="{{Tf "确认删除客户端 %s？" .ClientID}}"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="btn danger small" type="submit">{{T "删除"}}</button></form>{{end}}
+        </div></td>
       </tr>
       {{else}}<tr><td colspan="5" class="empty">{{T "尚未注册客户端"}}</td></tr>{{end}}
       </tbody>
     </table>
   </div>
 </section>
+
 {{if .Allow "oidc.client.manage"}}
+<details class="panel" id="registration-tokens">
+  <summary>{{T "初始访问令牌"}}</summary>
+  <div class="panel-body">
+    <p class="muted">{{T "用于 RFC 7591 动态客户端注册。令牌只在创建时显示一次，可按需撤销。"}}</p>
+    <form method="post" action="/console/clients/registration-tokens" class="mt-sm">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <div class="grid">
+        <label class="field"><span>{{T "用途说明"}}</span><input name="label" autocomplete="off" placeholder="{{T "例如：CI 注册机器人"}}"></label>
+      </div>
+      <button class="btn primary" type="submit">{{T "创建注册令牌"}}</button>
+    </form>
+    <div class="table-wrap mt">
+      <table>
+        <thead><tr><th>{{T "用途"}}</th><th>{{T "创建时间"}}</th><th>{{T "状态"}}</th><th></th></tr></thead>
+        <tbody>
+        {{range .Tokens}}<tr>
+          <td>{{if .Label}}{{.Label}}{{else}}—{{end}}</td>
+          <td class="muted">{{timefmt .CreatedAt}}</td>
+          <td>{{if .RevokedAt}}<span class="badge danger">{{T "已撤销"}}</span>{{else}}<span class="badge success">{{T "有效"}}</span>{{end}}</td>
+          <td>{{if not .RevokedAt}}<form method="post" action="/console/clients/registration-tokens/{{.ID}}/revoke" data-confirm="{{T "确认撤销此注册令牌？"}}"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="btn danger small" type="submit">{{T "撤销"}}</button></form>{{end}}</td>
+        </tr>{{else}}<tr><td colspan="4" class="empty">{{T "尚未创建注册令牌"}}</td></tr>{{end}}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</details>
+
 <details class="panel" id="create-client">
   <summary>{{T "注册客户端"}}</summary>
   <div class="panel-body">
@@ -35,6 +80,7 @@
         <label class="field"><span>{{T "公共客户端"}}</span><select name="public"><option value="false">{{T "否"}}</option><option value="true">{{T "是"}}</option></select></label>
       </div>
       <label class="field"><span>{{T "回调地址，每行一个"}}</span><textarea name="redirect_uris" required placeholder="https://app.example.com/oidc/callback"></textarea></label>
+      <label class="field"><span>{{T "登出后回调地址，每行一个"}}</span><textarea name="post_logout_redirect_uris" placeholder="https://app.example.com/"></textarea></label>
       <button class="btn primary" type="submit">{{T "创建客户端"}}</button>
     </form>
   </div>

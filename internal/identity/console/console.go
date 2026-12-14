@@ -59,7 +59,10 @@ func New(bundle *i18n.Bundle) (*Renderer, error) {
 				}
 				return localizer.FormatTime(time.Unix(seconds, 0))
 			},
-			"has":           contains,
+			"has": contains,
+			"listScopes": func() []string {
+				return []string{"openid", "profile", "email", "offline_access", "atrium.admin", "authorization"}
+			},
 			"uuidstring":    uuidString,
 			"statusTone":    statusTone,
 			"statusName":    func(value string) string { return statusName(localizer, value) },

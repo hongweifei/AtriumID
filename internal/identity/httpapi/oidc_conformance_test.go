@@ -59,6 +59,7 @@ func TestStandardRelyingPartyInterop(t *testing.T) {
 		ChallengeMethods  []string `json:"code_challenge_methods_supported"`
 		Introspection     string   `json:"introspection_endpoint"`
 		Revocation        string   `json:"revocation_endpoint"`
+		Registration      string   `json:"registration_endpoint"`
 		BackchannelLogout bool     `json:"backchannel_logout_supported"`
 		ClaimsSupported   []string `json:"claims_supported"`
 	}
@@ -67,6 +68,9 @@ func TestStandardRelyingPartyInterop(t *testing.T) {
 	}
 	if metadata.Issuer != server.URL || metadata.JWKSURI != server.URL+"/jwks.json" {
 		t.Fatalf("metadata endpoints = %+v", metadata)
+	}
+	if metadata.Registration != server.URL+"/register" {
+		t.Fatalf("registration endpoint = %q", metadata.Registration)
 	}
 	for _, algorithm := range metadata.Algorithms {
 		if algorithm == "none" {

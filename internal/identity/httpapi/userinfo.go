@@ -103,5 +103,11 @@ func (s *Server) userinfo(w http.ResponseWriter, r *http.Request) {
 		body["email"] = user.Email
 		body["email_verified"] = true
 	}
+	appRoles, err := s.st.ClientRoleKeys(r.Context(), user.TenantID, user.ID, claims.ClientID)
+	if err != nil {
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	body["app_roles"] = appRoles
 	platform.WriteJSON(w, http.StatusOK, body)
 }

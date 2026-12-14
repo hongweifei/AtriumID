@@ -39,6 +39,7 @@ type AccessClaims struct {
 	AMR        []string `json:"amr,omitempty"`
 	ACR        string   `json:"acr,omitempty"`
 	E2EE       string   `json:"e2ee,omitempty"`
+	AppRoles   []string `json:"app_roles"`
 }
 
 // AuthorizationClaims is the downstream authorisation view of an authenticated
@@ -104,6 +105,9 @@ type IDClaims struct {
 	Groups      *[]string `json:"groups,omitempty"`
 	OrgUnits    *[]string `json:"org_units,omitempty"`
 	Permissions *[]string `json:"permissions,omitempty"`
+	// AppRoles contains the role keys declared by the requesting client and granted
+	// to this account. It never includes roles of another client.
+	AppRoles []string `json:"app_roles"`
 }
 
 // SetAuthorizationClaims promotes the normalised view to top-level claims.
@@ -195,12 +199,18 @@ func (i *Issuer) sign(claims any) (string, error) {
 // SignAccess issues an access token.
 func (i *Issuer) SignAccess(claims AccessClaims) (string, error) {
 	claims.Issuer = i.issuer
+	if claims.AppRoles == nil {
+		claims.AppRoles = []string{}
+	}
 	return i.sign(claims)
 }
 
 // SignID issues an identity token.
 func (i *Issuer) SignID(claims IDClaims) (string, error) {
 	claims.Issuer = i.issuer
+	if claims.AppRoles == nil {
+		claims.AppRoles = []string{}
+	}
 	return i.sign(claims)
 }
 

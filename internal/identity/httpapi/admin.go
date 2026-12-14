@@ -1309,6 +1309,10 @@ func (s *Server) adminCreateClient(w http.ResponseWriter, r *http.Request) {
 		digest := sha256.Sum256([]byte(generated))
 		client.SecretHash = digest[:]
 	}
+	if err := validateClientSettings(client); err != nil {
+		platform.WriteProblem(w, r, http.StatusBadRequest, "invalid_client_metadata", err.Error())
+		return
+	}
 	err := s.st.InTx(r.Context(), func(tx *store.Store) error {
 		if err := tx.CreateClient(r.Context(), client); err != nil {
 			return err
@@ -1386,6 +1390,109 @@ func (s *Server) adminDeleteClient(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	platform.WriteJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
+}
+
+type clientRegistrationTokenRequest struct {
+	TenantID uuid.UUID `json:"tenant_id"`
+	Label    string    `json:"label"`
+}
+
+func (s *Server) adminCreateClientRegistrationToken(w http.ResponseWriter, r *http.Request) {
+	var request clientRegistrationTokenRequest
+	if err := decodeBody(r, &request); err != nil {
+		platform.WriteProblem(w, r, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	}
+	if !s.authorizeAdmin(w, r, request.TenantID, "oidc.client.manage") {
+		return
+	}
+	if !s.requireTenant(w, r, request.TenantID) {
+		return
+	}
+	token, err := randomToken()
+	if err != nil {
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	record := &store.ClientRegistrationToken{
+		ID: id.New(), TenantID: request.TenantID, Label: strings.TrimSpace(request.Label),
+		CreatedAt: s.now().UTC(),
+	}
+	if principal := principalFrom(r.Context()); principal.Kind == "user" {
+		if userID, err := uuid.Parse(principal.ID); err == nil {
+			record.CreatedBy = &userID
+		}
+	}
+	err = s.st.InTx(r.Context(), func(tx *store.Store) error {
+		if err := tx.CreateClientRegistrationToken(r.Context(), record, hashToken(token)); err != nil {
+			return err
+		}
+		return s.appendAudit(r.Context(), tx, r, auditInput{
+			TenantID: &request.TenantID, ActorType: actorType(r), ActorID: actorID(r),
+			Action: "oidc.client.registration_token.created", TargetType: "registration_token",
+			TargetID: record.ID.String(), Outcome: "success", Detail: map[string]any{"label": record.Label},
+		})
+	})
+	if err != nil {
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	platform.WriteJSON(w, http.StatusCreated, map[string]any{
+		"id": record.ID, "tenant_id": record.TenantID, "label": record.Label,
+		"created_at": record.CreatedAt, "token": token,
+	})
+}
+
+func (s *Server) adminListClientRegistrationTokens(w http.ResponseWriter, r *http.Request) {
+	tenantID, err := uuid.Parse(r.URL.Query().Get("tenant_id"))
+	if err != nil {
+		platform.WriteProblem(w, r, http.StatusBadRequest, "invalid_request", "tenant_id 无效")
+		return
+	}
+	if !s.authorizeAdmin(w, r, tenantID, "oidc.client.manage") {
+		return
+	}
+	tokens, err := s.st.ListClientRegistrationTokens(r.Context(), tenantID)
+	if err != nil {
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	platform.WriteJSON(w, http.StatusOK, map[string]any{"tokens": tokens})
+}
+
+func (s *Server) adminRevokeClientRegistrationToken(w http.ResponseWriter, r *http.Request) {
+	tenantID, err := uuid.Parse(r.URL.Query().Get("tenant_id"))
+	if err != nil {
+		platform.WriteProblem(w, r, http.StatusBadRequest, "invalid_request", "tenant_id 无效")
+		return
+	}
+	if !s.authorizeAdmin(w, r, tenantID, "oidc.client.manage") {
+		return
+	}
+	tokenID, err := uuid.Parse(chi.URLParam(r, "tokenID"))
+	if err != nil {
+		platform.WriteProblem(w, r, http.StatusBadRequest, "invalid_request", "令牌标识无效")
+		return
+	}
+	err = s.st.InTx(r.Context(), func(tx *store.Store) error {
+		if err := tx.RevokeClientRegistrationToken(r.Context(), tenantID, tokenID, s.now().UTC()); err != nil {
+			return err
+		}
+		return s.appendAudit(r.Context(), tx, r, auditInput{
+			TenantID: &tenantID, ActorType: actorType(r), ActorID: actorID(r),
+			Action: "oidc.client.registration_token.revoked", TargetType: "registration_token",
+			TargetID: tokenID.String(), Outcome: "success",
+		})
+	})
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			platform.WriteProblem(w, r, http.StatusNotFound, "not_found", "令牌不存在")
+			return
+		}
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	platform.WriteJSON(w, http.StatusOK, map[string]string{"status": "revoked"})
 }
 
 type spaceBindingRequest struct {

@@ -20,8 +20,17 @@
     const form = event.target;
     if (!(form instanceof HTMLFormElement)) return;
     const message = form.getAttribute("data-confirm");
-    if (message && !window.confirm(message)) {
-      event.preventDefault();
+    if (message) {
+      const typed = form.getAttribute("data-confirm-typed");
+      if (typed) {
+        const answer = window.prompt(message + "\n\n" + window.AtriumT("输入客户端标识以确认：") + typed);
+        if (answer !== typed) {
+          event.preventDefault();
+          return;
+        }
+      } else if (!window.confirm(message)) {
+        event.preventDefault();
+      }
     }
   });
 
