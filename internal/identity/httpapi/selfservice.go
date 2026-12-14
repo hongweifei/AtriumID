@@ -15,6 +15,15 @@ import (
 	"github.com/atrium-platform/atrium/internal/platform/i18n"
 )
 
+// parseSelfServiceForm accepts both URL-encoded forms and browser FormData
+// multipart submissions. net/http's ParseForm does not read multipart bodies.
+func parseSelfServiceForm(r *http.Request) error {
+	if strings.HasPrefix(strings.ToLower(r.Header.Get("Content-Type")), "multipart/form-data") {
+		return r.ParseMultipartForm(1 << 20)
+	}
+	return r.ParseForm()
+}
+
 func (s *Server) passwordPolicy() auth.PasswordPolicy {
 	return auth.PasswordPolicy{
 		MinLength:  s.cfg.Password.MinLength,
@@ -98,7 +107,7 @@ func (s *Server) selfServiceLocale(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if err := r.ParseForm(); err != nil {
+	if err := parseSelfServiceForm(r); err != nil {
 		platform.WriteProblem(w, r, http.StatusBadRequest, "invalid_request", "表单无法解析")
 		return
 	}
@@ -177,7 +186,7 @@ func (s *Server) selfServicePassword(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if err := r.ParseForm(); err != nil {
+	if err := parseSelfServiceForm(r); err != nil {
 		platform.WriteProblem(w, r, http.StatusBadRequest, "invalid_request", "表单无法解析")
 		return
 	}
@@ -304,7 +313,7 @@ func (s *Server) selfServiceTOTPBegin(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if err := r.ParseForm(); err != nil {
+	if err := parseSelfServiceForm(r); err != nil {
 		platform.WriteProblem(w, r, http.StatusBadRequest, "invalid_request", "表单无法解析")
 		return
 	}
@@ -350,7 +359,7 @@ func (s *Server) selfServiceTOTPConfirm(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
-	if err := r.ParseForm(); err != nil {
+	if err := parseSelfServiceForm(r); err != nil {
 		platform.WriteProblem(w, r, http.StatusBadRequest, "invalid_request", "表单无法解析")
 		return
 	}
@@ -404,7 +413,7 @@ func (s *Server) selfServiceTOTPDelete(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if err := r.ParseForm(); err != nil {
+	if err := parseSelfServiceForm(r); err != nil {
 		platform.WriteProblem(w, r, http.StatusBadRequest, "invalid_request", "表单无法解析")
 		return
 	}
@@ -460,7 +469,7 @@ func (s *Server) selfServiceRecoveryCodes(w http.ResponseWriter, r *http.Request
 	if !ok {
 		return
 	}
-	if err := r.ParseForm(); err != nil {
+	if err := parseSelfServiceForm(r); err != nil {
 		platform.WriteProblem(w, r, http.StatusBadRequest, "invalid_request", "表单无法解析")
 		return
 	}
@@ -511,7 +520,7 @@ func (s *Server) selfServiceRecoveryRequest(w http.ResponseWriter, r *http.Reque
 	if !ok {
 		return
 	}
-	if err := r.ParseForm(); err != nil {
+	if err := parseSelfServiceForm(r); err != nil {
 		platform.WriteProblem(w, r, http.StatusBadRequest, "invalid_request", "表单无法解析")
 		return
 	}

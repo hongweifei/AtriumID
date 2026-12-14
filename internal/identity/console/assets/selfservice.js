@@ -14,7 +14,18 @@
     status.textContent = "";
   }
   async function request(url, options) {
-    const response = await fetch(url, Object.assign({ credentials: "same-origin" }, options || {}));
+    const requestOptions = Object.assign({ credentials: "same-origin" }, options || {});
+    if (requestOptions.body instanceof FormData) {
+      // Go's ParseForm does not read multipart bodies. The self-service forms
+      // contain no files, so encode them as application/x-www-form-urlencoded
+      // for the handlers that read PostFormValue.
+      const encoded = new URLSearchParams();
+      requestOptions.body.forEach(function (value, key) {
+        encoded.append(key, value);
+      });
+      requestOptions.body = encoded;
+    }
+    const response = await fetch(url, requestOptions);
     const body = await response.json().catch(function () { return {}; });
     if (!response.ok) {
       throw new Error(body.detail || body.error || window.AtriumT("请求失败"));
