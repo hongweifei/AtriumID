@@ -157,12 +157,35 @@
     el("databaseAdvanced").classList.toggle("hidden", !databaseAdvanced);
   }
 
+  function checkState(check) {
+    return check.status === "ok" || check.status === "warn" || check.status === "fail" ? check.status : "fail";
+  }
+
+  function renderSummary(ok, checks) {
+    var summary = el("checkSummary");
+    if (ok) {
+      summary.textContent = "";
+      hide(summary);
+      return;
+    }
+    var failed = checks.filter(function (check) { return check.required && checkState(check) !== "ok"; });
+    var details = failed.map(function (check) {
+      return AtriumT(check.label) + "：" + AtriumT(check.detail);
+    }).join("；");
+    summary.textContent = details
+      ? AtriumT("以下必需检查未通过：%s", details)
+      : AtriumT("环境未通过检查，请处理后重新检查。");
+    show(summary);
+  }
+
   function renderChecks(report) {
     var container = el("checks");
     container.textContent = "";
-    report.checks.forEach(function (check) {
-      var row = text("div", "check " + check.status);
-      row.appendChild(text("span", "check-icon", check.status === "ok" ? "✓" : check.status === "warn" ? "!" : "×"));
+    var checks = report.checks || [];
+    checks.forEach(function (check) {
+      var status = checkState(check);
+      var row = text("div", "check " + status);
+      row.appendChild(text("span", "check-icon", status === "ok" ? "✓" : status === "warn" ? "!" : "×"));
       var body = text("div");
       body.appendChild(text("div", "check-label", AtriumT(check.label)));
       body.appendChild(text("div", "check-detail", AtriumT(check.detail)));
@@ -170,8 +193,9 @@
       row.appendChild(text("span", "tag" + (check.required ? " required" : ""), check.required ? AtriumT("必需") : AtriumT("参考")));
       container.appendChild(row);
     });
-    var ok = report.ok;
+    var ok = report.ok === true;
     el("toForm").disabled = !ok;
+    renderSummary(ok, checks);
     if (ok) {
       setStatus("ok", AtriumT("环境就绪"));
     } else {
@@ -180,7 +204,11 @@
   }
 
   async function checkEnvironment() {
-    el("checks").innerHTML = '<div class="skeleton">' + AtriumT("正在检查 Docker、Compose、OpenSSL、目录与端口…") + '</div>';
+    var skeleton = state.target === "setup" || state.target === "windows" || state.target === "systemd"
+      ? AtriumT("正在检查系统命令、目录与端口…")
+      : AtriumT("正在检查 Docker、Compose、OpenSSL、目录与端口…");
+    el("checks").innerHTML = '<div class="skeleton">' + skeleton + '</div>';
+    el("checkSummary").classList.add("hidden");
     el("recheck").disabled = true;
     try {
       var response = await api("/api/preflight", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
@@ -194,8 +222,15 @@
       el("checks").textContent = "";
       var failure = text("div", "check fail");
       failure.appendChild(text("span", "check-icon", "×"));
-      failure.appendChild(text("div", "check-detail", String(error)));
+      var body = text("div");
+      body.appendChild(text("div", "check-label", AtriumT("环境检查失败")));
+      body.appendChild(text("div", "check-detail", String(error)));
+      failure.appendChild(body);
       el("checks").appendChild(failure);
+      el("toForm").disabled = true;
+      var summary = el("checkSummary");
+      summary.textContent = String(error);
+      show(summary);
       setStatus("fail", AtriumT("检查失败"));
     } finally {
       el("recheck").disabled = false;
