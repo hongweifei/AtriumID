@@ -49,6 +49,19 @@ type navEntry struct {
 	Key   string
 	Href  string
 	Label string
+	Group string
+}
+
+type navGroup struct {
+	Key     string
+	Label   string
+	Entries []navEntry
+}
+
+// consoleNavGroupSpec fixes the sidebar order and the localized section labels.
+type consoleNavGroupSpec struct {
+	Key   string
+	Label string
 }
 
 // consoleView is the shared frame of every console page.
@@ -60,6 +73,7 @@ type consoleView struct {
 	Notice    string
 	Error     string
 	Nav       []navEntry
+	NavGroups []navGroup
 	User      *store.User
 	Tenant    *store.Tenant
 	Perms     policy.PermissionSet
@@ -71,23 +85,35 @@ func (v consoleView) Allow(permission string) bool { return v.Perms.Has(permissi
 
 func (v consoleView) LocaleCode() string { return v.Locale }
 
+// consoleNavGroupSpecs is the operator-facing order of the sidebar. Empty groups
+// are removed after permission filtering so a section never renders a bare label.
+func consoleNavGroupSpecs() []consoleNavGroupSpec {
+	return []consoleNavGroupSpec{
+		{Key: "workspace", Label: "工作台"},
+		{Key: "identity", Label: "身份与权限"},
+		{Key: "apps", Label: "应用接入"},
+		{Key: "collab", Label: "协作"},
+		{Key: "system", Label: "系统"},
+	}
+}
+
 func (s *Server) consoleNav() []navEntry {
 	return []navEntry{
-		{Key: "dashboard", Href: "/console/", Label: "总览"},
-		{Key: "users", Href: "/console/users", Label: "用户"},
-		{Key: "roles", Href: "/console/roles", Label: "角色"},
-		{Key: "directory", Href: "/console/directory", Label: "目录"},
-		{Key: "policies", Href: "/console/policies", Label: "策略"},
-		{Key: "archive", Href: "/console/archive", Label: "归档"},
-		{Key: "clients", Href: "/console/clients", Label: "客户端"},
-		{Key: "saml", Href: "/console/saml", Label: "SAML 应用"},
-		{Key: "branding", Href: "/console/branding", Label: "品牌"},
-		{Key: "matrix", Href: "/console/matrix", Label: "Matrix"},
-		{Key: "installation", Href: "/console/settings", Label: "安装配置"},
-		{Key: "config", Href: "/console/config", Label: "应用配置"},
-		{Key: "spaces", Href: "/console/spaces", Label: "空间"},
-		{Key: "audit", Href: "/console/audit", Label: "审计"},
-		{Key: "platform", Href: "/console/platform/identities", Label: "平台身份"},
+		{Key: "dashboard", Href: "/console/", Label: "总览", Group: "workspace"},
+		{Key: "audit", Href: "/console/audit", Label: "审计", Group: "workspace"},
+		{Key: "users", Href: "/console/users", Label: "用户", Group: "identity"},
+		{Key: "roles", Href: "/console/roles", Label: "角色管理", Group: "identity"},
+		{Key: "directory", Href: "/console/directory", Label: "目录", Group: "identity"},
+		{Key: "platform", Href: "/console/platform/identities", Label: "平台身份", Group: "identity"},
+		{Key: "clients", Href: "/console/clients", Label: "OIDC 客户端", Group: "apps"},
+		{Key: "saml", Href: "/console/saml", Label: "SAML 应用", Group: "apps"},
+		{Key: "spaces", Href: "/console/spaces", Label: "空间", Group: "collab"},
+		{Key: "matrix", Href: "/console/matrix", Label: "Matrix", Group: "collab"},
+		{Key: "policies", Href: "/console/policies", Label: "策略", Group: "system"},
+		{Key: "branding", Href: "/console/branding", Label: "品牌", Group: "system"},
+		{Key: "installation", Href: "/console/settings", Label: "安装配置", Group: "system"},
+		{Key: "config", Href: "/console/config", Label: "应用配置", Group: "system"},
+		{Key: "archive", Href: "/console/archive", Label: "归档", Group: "system"},
 	}
 }
 
@@ -117,11 +143,26 @@ func (s *Server) newConsoleView(ctx context.Context, title, active string) conso
 		"audit":        "audit.read",
 		"platform":     "platform.identity.read",
 	}
+	groups := make([]navGroup, 0, len(consoleNavGroupSpecs()))
+	groupIndex := make(map[string]int, len(groups))
+	for _, spec := range consoleNavGroupSpecs() {
+		groupIndex[spec.Key] = len(groups)
+		groups = append(groups, navGroup{Key: spec.Key, Label: localizer.T(spec.Label)})
+	}
 	for _, entry := range s.consoleNav() {
 		entry.Label = localizer.T(entry.Label)
 		permission, restricted := required[entry.Key]
-		if !restricted || view.Perms.Has(permission) {
-			view.Nav = append(view.Nav, entry)
+		if restricted && !view.Perms.Has(permission) {
+			continue
+		}
+		view.Nav = append(view.Nav, entry)
+		if index, ok := groupIndex[entry.Group]; ok {
+			groups[index].Entries = append(groups[index].Entries, entry)
+		}
+	}
+	for _, group := range groups {
+		if len(group.Entries) > 0 {
+			view.NavGroups = append(view.NavGroups, group)
 		}
 	}
 	return view
@@ -572,10 +613,14 @@ func (s *Server) consoleDashboard(w http.ResponseWriter, r *http.Request) {
 		platform.InternalError(w, r, s.log, err)
 		return
 	}
-	recent, err := s.st.QueryAudit(ctx, store.AuditFilter{TenantID: &state.Tenant.ID, Limit: 10})
-	if err != nil {
-		platform.InternalError(w, r, s.log, err)
-		return
+	// Recent audit entries are only loaded for operators allowed to read the audit log.
+	var recent []store.AuditEntry
+	if state.Permissions.Has("audit.read") {
+		recent, err = s.st.QueryAudit(ctx, store.AuditFilter{TenantID: &state.Tenant.ID, Limit: 10})
+		if err != nil {
+			platform.InternalError(w, r, s.log, err)
+			return
+		}
 	}
 	data := dashboardData{
 		consoleView: s.newConsoleView(ctx, "总览", "dashboard"),

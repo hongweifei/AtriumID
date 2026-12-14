@@ -2,7 +2,14 @@
   var messages = {
     "en-US": {
       "已复制": "Copied",
-      "复制此值": "Copy this value",
+      "复制失败，请手动选择文本": "Copy failed. Select the text manually.",
+      "主题：跟随系统": "Theme: system",
+      "主题：浅色": "Theme: light",
+      "主题：深色": "Theme: dark",
+      "打开导航": "Open navigation",
+      "关闭导航": "Close navigation",
+      "输入 %s 以确认：": "Type %s to confirm:",
+      "输入内容": "Enter value",
       "无法开始通行密钥登录": "Unable to start passkey sign-in",
       "通行密钥登录失败": "Passkey sign-in failed",
       "请求失败": "Request failed",

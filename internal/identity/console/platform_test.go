@@ -18,6 +18,12 @@ type platformNavItem struct {
 	Label string
 }
 
+type platformNavGroup struct {
+	Key     string
+	Label   string
+	Entries []platformNavItem
+}
+
 type platformListPage struct {
 	Locale        string
 	Title         string
@@ -26,6 +32,7 @@ type platformListPage struct {
 	Notice        string
 	Error         string
 	Nav           []platformNavItem
+	NavGroups     []platformNavGroup
 	User          *store.User
 	Tenant        *store.Tenant
 	Identities    []store.PlatformIdentity
@@ -58,6 +65,7 @@ type platformDetailPage struct {
 	Notice      string
 	Error       string
 	Nav         []platformNavItem
+	NavGroups   []platformNavGroup
 	User        *store.User
 	Tenant      *store.Tenant
 	Identity    *store.PlatformIdentity
@@ -90,8 +98,11 @@ func TestRenderPlatformIdentityList(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	renderer.Render(recorder, 200, "console_platform_identities", platformListPage{
 		Locale: "en-US", Title: "Platform identities", Active: "platform", CSRF: "token",
-		User:       &store.User{Username: "operator"},
-		Tenant:     &store.Tenant{Name: "Example"},
+		User:   &store.User{Username: "operator"},
+		Tenant: &store.Tenant{Name: "Example"},
+		NavGroups: []platformNavGroup{{Key: "identity", Label: "Identity & access", Entries: []platformNavItem{
+			{Key: "platform", Href: "/console/platform/identities", Label: "Platform identities"},
+		}}},
 		Query:      "alice",
 		Status:     "suspended",
 		ResetHref:  "/console/platform/identities",
@@ -125,6 +136,9 @@ func TestRenderPlatformIdentityDetail(t *testing.T) {
 		Locale: "en-US", Title: "Platform identities", Active: "platform", CSRF: "token",
 		User:   &store.User{Username: "operator"},
 		Tenant: &store.Tenant{Name: "Example"},
+		NavGroups: []platformNavGroup{{Key: "identity", Label: "Identity & access", Entries: []platformNavItem{
+			{Key: "platform", Href: "/console/platform/identities", Label: "Platform identities"},
+		}}},
 		Identity: &store.PlatformIdentity{
 			ID: uuid.New(), PrimaryEmail: "source@example.test", DisplayName: "Source",
 			Status: "merged", MergedInto: &targetID, CreatedAt: now, UpdatedAt: now,

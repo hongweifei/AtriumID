@@ -1,12 +1,16 @@
 {{define "console_saml"}}{{template "console_start" .}}
 <div class="page-head">
-  <div><h1>{{T "SAML 应用"}}</h1><p>{{T "SAML 2.0 服务提供方通过 IdP 元数据与单点登录接入，回调地址必须精确登记。"}}</p></div>
-  <div class="actions"><a class="btn primary" href="#create-saml">{{T "登记应用"}}</a></div>
+  <div>
+    <p class="page-kicker">{{T "应用接入"}}</p>
+    <h1>{{T "SAML 应用"}}</h1>
+    <p>{{T "SAML 2.0 服务提供方通过 IdP 元数据与单点登录接入，回调地址必须精确登记。"}}</p>
+  </div>
+  <div class="actions">{{if .Allow "saml.sp.manage"}}<a class="btn primary" href="#create-saml">{{T "登记应用"}}</a>{{end}}</div>
 </div>
 
 {{if not .IdPEnabled}}<div class="notice">{{T "SAML 身份提供方未启用：未找到可用的签名证书与私钥。设置 ATRIUM_SAML_CERT_FILE/ATRIUM_SAML_KEY_FILE 或 TLS 证书后重启。"}}</div>{{end}}
 
-<section class="panel">
+<section class="panel" id="idp-metadata">
   <div class="panel-head"><h2>{{T "身份提供方"}}</h2><span class="muted">{{T "SAML 2.0 元数据"}}</span></div>
   <div class="panel-body">
     <dl class="dl">
@@ -15,7 +19,7 @@
       <dt>{{T "SLO 地址"}}</dt><dd><code>{{.SLOURL}}</code></dd>
       <dt>{{T "签名证书"}}</dt><dd>{{if .SigningCert}}<pre id="samlSigningCert">{{.SigningCert}}</pre><button class="btn small secondary" type="button" data-copy="#samlSigningCert">{{T "复制证书"}}</button>{{else}}—{{end}}</dd>
     </dl>
-    <p class="muted">{{T "服务提供方应导入元数据，或在对方配置中填写 IdP Entity ID、SSO/SLO 地址与签名证书。元数据已签名，签名算法为 RSA/ECDSA SHA-256。"}}</p>
+    <p class="muted-block">{{T "服务提供方应导入元数据，或在对方配置中填写 IdP Entity ID、SSO/SLO 地址与签名证书。元数据已签名，签名算法为 RSA/ECDSA SHA-256。"}}</p>
   </div>
 </section>
 
@@ -62,7 +66,7 @@
       </div>
       <label class="field"><span>{{T "SP 签名证书 PEM（配置后强制校验 AuthnRequest 签名）"}}</span><textarea name="sp_certificate_pem" class="mono" placeholder="-----BEGIN CERTIFICATE-----"></textarea></label>
       <label class="field"><span>{{T "属性映射 JSON"}}</span><textarea name="attribute_mapping" class="mono" placeholder='{"email":"mail","display_name":"displayName","roles":"roles","org_units":"orgUnits"}'></textarea></label>
-      <button class="btn primary" type="submit">{{T "登记应用"}}</button>
+      <div class="form-actions"><button class="btn primary" type="submit">{{T "登记应用"}}</button></div>
     </form>
   </div>
 </details>

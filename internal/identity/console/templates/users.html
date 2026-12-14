@@ -1,37 +1,29 @@
 {{define "console_users"}}{{template "console_start" .}}
 <div class="page-head">
-  <div><h1>{{T "用户"}}</h1><p>{{T "管理组织账号、组织归属、角色与会话。"}}</p></div>
-  <div class="actions"><a class="btn primary" href="#create-user">{{T "创建用户"}}</a></div>
+  <div>
+    <p class="page-kicker">{{T "身份与权限"}}</p>
+    <h1>{{T "用户"}}</h1>
+    <p>{{T "管理组织账号、组织归属、角色与会话。"}}</p>
+  </div>
+  <div class="actions">
+    {{if .Allow "identity.user.create"}}<a class="btn primary" href="#create-user">{{T "创建用户"}}</a>{{end}}
+    {{if .Allow "identity.role.read"}}<a class="btn secondary" href="/console/roles">{{T "角色"}}</a>{{end}}
+    <a class="btn secondary" href="/console/directory">{{T "目录"}}</a>
+  </div>
 </div>
-{{if .NewPassword}}<div class="notice">{{T "已创建用户"}} <code>{{.NewUsername}}</code>，{{T "初始口令"}} <code id="newPassword">{{.NewPassword}}</code> {{T "只显示一次。"}}<button class="btn small secondary" type="button" data-copy="#newPassword">{{T "复制"}}</button></div>{{end}}
+{{if .NewPassword}}<div class="notice" role="status"><span class="flash-text">{{T "已创建用户"}} <code>{{.NewUsername}}</code>，{{T "初始口令"}} <code id="newPassword">{{.NewPassword}}</code> {{T "只显示一次。"}}</span><button class="btn small secondary" type="button" data-copy="#newPassword">{{T "复制"}}</button></div>{{end}}
 <form class="toolbar" method="get" action="/console/users">
-  <input name="q" value="{{.Query}}" placeholder="{{T "按账号、邮箱或姓名搜索"}}" aria-label="{{T "搜索用户"}}">
+  <input name="q" value="{{.Query}}" placeholder="{{T "搜索用户"}}" aria-label="{{T "搜索用户"}}">
   <button class="btn secondary" type="submit">{{T "搜索"}}</button>
   {{if .Query}}<a class="btn ghost" href="/console/users">{{T "清除"}}</a>{{end}}
 </form>
-<section class="panel">
-  <div class="panel-body flush table-wrap">
-    <table>
-      <thead><tr><th>{{T "账号"}}</th><th>{{T "姓名"}}</th><th>{{T "邮箱"}}</th><th>{{T "状态"}}</th></tr></thead>
-      <tbody>
-      {{range .Users}}<tr>
-        <td><a class="table-link" href="/console/users/{{.ID}}">{{.Username}}</a></td>
-        <td>{{.DisplayName}}</td>
-        <td class="muted">{{.Email}}</td>
-        <td><span class="badge {{statusTone .Status}}">{{statusName .Status}}</span></td>
-      </tr>
-      {{else}}<tr><td colspan="4" class="empty">{{T "没有匹配的用户"}}</td></tr>{{end}}
-      </tbody>
-    </table>
-  </div>
-</section>
 {{if .Allow "identity.user.create"}}
 <details class="panel" id="create-user">
   <summary>{{T "创建用户"}}</summary>
   <div class="panel-body">
     <form method="post" action="/console/users">
       <input type="hidden" name="csrf" value="{{.CSRF}}">
-      <div class="grid">
+      <div class="grid three">
         <label class="field"><span>{{T "账号"}}</span><input name="username" required autocomplete="off"></label>
         <label class="field"><span>{{T "姓名"}}</span><input name="display_name" required autocomplete="off"></label>
         <label class="field"><span>{{T "邮箱"}}</span><input name="email" type="email" required autocomplete="off"></label>
@@ -39,16 +31,38 @@
         <label class="field"><span>{{T "组织单元"}}</span><select name="org_unit"><option value="">{{T "不加入"}}</option>{{range .Units}}<option value="{{.ID}}">{{.Path}}</option>{{end}}</select></label>
         <label class="field"><span>{{T "角色"}}</span><select name="role"><option value="">{{T "不分配"}}</option>{{range .Roles}}<option value="{{.Key}}">{{.Key}} · {{.Name}}</option>{{end}}</select></label>
       </div>
-      <button class="btn primary" type="submit">{{T "创建用户"}}</button>
+      <div class="form-actions"><button class="btn primary" type="submit">{{T "创建用户"}}</button></div>
     </form>
   </div>
 </details>
 {{end}}
+<section class="panel">
+  <div class="panel-head"><h2>{{T "用户"}}</h2><span class="muted">{{TN "%d 个" (len .Users)}}</span></div>
+  <div class="panel-body flush table-wrap">
+    <table>
+      <thead><tr><th>{{T "账号"}}</th><th>{{T "姓名"}}</th><th>{{T "邮箱"}}</th><th>{{T "状态"}}</th><th></th></tr></thead>
+      <tbody>
+      {{range .Users}}<tr>
+        <td><a class="table-link" href="/console/users/{{.ID}}">{{.Username}}</a></td>
+        <td>{{.DisplayName}}</td>
+        <td class="muted">{{.Email}}</td>
+        <td><span class="badge {{statusTone .Status}}">{{statusName .Status}}</span></td>
+        <td><a class="btn small secondary" href="/console/users/{{.ID}}">{{T "打开"}}</a></td>
+      </tr>
+      {{else}}<tr><td colspan="5" class="empty">
+        <p>{{T "没有匹配的用户"}}</p>
+        {{if .Query}}<a class="btn small secondary" href="/console/users">{{T "清除"}}</a>{{end}}
+      </td></tr>{{end}}
+      </tbody>
+    </table>
+  </div>
+</section>
 {{template "console_end" .}}{{end}}
 
 {{define "console_user"}}{{template "console_start" .}}
 <div class="page-head">
   <div>
+    <p class="page-kicker">{{T "身份与权限"}}</p>
     <h1>{{.Target.Username}}</h1>
     <p>{{.Target.DisplayName}} · {{.Target.Email}} · {{T "创建于"}} {{timefmt .Target.CreatedAt}}</p>
   </div>
@@ -115,7 +129,7 @@
             <input type="hidden" name="csrf" value="{{.CSRF}}">
             <div class="check-list">{{range .AllUnits}}<label><input type="checkbox" name="units" value="{{.ID}}" {{if has $.UserUnitIDs (uuidstring .ID)}}checked{{end}}> {{.Path}}</label>{{end}}</div>
             <label class="field"><span>{{T "主组织单元"}}</span><select name="primary"><option value="">—</option>{{range .AllUnits}}<option value="{{.ID}}">{{.Path}}</option>{{end}}</select></label>
-            <button class="btn" type="submit">{{T "保存归属"}}</button>
+            <div class="form-actions"><button class="btn" type="submit">{{T "保存归属"}}</button></div>
           </form>
         </details>
         {{end}}
@@ -144,9 +158,12 @@
         <form method="post" action="/console/users/{{.Target.ID}}/roles">
           <input type="hidden" name="csrf" value="{{.CSRF}}">
           <label class="field"><span>{{T "角色"}}</span><select name="role_key">{{range .Roles}}<option value="{{.Key}}">{{.Key}} · {{.Name}}</option>{{end}}</select></label>
-          <label class="field"><span>{{T "范围"}}</span><select name="scope_kind"><option value="tenant">{{T "租户"}}</option><option value="org_unit">{{T "组织单元"}}</option></select></label>
-          <label class="field"><span>{{T "组织单元"}}</span><select name="scope_id"><option value="">—</option>{{range .AllUnits}}<option value="{{.ID}}">{{.Path}}</option>{{end}}</select></label>
-          <button class="btn primary" type="submit">{{T "分配角色"}}</button>
+          <fieldset class="mt-sm">
+            <legend>{{T "范围"}}</legend>
+            <label class="field"><span>{{T "范围"}}</span><select name="scope_kind"><option value="tenant">{{T "租户"}}</option><option value="org_unit">{{T "组织单元"}}</option></select></label>
+            <label class="field"><span>{{T "组织单元"}}</span><select name="scope_id"><option value="">—</option>{{range .AllUnits}}<option value="{{.ID}}">{{.Path}}</option>{{end}}</select></label>
+          </fieldset>
+          <div class="form-actions"><button class="btn primary" type="submit">{{T "分配角色"}}</button></div>
         </form>
       </div>
     </section>

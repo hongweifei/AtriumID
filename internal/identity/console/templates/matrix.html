@@ -1,6 +1,10 @@
 {{define "console_matrix"}}{{template "console_start" .}}
 <div class="page-head">
-  <div><h1>{{T "Matrix"}}</h1><p>{{T "查看并管理 Synapse / MAS 部署。状态由部署控制脚本读取，配置变更由 setup.sh 应用。"}}</p></div>
+  <div>
+    <p class="page-kicker">{{T "协作"}}</p>
+    <h1>{{T "Matrix"}}</h1>
+    <p>{{T "查看并管理 Synapse / MAS 部署。状态由部署控制脚本读取，配置变更由 setup.sh 应用。"}}</p>
+  </div>
   <div class="actions">
     <a class="btn secondary" href="/console/matrix">{{T "刷新状态"}}</a>
     {{if and .Available (.Allow "deployment.settings.write")}}
@@ -15,16 +19,32 @@
 <div class="alert">{{T "Matrix 控制面未启用。请启用 ATRIUM_MATRIX_MANAGE 并配置本地控制脚本（ATRIUM_MATRIX_CONTROL_SCRIPT），或配置远程控制地址与令牌（ATRIUM_MATRIX_CONTROL_URL 与 ATRIUM_MATRIX_CONTROL_TOKEN），然后重启。"}}</div>
 {{else}}
 {{if .StatusError}}<div class="alert">{{T "读取部署状态失败："}}{{.StatusError}}</div>{{end}}
-{{if .Apply}}<div class="notice">{{T "配置应用完成。"}}{{T "变更："}}{{range .Apply.Changed}}<code>{{.}}</code> {{end}}{{T "重建："}}{{range .Apply.Recreated}}<code>{{.}}</code> {{end}}{{T "配置哈希："}}<code class="mono">{{.Apply.ConfigHash}}</code></div>{{end}}
-{{if .HasStatus}}<section class="cards" aria-label="{{T "部署状态"}}">
-  {{with .Status}}
-  <div class="stat"><div class="stat-label">{{T "已配置"}}</div><div class="stat-value"><span class="badge {{if .Configured}}success{{else}}neutral{{end}}">{{if .Configured}}{{T "是"}}{{else}}{{T "否"}}{{end}}</span></div><div class="stat-note">{{T "Matrix 配置是否已渲染"}}</div></div>
-  <div class="stat"><div class="stat-label">{{T "运行中"}}</div><div class="stat-value"><span class="badge {{if .Running}}success{{else}}danger{{end}}">{{if .Running}}{{T "是"}}{{else}}{{T "否"}}{{end}}</span></div><div class="stat-note">{{T "所有服务是否运行"}}</div></div>
-  <div class="stat"><div class="stat-label">{{T "降级"}}</div><div class="stat-value"><span class="badge {{if .Degraded}}warning{{else}}success{{end}}">{{if .Degraded}}{{T "是"}}{{else}}{{T "否"}}{{end}}</span></div><div class="stat-note">{{T "存在不健康服务或不一致"}}</div></div>
-  <div class="stat"><div class="stat-label">{{T "配置漂移"}}</div><div class="stat-value"><span class="badge {{if .Drift}}warning{{else}}success{{end}}">{{if .Drift}}{{T "是"}}{{else}}{{T "否"}}{{end}}</span></div><div class="stat-note">{{T "当前哈希与应用记录不同"}}</div></div>
-  {{end}}
-</section>{{end}}
-{{if .HasStatus}}{{with .Status}}
+{{if .Apply}}<div class="notice"><span class="flash-text">{{T "配置应用完成。"}}{{T "变更："}}{{range .Apply.Changed}}<code>{{.}}</code> {{end}}{{T "重建："}}{{range .Apply.Recreated}}<code>{{.}}</code> {{end}}{{T "配置哈希："}}<code class="mono">{{.Apply.ConfigHash}}</code></span></div>{{end}}
+
+<nav class="segmented" aria-label="Matrix">
+  {{if .HasStatus}}<a href="#matrix-status">{{T "状态"}}</a>{{end}}
+  {{if .Allow "deployment.settings.write"}}<a href="#matrix-lifecycle">{{T "Matrix 生命周期"}}</a>{{end}}
+  <a href="#deployment-branding">{{T "品牌"}}</a>
+  <a href="#matrix-upstreams">{{T "自定义提供方"}}</a>
+  <a href="#matrix-users">{{T "用户、房间与媒体"}}</a>
+  <a href="#matrix-control">{{T "控制面信息"}}</a>
+</nav>
+
+{{if .HasStatus}}
+<section class="panel" id="matrix-status">
+  <div class="panel-head"><h2>{{T "部署状态"}}</h2></div>
+  <div class="panel-body">
+    {{with .Status}}
+    <div class="cards">
+      <div class="stat"><div class="stat-label">{{T "已配置"}}</div><div class="stat-value"><span class="badge {{if .Configured}}success{{else}}neutral{{end}}">{{if .Configured}}{{T "是"}}{{else}}{{T "否"}}{{end}}</span></div><div class="stat-note">{{T "Matrix 配置是否已渲染"}}</div></div>
+      <div class="stat"><div class="stat-label">{{T "运行中"}}</div><div class="stat-value"><span class="badge {{if .Running}}success{{else}}danger{{end}}">{{if .Running}}{{T "是"}}{{else}}{{T "否"}}{{end}}</span></div><div class="stat-note">{{T "所有服务是否运行"}}</div></div>
+      <div class="stat"><div class="stat-label">{{T "降级"}}</div><div class="stat-value"><span class="badge {{if .Degraded}}warning{{else}}success{{end}}">{{if .Degraded}}{{T "是"}}{{else}}{{T "否"}}{{end}}</span></div><div class="stat-note">{{T "存在不健康服务或不一致"}}</div></div>
+      <div class="stat"><div class="stat-label">{{T "配置漂移"}}</div><div class="stat-value"><span class="badge {{if .Drift}}warning{{else}}success{{end}}">{{if .Drift}}{{T "是"}}{{else}}{{T "否"}}{{end}}</span></div><div class="stat-note">{{T "当前哈希与应用记录不同"}}</div></div>
+    </div>
+    {{end}}
+  </div>
+</section>
+{{with .Status}}
 <section class="panel">
   <div class="panel-head"><h2>{{T "版本与哈希"}}</h2></div>
   <div class="panel-body">
@@ -39,7 +59,7 @@
     </dl>
   </div>
 </section>
-<section class="panel">
+<section class="panel" id="matrix-services">
   <div class="panel-head"><h2>{{T "服务状态"}}</h2><span class="muted">{{T "允许按服务重启"}}</span></div>
   <form method="post" action="/console/matrix/restart" data-confirm="{{T "确认重启选中的服务？"}}">
     <input type="hidden" name="csrf" value="{{$.CSRF}}">
@@ -61,9 +81,11 @@
     {{if $.Allow "deployment.settings.write"}}<div class="panel-body"><button class="btn secondary" type="submit">{{T "重启选中服务"}}</button></div>{{end}}
   </form>
 </section>
-{{end}}{{end}}
+{{end}}
+{{end}}
+
 {{if .Allow "deployment.settings.write"}}
-<section class="panel">
+<section class="panel" id="matrix-lifecycle">
   <div class="panel-head"><h2>{{T "Matrix 生命周期"}}</h2></div>
   <div class="panel-body">
     <p class="muted-block">{{T "启用会写入缺失的 Matrix 令牌并启动部署；禁用只停止服务，不删除令牌或数据，重新启用会复用现有令牌。"}}</p>
@@ -71,17 +93,18 @@
       <form method="post" action="/console/matrix/enable" data-confirm="{{T "确认启用 Matrix？缺失的令牌会自动生成。"}}">
         <input type="hidden" name="csrf" value="{{.CSRF}}">
         <label class="field"><span>{{T "输入 ENABLE 确认"}}</span><input name="confirm" required placeholder="ENABLE" autocomplete="off"></label>
-        <button class="btn primary" type="submit">{{T "启用 Matrix"}}</button>
+        <div class="form-actions"><button class="btn primary" type="submit">{{T "启用 Matrix"}}</button></div>
       </form>
       <form method="post" action="/console/matrix/disable" data-confirm="{{T "确认禁用 Matrix？服务会停止，但令牌与数据保留。"}}">
         <input type="hidden" name="csrf" value="{{.CSRF}}">
         <label class="field"><span>{{T "输入 DISABLE 确认"}}</span><input name="confirm" required placeholder="DISABLE" autocomplete="off"></label>
-        <button class="btn danger" type="submit">{{T "禁用 Matrix"}}</button>
+        <div class="form-actions"><button class="btn danger" type="submit">{{T "禁用 Matrix"}}</button></div>
       </form>
     </div>
   </div>
 </section>
 {{end}}
+
 <section class="panel" id="deployment-branding">
   <div class="panel-head"><h2>{{T "部署品牌"}}</h2><span class="muted">{{T "部署级"}}</span></div>
   <div class="panel-body">
@@ -97,7 +120,7 @@
           <label class="field"><span>{{T "服务条款 URI"}}</span><input name="brand_tos_uri" value="{{.Brand.TOSURI}}" placeholder="https://..."></label>
         </div>
         <p class="muted-block">{{T "保存后写入 ATRIUM_BRAND_* 并调用部署控制脚本应用。留空 URI 会清除对应配置项。"}}</p>
-        <button class="btn primary" type="submit">{{T "保存部署品牌并应用"}}</button>
+        <div class="form-actions"><button class="btn primary" type="submit">{{T "保存部署品牌并应用"}}</button></div>
       </form>
       {{else}}
       <dl class="dl">
@@ -113,7 +136,8 @@
     {{end}}
   </div>
 </section>
-<section class="panel">
+
+<section class="panel" id="matrix-upstreams">
   <div class="panel-head"><h2>{{T "直连 MAS 上游"}}</h2><span class="muted">{{Tf "%d 个自定义提供方" .MASUpstreamCount}}</span></div>
   <div class="panel-body">
     <div class="alert">{{T "自定义 MAS 提供方追加在账号服务器 provider 之后，并绕过 Atrium 的多因素认证、SCIM 与策略。"}}</div>
@@ -122,19 +146,8 @@
     <div class="actions"><a class="btn secondary" href="/console/matrix/upstreams">{{T "管理上游提供方"}}</a></div>
   </div>
 </section>
-<section class="panel">
-  <div class="panel-head"><h2>{{T "用户、房间与媒体"}}</h2></div>
-  <div class="panel-body">
-    <p class="muted-block">{{T "Synapse 管理 API 用于列出用户、房间与媒体。停用、删除与清理操作会写入审计。"}}</p>
-    <div class="actions">
-      <a class="btn secondary" href="/console/matrix/users">{{T "用户"}}</a>
-      <a class="btn secondary" href="/console/matrix/rooms">{{T "房间"}}</a>
-      <a class="btn secondary" href="/console/matrix/media">{{T "媒体"}}</a>
-      <a class="btn secondary" href="/console/matrix/server">{{T "服务器版本"}}</a>
-    </div>
-  </div>
-</section>
-<section class="panel">
+
+<section class="panel" id="matrix-account-upstreams">
   <div class="panel-head"><h2>{{T "账号服务器上游"}}</h2><span class="muted">{{T "只读"}}</span></div>
   <div class="panel-body">
     {{if .UpstreamError}}<div class="alert">{{T "读取环境文件失败："}}{{.UpstreamError}}</div>{{end}}
@@ -150,7 +163,21 @@
     <p class="muted-block">{{T "ATRIUM_UPSTREAM_* 与社交登录定义账号服务器自身。直连 MAS 的提供方请在“上游提供方”页面管理，由部署控制脚本渲染。"}}</p>
   </div>
 </section>
-<section class="panel">
+
+<section class="panel" id="matrix-users">
+  <div class="panel-head"><h2>{{T "用户、房间与媒体"}}</h2></div>
+  <div class="panel-body">
+    <p class="muted-block">{{T "Synapse 管理 API 用于列出用户、房间与媒体。停用、删除与清理操作会写入审计。"}}</p>
+    <div class="actions">
+      <a class="btn secondary" href="/console/matrix/users">{{T "用户"}}</a>
+      <a class="btn secondary" href="/console/matrix/rooms">{{T "房间"}}</a>
+      <a class="btn secondary" href="/console/matrix/media">{{T "媒体"}}</a>
+      <a class="btn secondary" href="/console/matrix/server">{{T "服务器版本"}}</a>
+    </div>
+  </div>
+</section>
+
+<section class="panel" id="matrix-control">
   <div class="panel-head"><h2>{{T "控制面信息"}}</h2></div>
   <div class="panel-body">
     <dl class="dl">
@@ -165,7 +192,11 @@
 
 {{define "console_matrix_users"}}{{template "console_start" .}}
 <div class="page-head">
-  <div><h1>{{T "Matrix 用户"}}</h1><p>{{T "Synapse 本地账号列表。停用需要再次输入完整用户标识。"}}</p></div>
+  <div>
+    <p class="page-kicker">{{T "协作"}}</p>
+    <h1>{{T "Matrix 用户"}}</h1>
+    <p>{{T "Synapse 本地账号列表。停用需要再次输入完整用户标识。"}}</p>
+  </div>
   <div class="actions"><a class="btn secondary" href="/console/matrix">{{T "返回 Matrix"}}</a></div>
 </div>
 {{if .ListError}}<div class="alert">{{T "读取用户失败："}}{{.ListError}}</div>{{end}}
@@ -208,7 +239,7 @@
         <label class="field"><span>{{T "确认用户标识"}}</span><input name="confirm" required placeholder="@user:example.com" autocomplete="off"></label>
       </div>
       <label class="inline"><input type="checkbox" name="erase"> {{T "同时擦除用户数据"}}</label>
-      <button class="btn danger" type="submit">{{T "停用用户"}}</button>
+      <div class="form-actions"><button class="btn danger" type="submit">{{T "停用用户"}}</button></div>
     </form>
   </div>
 </details>
@@ -217,7 +248,11 @@
 
 {{define "console_matrix_rooms"}}{{template "console_start" .}}
 <div class="page-head">
-  <div><h1>{{T "Matrix 房间"}}</h1><p>{{T "Synapse 房间列表。删除需要再次输入完整房间标识。"}}</p></div>
+  <div>
+    <p class="page-kicker">{{T "协作"}}</p>
+    <h1>{{T "Matrix 房间"}}</h1>
+    <p>{{T "Synapse 房间列表。删除需要再次输入完整房间标识。"}}</p>
+  </div>
   <div class="actions"><a class="btn secondary" href="/console/matrix">{{T "返回 Matrix"}}</a></div>
 </div>
 {{if .ListError}}<div class="alert">{{T "读取房间失败："}}{{.ListError}}</div>{{end}}
@@ -261,7 +296,7 @@
       </div>
       <label class="inline"><input type="checkbox" name="block"> {{T "封禁该房间"}}</label>
       <label class="inline"><input type="checkbox" name="purge"> {{T "清除房间历史"}}</label>
-      <button class="btn danger" type="submit">{{T "删除房间"}}</button>
+      <div class="form-actions"><button class="btn danger" type="submit">{{T "删除房间"}}</button></div>
     </form>
   </div>
 </details>
@@ -270,7 +305,11 @@
 
 {{define "console_matrix_media"}}{{template "console_start" .}}
 <div class="page-head">
-  <div><h1>{{T "Matrix 媒体"}}</h1><p>{{T "查看本地与远程媒体缓存，并按截止时间清理远程缓存。"}}</p></div>
+  <div>
+    <p class="page-kicker">{{T "协作"}}</p>
+    <h1>{{T "Matrix 媒体"}}</h1>
+    <p>{{T "查看本地与远程媒体缓存，并按截止时间清理远程缓存。"}}</p>
+  </div>
   <div class="actions"><a class="btn secondary" href="/console/matrix">{{T "返回 Matrix"}}</a></div>
 </div>
 {{if .ListError}}<div class="alert">{{T "读取媒体失败："}}{{.ListError}}</div>{{end}}
@@ -319,7 +358,7 @@
         <label class="field"><span>{{T "输入 PURGE 确认"}}</span><input name="confirm" required placeholder="PURGE" autocomplete="off"></label>
       </div>
       <p class="muted-block">{{T "缓存清理是全局操作，对所有服务器的远程媒体缓存生效，并保留截止时间之后的条目。"}}</p>
-      <button class="btn danger" type="submit">{{T "清理缓存"}}</button>
+      <div class="form-actions"><button class="btn danger" type="submit">{{T "清理缓存"}}</button></div>
     </form>
   </div>
 </details>
@@ -328,7 +367,11 @@
 
 {{define "console_matrix_server"}}{{template "console_start" .}}
 <div class="page-head">
-  <div><h1>{{T "Matrix 服务器"}}</h1><p>{{T "读取 Synapse 服务器版本。管理 API 不可用时请检查环境文件中的管理地址与令牌。"}}</p></div>
+  <div>
+    <p class="page-kicker">{{T "协作"}}</p>
+    <h1>{{T "Matrix 服务器"}}</h1>
+    <p>{{T "读取 Synapse 服务器版本。管理 API 不可用时请检查环境文件中的管理地址与令牌。"}}</p>
+  </div>
   <div class="actions">
     <a class="btn secondary" href="/console/matrix/server">{{T "重试"}}</a>
     <a class="btn ghost" href="/console/matrix">{{T "返回 Matrix"}}</a>
@@ -349,12 +392,16 @@
 
 {{define "console_matrix_logs"}}{{template "console_start" .}}
 <div class="page-head">
-  <div><h1>{{T "Matrix 日志"}}</h1><p>{{Tf "服务 %s 的最后 %d 行日志。" .Service .Tail}}</p></div>
+  <div>
+    <p class="page-kicker">{{T "协作"}}</p>
+    <h1>{{T "Matrix 日志"}}</h1>
+    <p>{{Tf "服务 %s 的最后 %d 行日志。" .Service .Tail}}</p>
+  </div>
   <div class="actions"><a class="btn secondary" href="/console/matrix">{{T "返回 Matrix"}}</a></div>
 </div>
-<div class="actions">
-  {{range .Services}}<a class="btn small {{if eq . $.Service}}primary{{else}}secondary{{end}}" href="/console/matrix/logs?service={{.}}">{{.}}</a>{{end}}
-</div>
+<nav class="segmented" aria-label="{{T "服务"}}">
+  {{range .Services}}<a href="/console/matrix/logs?service={{.}}"{{if eq . $.Service}} class="active" aria-current="true"{{end}}>{{.}}</a>{{end}}
+</nav>
 <section class="panel">
   <div class="panel-head"><h2>{{T "日志输出"}}</h2><span class="muted mono">{{.Service}}</span></div>
   <div class="panel-body flush">
@@ -365,7 +412,11 @@
 
 {{define "console_matrix_upstreams"}}{{template "console_start" .}}
 <div class="page-head">
-  <div><h1>{{T "Matrix 上游提供方"}}</h1><p>{{T "管理 MAS 直连 OAuth2/OIDC 提供方。配置写入 ATRIUM_MAS_UPSTREAMS，由部署控制脚本渲染。"}}</p></div>
+  <div>
+    <p class="page-kicker">{{T "协作"}}</p>
+    <h1>{{T "Matrix 上游提供方"}}</h1>
+    <p>{{T "管理 MAS 直连 OAuth2/OIDC 提供方。配置写入 ATRIUM_MAS_UPSTREAMS，由部署控制脚本渲染。"}}</p>
+  </div>
   <div class="actions"><a class="btn secondary" href="/console/matrix">{{T "返回 Matrix"}}</a></div>
 </div>
 <div class="alert">{{T "自定义 MAS 提供方追加在账号服务器 provider 之后，并绕过 Atrium 的多因素认证、SCIM 与策略。仅在企业身份提供方无法通过账号服务器接入时使用。"}}</div>
@@ -417,7 +468,7 @@
         <label class="field"><span>{{T "范围"}}</span><input name="scope" value="openid profile email offline_access" autocomplete="off"></label>
         <label class="field"><span>{{T "发现模式"}}</span><select name="discovery_mode"><option value="">{{T "默认"}}</option><option value="oidc">oidc</option><option value="insecure">insecure</option></select></label>
       </div>
-      <button class="btn primary" type="submit">{{T "保存并应用"}}</button>
+      <div class="form-actions"><button class="btn primary" type="submit">{{T "保存并应用"}}</button></div>
     </form>
   </div>
 </details>
@@ -436,13 +487,13 @@
         <label class="field"><span>{{T "范围"}}</span><input name="scope" value="{{.Scope}}"></label>
         <label class="field"><span>{{T "发现模式"}}</span><select name="discovery_mode"><option value="" {{if not .DiscoveryMode}}selected{{end}}>{{T "默认"}}</option><option value="oidc" {{if eq .DiscoveryMode "oidc"}}selected{{end}}>oidc</option><option value="insecure" {{if eq .DiscoveryMode "insecure"}}selected{{end}}>insecure</option></select></label>
       </div>
-      <button class="btn primary" type="submit">{{T "保存并应用"}}</button>
+      <div class="form-actions"><button class="btn primary" type="submit">{{T "保存并应用"}}</button></div>
     </form>
     <form method="post" action="/console/matrix/upstreams/delete" data-confirm="{{Tf "确认删除上游提供方 %s？" .ID}}">
       <input type="hidden" name="csrf" value="{{$.CSRF}}">
       <input type="hidden" name="id" value="{{.ID}}">
       <label class="field"><span>{{T "输入提供方标识确认"}}</span><input name="confirm" required placeholder="{{.ID}}" autocomplete="off"></label>
-      <button class="btn danger" type="submit">{{T "删除提供方"}}</button>
+      <div class="form-actions"><button class="btn danger" type="submit">{{T "删除提供方"}}</button></div>
     </form>
   </div>
 </details>

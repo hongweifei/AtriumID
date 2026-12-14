@@ -1,12 +1,16 @@
 {{define "console_clients"}}{{template "console_start" .}}
 <div class="page-head">
-  <div><h1>{{T "OIDC 客户端"}}</h1><p>{{T "下游应用通过授权码与 PKCE 接入，回调地址必须精确匹配。"}}</p></div>
-  <div class="actions"><a class="btn primary" href="#create-client">{{T "注册客户端"}}</a></div>
+  <div>
+    <p class="page-kicker">{{T "应用接入"}}</p>
+    <h1>{{T "OIDC 客户端"}}</h1>
+    <p>{{T "下游应用通过授权码与 PKCE 接入，回调地址必须精确匹配。"}}</p>
+  </div>
+  <div class="actions">{{if .Allow "oidc.client.manage"}}<a class="btn primary" href="#create-client">{{T "注册客户端"}}</a>{{end}}</div>
 </div>
 {{if .NewSecret}}<div class="notice">客户端 <code>{{.NewClientID}}</code> {{T "已创建，密钥"}} <code id="clientSecret">{{.NewSecret}}</code> {{T "只显示一次。"}}<button class="btn small secondary" type="button" data-copy="#clientSecret">{{T "复制"}}</button></div>{{end}}
 {{if .NewToken}}<div class="notice">{{if .NewTokenName}}{{.NewTokenName}} · {{end}}{{T "注册令牌"}} <code id="registrationToken">{{.NewToken}}</code> {{T "只显示一次。"}}<button class="btn small secondary" type="button" data-copy="#registrationToken">{{T "复制"}}</button></div>{{end}}
 
-<section class="panel">
+<section class="panel" id="discovery">
   <div class="panel-head"><h2>{{T "应用接入"}}</h2><span class="muted">{{T "OIDC 发现与动态注册"}}</span></div>
   <div class="panel-body">
     <dl class="dl">
@@ -24,7 +28,8 @@
       <thead><tr><th>{{T "标识"}}</th><th>{{T "名称"}}</th><th>{{T "类型"}}</th><th>{{T "回调地址"}}</th><th></th></tr></thead>
       <tbody>
       {{range .Clients}}<tr>
-        <td class="mono"><a class="table-link" href="/console/clients/{{.ClientID}}">{{.ClientID}}</a></td><td>{{.Name}}</td>
+        <td class="mono"><a class="table-link" href="/console/clients/{{.ClientID}}">{{.ClientID}}</a></td>
+        <td>{{if .Name}}{{.Name}}{{else}}—{{end}}</td>
         <td>{{if .IsPublic}}<span class="badge neutral">{{T "公共"}}</span>{{else}}<span class="badge success">{{T "机密"}}</span>{{end}}</td>
         <td class="muted">{{range .RedirectURIs}}<div class="mono">{{.}}</div>{{end}}</td>
         <td><div class="actions">
@@ -39,51 +44,53 @@
 </section>
 
 {{if .Allow "oidc.client.manage"}}
-<details class="panel" id="registration-tokens">
-  <summary>{{T "初始访问令牌"}}</summary>
-  <div class="panel-body">
-    <p class="muted">{{T "用于 RFC 7591 动态客户端注册。令牌只在创建时显示一次，可按需撤销。"}}</p>
-    <form method="post" action="/console/clients/registration-tokens" class="mt-sm">
-      <input type="hidden" name="csrf" value="{{.CSRF}}">
-      <div class="grid">
-        <label class="field"><span>{{T "用途说明"}}</span><input name="label" autocomplete="off" placeholder="{{T "例如：CI 注册机器人"}}"></label>
-      </div>
-      <button class="btn primary" type="submit">{{T "创建注册令牌"}}</button>
-    </form>
-    <div class="table-wrap mt">
-      <table>
-        <thead><tr><th>{{T "用途"}}</th><th>{{T "创建时间"}}</th><th>{{T "状态"}}</th><th></th></tr></thead>
-        <tbody>
-        {{range .Tokens}}<tr>
-          <td>{{if .Label}}{{.Label}}{{else}}—{{end}}</td>
-          <td class="muted">{{timefmt .CreatedAt}}</td>
-          <td>{{if .RevokedAt}}<span class="badge danger">{{T "已撤销"}}</span>{{else}}<span class="badge success">{{T "有效"}}</span>{{end}}</td>
-          <td>{{if not .RevokedAt}}<form method="post" action="/console/clients/registration-tokens/{{.ID}}/revoke" data-confirm="{{T "确认撤销此注册令牌？"}}"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="btn danger small" type="submit">{{T "撤销"}}</button></form>{{end}}</td>
-        </tr>{{else}}<tr><td colspan="4" class="empty">{{T "尚未创建注册令牌"}}</td></tr>{{end}}
-        </tbody>
-      </table>
+<div class="split">
+  <details class="panel" id="create-client">
+    <summary>{{T "注册客户端"}}</summary>
+    <div class="panel-body">
+      <form method="post" action="/console/clients">
+        <input type="hidden" name="csrf" value="{{.CSRF}}">
+        <div class="grid">
+          <label class="field"><span>{{T "标识"}}</span><input name="client_id" required autocomplete="off"></label>
+          <label class="field"><span>{{T "名称"}}</span><input name="name" autocomplete="off"></label>
+          <label class="field"><span>{{T "授权类型"}}</span><input name="grant_types" value="authorization_code refresh_token"></label>
+          <label class="field"><span>{{T "范围"}}</span><input name="scopes" value="openid profile email offline_access"></label>
+          <label class="field"><span>{{T "后通道登出地址"}}</span><input name="backchannel_logout_uri" type="url"></label>
+          <label class="field"><span>{{T "公共客户端"}}</span><select name="public"><option value="false">{{T "否"}}</option><option value="true">{{T "是"}}</option></select></label>
+        </div>
+        <label class="field"><span>{{T "回调地址，每行一个"}}</span><textarea name="redirect_uris" required placeholder="https://app.example.com/oidc/callback"></textarea></label>
+        <label class="field"><span>{{T "登出后回调地址，每行一个"}}</span><textarea name="post_logout_redirect_uris" placeholder="https://app.example.com/"></textarea></label>
+        <div class="form-actions"><button class="btn primary" type="submit">{{T "创建客户端"}}</button></div>
+      </form>
     </div>
-  </div>
-</details>
+  </details>
 
-<details class="panel" id="create-client">
-  <summary>{{T "注册客户端"}}</summary>
-  <div class="panel-body">
-    <form method="post" action="/console/clients">
-      <input type="hidden" name="csrf" value="{{.CSRF}}">
-      <div class="grid">
-        <label class="field"><span>{{T "标识"}}</span><input name="client_id" required autocomplete="off"></label>
-        <label class="field"><span>{{T "名称"}}</span><input name="name" autocomplete="off"></label>
-        <label class="field"><span>{{T "授权类型"}}</span><input name="grant_types" value="authorization_code refresh_token"></label>
-        <label class="field"><span>{{T "范围"}}</span><input name="scopes" value="openid profile email offline_access"></label>
-        <label class="field"><span>{{T "后通道登出地址"}}</span><input name="backchannel_logout_uri" type="url"></label>
-        <label class="field"><span>{{T "公共客户端"}}</span><select name="public"><option value="false">{{T "否"}}</option><option value="true">{{T "是"}}</option></select></label>
+  <details class="panel" id="registration-tokens">
+    <summary>{{T "初始访问令牌"}}</summary>
+    <div class="panel-body">
+      <p class="muted-block">{{T "用于 RFC 7591 动态客户端注册。令牌只在创建时显示一次，可按需撤销。"}}</p>
+      <form method="post" action="/console/clients/registration-tokens">
+        <input type="hidden" name="csrf" value="{{.CSRF}}">
+        <div class="grid">
+          <label class="field"><span>{{T "用途说明"}}</span><input name="label" autocomplete="off" placeholder="{{T "例如：CI 注册机器人"}}"></label>
+        </div>
+        <div class="form-actions"><button class="btn primary" type="submit">{{T "创建注册令牌"}}</button></div>
+      </form>
+      <div class="table-wrap mt">
+        <table>
+          <thead><tr><th>{{T "用途"}}</th><th>{{T "创建时间"}}</th><th>{{T "状态"}}</th><th></th></tr></thead>
+          <tbody>
+          {{range .Tokens}}<tr>
+            <td>{{if .Label}}{{.Label}}{{else}}—{{end}}</td>
+            <td class="muted">{{timefmt .CreatedAt}}</td>
+            <td>{{if .RevokedAt}}<span class="badge danger">{{T "已撤销"}}</span>{{else}}<span class="badge success">{{T "有效"}}</span>{{end}}</td>
+            <td>{{if not .RevokedAt}}<form method="post" action="/console/clients/registration-tokens/{{.ID}}/revoke" data-confirm="{{T "确认撤销此注册令牌？"}}"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="btn danger small" type="submit">{{T "撤销"}}</button></form>{{end}}</td>
+          </tr>{{else}}<tr><td colspan="4" class="empty">{{T "尚未创建注册令牌"}}</td></tr>{{end}}
+          </tbody>
+        </table>
       </div>
-      <label class="field"><span>{{T "回调地址，每行一个"}}</span><textarea name="redirect_uris" required placeholder="https://app.example.com/oidc/callback"></textarea></label>
-      <label class="field"><span>{{T "登出后回调地址，每行一个"}}</span><textarea name="post_logout_redirect_uris" placeholder="https://app.example.com/"></textarea></label>
-      <button class="btn primary" type="submit">{{T "创建客户端"}}</button>
-    </form>
-  </div>
-</details>
+    </div>
+  </details>
+</div>
 {{end}}
 {{template "console_end" .}}{{end}}

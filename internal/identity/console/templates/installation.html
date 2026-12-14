@@ -1,10 +1,14 @@
 {{define "console_installation"}}{{template "console_start" .}}
 <div class="page-head">
-  <div><h1>{{T "安装配置"}}</h1><p>{{T "修改站点域名与 HTTPS 证书。保存后账号服务器自动重启。"}}</p></div>
+  <div>
+    <p class="page-kicker">{{T "系统"}}</p>
+    <h1>{{T "安装配置"}}</h1>
+    <p>{{T "修改站点域名与 HTTPS 证书。保存后账号服务器自动重启。"}}</p>
+  </div>
   <div class="actions"><a class="btn secondary" href="/console/settings">{{T "重新读取"}}</a></div>
 </div>
 
-<section class="panel">
+<section class="panel" id="runtime-settings">
   <div class="panel-head"><h2>{{T "运行时配置已移至应用配置"}}</h2></div>
   <div class="panel-body">
     <p class="muted-block">{{T "SMTP、Matrix、第三方登录、审计与口令策略等运行时设置已由数据库管理，本页不再保存这些字段。"}}</p>
@@ -16,28 +20,32 @@
 {{if .Error}}<div class="alert">{{T .Error}}</div>{{end}}
 <form method="post" action="/console/settings">
   <input type="hidden" name="csrf" value="{{.CSRF}}">
-  <section class="panel">
-    <div class="panel-head"><h2>{{T "站点"}}</h2></div>
+  <section class="panel" id="site">
+    <div class="panel-head"><h2>{{T "站点"}}</h2><span class="muted">{{T "部署级"}}</span></div>
     <div class="panel-body">
-      <label class="field"><span>{{T "站点域名"}}</span><input name="domain" value="{{.Domain}}" required {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
+      <div class="grid">
+        <label class="field"><span>{{T "站点域名"}}</span><input name="domain" value="{{.Domain}}" required {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
+      </div>
       <p class="muted-block">{{T "修改域名会改变签发者、WebAuthn RPID 与管理控制台地址，现有通行密钥需要重新注册。"}}</p>
     </div>
   </section>
 
-  <section class="panel">
-    <div class="panel-head"><h2>{{T "HTTPS 证书"}}</h2></div>
+  <section class="panel" id="tls">
+    <div class="panel-head"><h2>{{T "HTTPS 证书"}}</h2>{{if .HasCertificate}}<span class="badge success">{{T "已配置"}}</span>{{else}}<span class="badge neutral">{{T "未配置"}}</span>{{end}}</div>
     <div class="panel-body">
-      <div class="check-list">
-        <label><input type="radio" name="tls_mode" value="self_signed" checked> {{T "为当前域名生成自签名证书"}}</label>
-        <label><input type="radio" name="tls_mode" value="upload"> {{T "上传证书与私钥 PEM"}}</label>
+      <div class="choice-grid">
+        <label class="choice"><input type="radio" name="tls_mode" value="self_signed" checked> <span>{{T "为当前域名生成自签名证书"}}</span></label>
+        <label class="choice"><input type="radio" name="tls_mode" value="upload"> <span>{{T "上传证书与私钥 PEM"}}</span></label>
       </div>
-      <label class="field"><span>{{T "证书 PEM"}}</span><textarea name="tls_cert_pem" rows="5" placeholder="-----BEGIN CERTIFICATE-----" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></textarea></label>
-      <label class="field"><span>{{T "私钥 PEM"}}</span><textarea name="tls_key_pem" rows="5" placeholder="-----BEGIN PRIVATE KEY-----" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></textarea></label>
+      <div class="grid mt-sm">
+        <label class="field"><span>{{T "证书 PEM"}}</span><textarea name="tls_cert_pem" rows="5" placeholder="-----BEGIN CERTIFICATE-----" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></textarea></label>
+        <label class="field"><span>{{T "私钥 PEM"}}</span><textarea name="tls_key_pem" rows="5" placeholder="-----BEGIN PRIVATE KEY-----" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></textarea></label>
+      </div>
     </div>
   </section>
 
-  <section class="panel">
-    <div class="panel-head"><h2>{{T "部署信息"}}</h2></div>
+  <section class="panel" id="deployment-info">
+    <div class="panel-head"><h2>{{T "部署信息"}}</h2><span class="muted">{{T "只读"}}</span></div>
     <div class="panel-body">
       <dl class="dl">
         <dt>{{T "部署方式"}}</dt><dd>{{modeName .Mode}}</dd>
@@ -45,17 +53,28 @@
         <dt>{{T "配置文件"}}</dt><dd class="mono">{{.EnvFile}}</dd>
       </dl>
       <p class="muted-block">{{T "数据库连接、监听端口与数据目录不支持在线修改；这些变更需要重新执行首次安装或修改环境文件后重启。"}}</p>
-      <div class="actions">
-        {{if $.Allow "deployment.settings.write"}}<button class="btn primary" type="submit">{{T "保存并重启"}}</button>{{else}}<span class="muted">{{T "当前账号没有修改权限。"}}</span>{{end}}
-      </div>
     </div>
   </section>
+
+  <div class="config-actions">
+    <div class="config-actions-text">
+      <strong>{{T "保存并重启"}}</strong>
+      <span>{{T "修改站点域名与 HTTPS 证书。保存后账号服务器自动重启。"}}</span>
+    </div>
+    {{if $.Allow "deployment.settings.write"}}<button class="btn primary" type="submit">{{T "保存并重启"}}</button>{{else}}<span class="muted">{{T "当前账号没有修改权限。"}}</span>{{end}}
+  </div>
 </form>
+
 {{if .HasBackup}}
-<form method="post" action="/console/settings/rollback" data-confirm="{{T "确认回滚上一版配置？服务会再次重启。"}}">
-  <input type="hidden" name="csrf" value="{{.CSRF}}">
-  <button class="btn secondary" type="submit">{{T "回滚上一版配置"}}</button>
-</form>
+<section class="panel" id="rollback">
+  <div class="panel-head"><h2>{{T "回滚上一版配置"}}</h2><span class="muted">{{T "部署级"}}</span></div>
+  <div class="panel-body">
+    <form method="post" action="/console/settings/rollback" data-confirm="{{T "确认回滚上一版配置？服务会再次重启。"}}">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <div class="form-actions"><button class="btn danger" type="submit">{{T "回滚上一版配置"}}</button></div>
+    </form>
+  </div>
+</section>
 {{end}}
 {{end}}
 {{template "console_end" .}}{{end}}

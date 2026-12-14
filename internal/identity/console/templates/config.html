@@ -1,11 +1,15 @@
 {{define "console_config"}}{{template "console_start" .}}
 <div class="page-head">
-  <div><h1>{{T "应用配置"}}</h1><p>{{T "以下设置存储在数据库中，保存后账号服务器会自动重启。"}}</p></div>
+  <div>
+    <p class="page-kicker">{{T "系统"}}</p>
+    <h1>{{T "应用配置"}}</h1>
+    <p>{{T "以下设置存储在数据库中，保存后账号服务器会自动重启。"}}</p>
+  </div>
 </div>
 <form method="post" action="/console/config">
   <input type="hidden" name="csrf" value="{{.CSRF}}">
   {{range .Groups}}
-  <section class="panel config-section">
+  <section class="panel config-section" id="config-{{.Key}}">
     <div class="panel-head"><h2>{{.Label}}</h2></div>
     <div class="panel-body">
       {{if .Help}}<p class="muted-block">{{.Help}}</p>{{end}}
@@ -45,19 +49,23 @@
   </div>
 </form>
 
-<section class="panel config-section">
+<section class="panel config-section" id="bootstrap">
   <div class="panel-head"><h2>{{T "启动配置"}}</h2><span class="muted">{{T "只读"}}</span></div>
   <div class="panel-body">
-    <dl class="dl">
-      <dt>{{T "签发者"}}</dt><dd class="mono">{{or .Bootstrap.Issuer "—"}}</dd>
-      <dt>{{T "HTTP 监听地址"}}</dt><dd class="mono">{{or .Bootstrap.HTTPAddr "—"}}</dd>
-      <dt>{{T "数据目录"}}</dt><dd class="mono">{{or .Bootstrap.DataDir "—"}}</dd>
-      <dt>{{T "数据库连接"}}</dt><dd class="mono">{{or .Bootstrap.DatabaseURL "—"}}</dd>
-      <dt>{{T "环境文件"}}</dt><dd class="mono">{{or .Bootstrap.EnvFile "—"}}</dd>
-      <dt>{{T "TLS 证书"}}</dt><dd class="mono">{{or .Bootstrap.TLSCertFile "—"}}</dd>
-      <dt>{{T "TLS 私钥"}}</dt><dd class="mono">{{or .Bootstrap.TLSKeyFile "—"}}</dd>
-      <dt>{{T "密钥提供方"}}</dt><dd class="mono">{{or .Bootstrap.SecretsProvider "—"}}</dd>
-    </dl>
+    <div class="split">
+      <dl class="dl">
+        <dt>{{T "签发者"}}</dt><dd class="mono">{{or .Bootstrap.Issuer "—"}}</dd>
+        <dt>{{T "HTTP 监听地址"}}</dt><dd class="mono">{{or .Bootstrap.HTTPAddr "—"}}</dd>
+        <dt>{{T "数据目录"}}</dt><dd class="mono">{{or .Bootstrap.DataDir "—"}}</dd>
+        <dt>{{T "数据库连接"}}</dt><dd class="mono">{{or .Bootstrap.DatabaseURL "—"}}</dd>
+      </dl>
+      <dl class="dl">
+        <dt>{{T "环境文件"}}</dt><dd class="mono">{{or .Bootstrap.EnvFile "—"}}</dd>
+        <dt>{{T "TLS 证书"}}</dt><dd class="mono">{{or .Bootstrap.TLSCertFile "—"}}</dd>
+        <dt>{{T "TLS 私钥"}}</dt><dd class="mono">{{or .Bootstrap.TLSKeyFile "—"}}</dd>
+        <dt>{{T "密钥提供方"}}</dt><dd class="mono">{{or .Bootstrap.SecretsProvider "—"}}</dd>
+      </dl>
+    </div>
     <p class="muted-block">{{T "这些是启动时的环境配置，需要修改配置文件或服务设置后重启，不能在本页修改。"}}</p>
   </div>
 </section>

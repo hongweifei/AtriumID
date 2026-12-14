@@ -99,7 +99,11 @@ func TestConsoleSAMLTemplatesRender(t *testing.T) {
 	actor := &store.User{ID: uuid.New(), Username: "operator", Status: "active"}
 	tenant := &store.Tenant{ID: uuid.New(), Slug: "acme", Name: "Acme"}
 	view := consoleSAMLData{
-		consoleView: consoleView{Title: "SAML", CSRF: "csrf", User: actor, Tenant: tenant},
+		consoleView: consoleView{Title: "SAML", CSRF: "csrf", User: actor, Tenant: tenant, NavGroups: []navGroup{{
+			Key: "apps", Label: "Applications", Entries: []navEntry{
+				{Key: "saml", Href: "/console/saml", Label: "SAML applications", Group: "apps"},
+			},
+		}}},
 		IdPEnabled:  true,
 		MetadataURL: "https://id.example.test/saml/acme/metadata",
 		SSOURL:      "https://id.example.test/saml/acme/sso",
@@ -112,7 +116,11 @@ func TestConsoleSAMLTemplatesRender(t *testing.T) {
 		t.Fatalf("list template = %d: %s", recorder.Code, recorder.Body.String())
 	}
 	row := consoleSAMLData{
-		consoleView: consoleView{Title: "SAML", CSRF: "csrf", User: actor, Tenant: tenant},
+		consoleView: consoleView{Title: "SAML", CSRF: "csrf", User: actor, Tenant: tenant, NavGroups: []navGroup{{
+			Key: "apps", Label: "Applications", Entries: []navEntry{
+				{Key: "saml", Href: "/console/saml", Label: "SAML applications", Group: "apps"},
+			},
+		}}},
 		Editing: &store.SAMLServiceProvider{
 			ID: uuid.New(), EntityID: "urn:example:sp", DisplayName: "Example",
 			ACSURL: "https://sp.example.test/acs", SLOURL: "https://sp.example.test/slo",

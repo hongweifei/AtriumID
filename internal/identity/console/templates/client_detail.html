@@ -1,7 +1,8 @@
 {{define "console_client"}}{{template "console_start" .}}
 <div class="page-head">
   <div>
-    <h1>{{.Client.Name}}</h1>
+    <p class="page-kicker">{{T "应用接入"}}</p>
+    <h1>{{if .Client.Name}}{{.Client.Name}}{{else}}{{.Client.ClientID}}{{end}}</h1>
     <p><code>{{.Client.ClientID}}</code> · {{T "创建于"}} {{timefmt .Client.CreatedAt}}</p>
   </div>
   <div class="actions">
@@ -14,7 +15,7 @@
 
 <div class="split">
   <div>
-    <section class="panel">
+    <section class="panel" id="client-config">
       <div class="panel-head"><h2>{{T "客户端配置"}}</h2><span class="muted">{{T "标识不可修改"}}</span></div>
       <div class="panel-body">
         <form method="post" action="/console/clients/{{.Client.ClientID}}/update">
@@ -44,7 +45,7 @@
             <label class="field"><span>{{T "后通道登出地址"}}</span><input name="backchannel_logout_uri" type="url" value="{{.Client.BackchannelLogoutURI}}"></label>
             <label class="field"><span>{{T "公共客户端"}}</span><select name="public"><option value="false" {{if not .Client.IsPublic}}selected{{end}}>{{T "否"}}</option><option value="true" {{if .Client.IsPublic}}selected{{end}}>{{T "是"}}</option></select></label>
           </div>
-          <button class="btn primary" type="submit">{{T "保存配置"}}</button>
+          <div class="form-actions"><button class="btn primary" type="submit">{{T "保存配置"}}</button></div>
         </form>
       </div>
     </section>
@@ -52,7 +53,7 @@
     <section class="panel">
       <div class="panel-head"><h2>{{T "应用角色"}}</h2><span class="muted">{{T "仅在授权给该客户端的令牌中返回"}}</span></div>
       <div class="panel-body">
-        <p class="muted">{{T "应用角色以 app_roles 声明返回，不会与其他客户端的角色混合。"}}</p>
+        <p class="muted-block">{{T "应用角色以 app_roles 声明返回，不会与其他客户端的角色混合。"}}</p>
         <div class="table-wrap">
           <table>
             <thead><tr><th>{{T "标识"}}</th><th>{{T "名称"}}</th><th>{{T "说明"}}</th><th></th></tr></thead>
@@ -73,26 +74,9 @@
               <label class="field"><span>{{T "名称"}}</span><input name="name" autocomplete="off"></label>
             </div>
             <label class="field"><span>{{T "说明"}}</span><input name="description" autocomplete="off"></label>
-            <button class="btn" type="submit">{{T "创建角色"}}</button>
+            <div class="form-actions"><button class="btn" type="submit">{{T "创建角色"}}</button></div>
           </form>
         </details>
-      </div>
-    </section>
-  </div>
-
-  <div>
-    <section class="panel">
-      <div class="panel-head"><h2>{{T "密钥轮换"}}</h2></div>
-      <div class="panel-body">
-        {{if .Client.IsPublic}}
-        <p class="muted">{{T "公共客户端不使用客户端密钥，只能使用 PKCE。"}}</p>
-        {{else}}
-        <p class="muted">{{T "轮换后旧密钥立即失效。请先准备好更新下游应用配置。"}}</p>
-        <form method="post" action="/console/clients/{{.Client.ClientID}}/rotate-secret" data-confirm="{{T "确认轮换客户端密钥？旧密钥会立即失效。"}}" data-confirm-typed="{{.Client.ClientID}}">
-          <input type="hidden" name="csrf" value="{{.CSRF}}">
-          <button class="btn danger" type="submit">{{T "轮换密钥"}}</button>
-        </form>
-        {{end}}
       </div>
     </section>
 
@@ -102,11 +86,13 @@
         {{if .Roles}}
         <form method="post" action="/console/clients/{{.Client.ClientID}}/bindings">
           <input type="hidden" name="csrf" value="{{.CSRF}}">
-          <label class="field"><span>{{T "用户"}}</span><select name="user_id">{{range .Users}}<option value="{{.ID}}">{{.Username}} · {{.DisplayName}}</option>{{end}}</select></label>
-          <label class="field"><span>{{T "应用角色"}}</span><select name="role_id">{{range .Roles}}<option value="{{.ID}}">{{.Key}} · {{.Name}}</option>{{end}}</select></label>
-          <button class="btn primary" type="submit">{{T "分配角色"}}</button>
+          <div class="grid">
+            <label class="field"><span>{{T "用户"}}</span><select name="user_id">{{range .Users}}<option value="{{.ID}}">{{.Username}} · {{.DisplayName}}</option>{{end}}</select></label>
+            <label class="field"><span>{{T "应用角色"}}</span><select name="role_id">{{range .Roles}}<option value="{{.ID}}">{{.Key}} · {{.Name}}</option>{{end}}</select></label>
+          </div>
+          <div class="form-actions"><button class="btn primary" type="submit">{{T "分配角色"}}</button></div>
         </form>
-        {{else}}<p class="muted">{{T "先创建应用角色再分配。"}}</p>{{end}}
+        {{else}}<p class="muted-block">{{T "先创建应用角色再分配。"}}</p>{{end}}
         <div class="table-wrap mt">
           <table>
             <thead><tr><th>{{T "用户"}}</th><th>{{T "角色"}}</th><th>{{T "分配时间"}}</th><th></th></tr></thead>
@@ -126,8 +112,25 @@
         </div>
       </div>
     </section>
+  </div>
 
-    <section class="panel">
+  <div>
+    <section class="panel" id="rotate-secret">
+      <div class="panel-head"><h2>{{T "密钥轮换"}}</h2><span class="badge {{if .Client.IsPublic}}neutral{{else}}warning{{end}}">{{if .Client.IsPublic}}{{T "公共"}}{{else}}{{T "机密"}}{{end}}</span></div>
+      <div class="panel-body">
+        {{if .Client.IsPublic}}
+        <p class="muted-block">{{T "公共客户端不使用客户端密钥，只能使用 PKCE。"}}</p>
+        {{else}}
+        <p class="muted-block">{{T "轮换后旧密钥立即失效。请先准备好更新下游应用配置。"}}</p>
+        <form method="post" action="/console/clients/{{.Client.ClientID}}/rotate-secret" data-confirm="{{T "确认轮换客户端密钥？旧密钥会立即失效。"}}" data-confirm-typed="{{.Client.ClientID}}">
+          <input type="hidden" name="csrf" value="{{.CSRF}}">
+          <div class="form-actions"><button class="btn danger" type="submit">{{T "轮换密钥"}}</button></div>
+        </form>
+        {{end}}
+      </div>
+    </section>
+
+    <section class="panel" id="integration">
       <div class="panel-head"><h2>{{T "接入信息"}}</h2></div>
       <div class="panel-body">
         <dl class="dl">

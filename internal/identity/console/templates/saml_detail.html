@@ -2,6 +2,7 @@
 {{with .Editing}}
 <div class="page-head">
   <div>
+    <p class="page-kicker">{{T "应用接入"}}</p>
     <h1>{{if .DisplayName}}{{.DisplayName}}{{else}}{{.EntityID}}{{end}}</h1>
     <p><code>{{.EntityID}}</code> · {{T "创建于"}} {{timefmt .CreatedAt}}</p>
   </div>
@@ -13,7 +14,7 @@
 
 <div class="split">
   <div>
-    <section class="panel">
+    <section class="panel" id="saml-config">
       <div class="panel-head"><h2>{{T "应用配置"}}</h2><span class="muted">{{T "只向登记的 ACS 发送断言"}}</span></div>
       <div class="panel-body">
         <form method="post" action="/console/saml/{{.ID}}/update">
@@ -36,13 +37,13 @@
           </div>
           <label class="field"><span>{{T "SP 签名证书 PEM（配置后强制校验 AuthnRequest 签名）"}}</span><textarea name="sp_certificate_pem" class="mono">{{.SPCertificatePEM}}</textarea></label>
           <label class="field"><span>{{T "属性映射 JSON"}}</span><textarea name="attribute_mapping" class="mono">{{$.MappingJSON}}</textarea></label>
-          <button class="btn primary" type="submit">{{T "保存配置"}}</button>
+          <div class="form-actions"><button class="btn primary" type="submit">{{T "保存配置"}}</button></div>
         </form>
       </div>
     </section>
   </div>
   <aside>
-    <section class="panel">
+    <section class="panel" id="saml-integration">
       <div class="panel-head"><h2>{{T "接入信息"}}</h2></div>
       <div class="panel-body">
         <dl class="dl">
@@ -55,12 +56,12 @@
       </div>
     </section>
     {{if $.SigningCert}}
-    <section class="panel">
+    <section class="panel" id="saml-signing-cert">
       <div class="panel-head"><h2>{{T "IdP 签名证书"}}</h2></div>
       <div class="panel-body">
         <pre id="samlSigningCert">{{$.SigningCert}}</pre>
-        <button class="btn small secondary" type="button" data-copy="#samlSigningCert">{{T "复制证书"}}</button>
-        <p class="muted mt-sm">{{T "服务提供方必须用该证书验证断言与元数据的签名。"}}</p>
+        <div class="form-actions"><button class="btn small secondary" type="button" data-copy="#samlSigningCert">{{T "复制证书"}}</button></div>
+        <p class="muted-block">{{T "服务提供方必须用该证书验证断言与元数据的签名。"}}</p>
       </div>
     </section>
     {{end}}

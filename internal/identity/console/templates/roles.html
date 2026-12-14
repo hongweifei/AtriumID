@@ -1,6 +1,11 @@
 {{define "console_roles"}}{{template "console_start" .}}
 <div class="page-head">
-  <div><h1>{{T "角色"}}</h1><p>{{T "管理租户自定义角色及其权限集。"}}</p></div>
+  <div>
+    <p class="page-kicker">{{T "身份与权限"}}</p>
+    <h1>{{.Title}}</h1>
+    <p>{{T "管理租户自定义角色及其权限集。"}}</p>
+  </div>
+  {{if .Allow "identity.role.manage"}}<div class="actions"><a class="btn primary" href="#create-role">{{T "创建角色"}}</a></div>{{end}}
 </div>
 {{if .Allow "identity.role.manage"}}
 <details class="panel" id="create-role">
@@ -16,7 +21,7 @@
       <div class="field"><span>{{T "可授予权限"}}</span>
         <div class="check-list">{{range .Permissions}}<label><input type="checkbox" name="permissions" value="{{.Key}}"> <code>{{.Key}}</code></label>{{else}}<span class="muted">{{T "没有可授予的权限"}}</span>{{end}}</div>
       </div>
-      <button class="btn primary" type="submit">{{T "创建角色"}}</button>
+      <div class="form-actions"><button class="btn primary" type="submit">{{T "创建角色"}}</button></div>
     </form>
   </div>
 </details>
@@ -25,42 +30,52 @@
 <section class="panel">
   <div class="panel-head"><h2>{{T "租户角色"}}</h2><span class="muted">{{TN "%d 个角色" (len .Roles)}}</span></div>
   <div class="panel-body">
-    <div class="stack-list">
+    <div class="grid two">
       {{range .Roles}}{{$role := .}}
-      <div>
-        <div class="actions"><code>{{$role.Role.Key}}</code><strong>{{$role.Role.Name}}</strong><span class="badge neutral">{{T "自定义"}}</span></div>
-        {{if $role.Role.Description}}<p class="muted">{{$role.Role.Description}}</p>{{end}}
-        <div class="actions">{{range $role.Perms}}<code>{{.}}</code>{{else}}<span class="muted">{{T "无"}}</span>{{end}}</div>
-        {{if $.Allow "identity.role.manage"}}
-        <details class="mt">
-          <summary class="muted">{{T "编辑角色"}}</summary>
-          <form method="post" action="/console/roles/{{$role.Role.ID}}" class="mt-sm">
-            <input type="hidden" name="csrf" value="{{$.CSRF}}">
-            <div class="grid">
-              <label class="field"><span>{{T "角色名称"}}</span><input name="name" value="{{$role.Role.Name}}" required></label>
-              <label class="field"><span>{{T "描述（可选）"}}</span><input name="description" value="{{$role.Role.Description}}"></label>
-            </div>
-            <button class="btn" type="submit">{{T "保存"}}</button>
-          </form>
-        </details>
-        {{if $role.Editable}}
-        <details class="mt">
-          <summary class="muted">{{T "编辑权限"}}</summary>
-          <form method="post" action="/console/roles/{{$role.Role.ID}}/permissions" class="mt-sm">
-            <input type="hidden" name="csrf" value="{{$.CSRF}}">
-            <div class="check-list">{{range $.Permissions}}<label><input type="checkbox" name="permissions" value="{{.Key}}" {{if has $role.Perms .Key}}checked{{end}}> <code>{{.Key}}</code></label>{{end}}</div>
-            <button class="btn" type="submit">{{T "保存权限"}}</button>
-          </form>
-        </details>
-        {{else}}
-        <p class="muted">{{T "该角色包含你无权授予的权限，无法在界面中编辑。"}}</p>
-        {{end}}
-        <form method="post" action="/console/roles/{{$role.Role.ID}}/delete" data-confirm="{{T "确认删除此角色？绑定该角色的账号会立即失去相应权限。"}}">
-          <input type="hidden" name="csrf" value="{{$.CSRF}}">
-          <button class="btn danger small" type="submit">{{T "删除角色"}}</button>
-        </form>
-        {{end}}
-      </div>
+      <article class="table-card">
+        <div class="panel-head">
+          <h2>{{$role.Role.Name}}</h2>
+          <span class="badge neutral">{{T "自定义"}}</span>
+          {{if $.Allow "identity.role.manage"}}
+          <div class="actions">
+            <form method="post" action="/console/roles/{{$role.Role.ID}}/delete" data-confirm="{{T "确认删除此角色？绑定该角色的账号会立即失去相应权限。"}}">
+              <input type="hidden" name="csrf" value="{{$.CSRF}}">
+              <button class="btn danger small" type="submit">{{T "删除角色"}}</button>
+            </form>
+          </div>
+          {{end}}
+        </div>
+        <div class="panel-body">
+          <p class="mono muted">{{$role.Role.Key}}</p>
+          {{if $role.Role.Description}}<p class="muted">{{$role.Role.Description}}</p>{{end}}
+          <div class="actions">{{range $role.Perms}}<span class="badge neutral">{{.}}</span>{{else}}<span class="muted">{{T "无"}}</span>{{end}}</div>
+          {{if $.Allow "identity.role.manage"}}
+          <details class="mt">
+            <summary class="muted">{{T "编辑角色"}}</summary>
+            <form method="post" action="/console/roles/{{$role.Role.ID}}" class="mt-sm">
+              <input type="hidden" name="csrf" value="{{$.CSRF}}">
+              <div class="grid">
+                <label class="field"><span>{{T "角色名称"}}</span><input name="name" value="{{$role.Role.Name}}" required></label>
+                <label class="field"><span>{{T "描述（可选）"}}</span><input name="description" value="{{$role.Role.Description}}"></label>
+              </div>
+              <div class="form-actions"><button class="btn secondary" type="submit">{{T "保存"}}</button></div>
+            </form>
+          </details>
+          {{if $role.Editable}}
+          <details class="mt">
+            <summary class="muted">{{T "编辑权限"}}</summary>
+            <form method="post" action="/console/roles/{{$role.Role.ID}}/permissions" class="mt-sm">
+              <input type="hidden" name="csrf" value="{{$.CSRF}}">
+              <div class="check-list">{{range $.Permissions}}<label><input type="checkbox" name="permissions" value="{{.Key}}" {{if has $role.Perms .Key}}checked{{end}}> <code>{{.Key}}</code></label>{{end}}</div>
+              <div class="form-actions"><button class="btn" type="submit">{{T "保存权限"}}</button></div>
+            </form>
+          </details>
+          {{else}}
+          <p class="muted">{{T "该角色包含你无权授予的权限，无法在界面中编辑。"}}</p>
+          {{end}}
+          {{end}}
+        </div>
+      </article>
       {{else}}<p class="muted">{{T "还没有自定义角色"}}</p>{{end}}
     </div>
   </div>
@@ -74,7 +89,7 @@
       <td><code>{{.Role.Key}}</code></td>
       <td>{{.Role.Name}}</td>
       <td class="muted">{{.Role.Description}}</td>
-      <td>{{TN "%d 项" (len .Perms)}}</td>
+      <td><span class="badge neutral">{{TN "%d 项" (len .Perms)}}</span></td>
     </tr>{{else}}<tr><td colspan="4" class="empty">{{T "没有内置角色"}}</td></tr>{{end}}
     </tbody></table>
   </div>

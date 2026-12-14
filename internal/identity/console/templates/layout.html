@@ -1,53 +1,139 @@
 {{define "console_start"}}<!doctype html>
-<html lang="{{locale}}">
+<html lang="{{locale}}" data-theme="auto">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
 <title>{{.Title}} · {{T "Atrium 管理后台"}}</title>
 <link rel="stylesheet" href="{{asset "console.css"}}">
 <script src="{{asset "i18n.js"}}" defer></script>
 <script src="{{asset "console.js"}}" defer></script>
 </head>
 <body>
+<a class="skip-link" href="#main">{{T "跳到主要内容"}}</a>
 <div class="shell">
+  <div class="scrim" id="sidebarScrim" hidden></div>
   <aside class="sidebar" id="sidebar">
-    <a class="brand" href="/console/">
-      <span class="brand-mark">A</span>
-      <span class="brand-text"><strong>Atrium</strong><small>{{T "管理后台"}}</small></span>
-    </a>
+    <div class="sidebar-head">
+      <a class="brand" href="/console/">
+        <span class="brand-mark">A</span>
+        <span class="brand-text"><strong>Atrium</strong><small>{{T "管理后台"}}</small></span>
+      </a>
+    </div>
     <nav class="nav" aria-label="{{T "主导航"}}">
-      {{range .Nav}}<a class="nav-link {{if eq .Key $.Active}}active{{end}}" href="{{.Href}}">{{navIcon .Key}}<span>{{.Label}}</span></a>{{end}}
+      {{range .NavGroups}}
+      <div class="nav-group">
+        <p class="nav-group-label">{{.Label}}</p>
+        {{range .Entries}}<a class="nav-link {{if eq .Key $.Active}}active{{end}}" href="{{.Href}}"{{if eq .Key $.Active}} aria-current="page"{{end}}>{{navIcon .Key}}<span>{{.Label}}</span></a>{{end}}
+      </div>
+      {{end}}
     </nav>
-    {{if .Tenant}}<div class="sidebar-foot"><strong>{{.Tenant.Name}}</strong><span>{{.User.Username}}</span><a class="btn small secondary mt-sm" href="/console/accounts">{{T "切换账号"}}</a></div>{{end}}
+    {{if .Tenant}}
+    <div class="sidebar-foot">
+      <div class="tenant-chip">
+        <span class="avatar avatar-sm">{{initial .User.Username}}</span>
+        <span class="tenant-text"><strong>{{.Tenant.Name}}</strong><span>{{.User.Username}}</span></span>
+      </div>
+    </div>
+    {{end}}
   </aside>
   <div class="main">
     <header class="topbar">
-      <button class="menu-toggle" id="menuToggle" type="button" aria-label="{{T "打开导航"}}" aria-controls="sidebar" aria-expanded="false">
+      <button class="icon-btn menu-toggle" id="menuToggle" type="button" aria-label="{{T "打开导航"}}" aria-controls="sidebar" aria-expanded="false">
         <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
       </button>
-      <div class="topbar-title">{{.Title}}</div>
+      <nav class="breadcrumbs" aria-label="{{T "面包屑"}}">
+        <a href="/console/">{{T "控制台"}}</a>
+        {{range $group := .NavGroups}}{{range .Entries}}{{if eq .Key $.Active}}<span class="crumb-sep" aria-hidden="true">/</span><span>{{$group.Label}}</span>{{end}}{{end}}{{end}}
+        <span class="crumb-sep" aria-hidden="true">/</span><span class="crumb-current" aria-current="page">{{.Title}}</span>
+      </nav>
       <div class="topbar-spacer"></div>
-      <div class="lang-switch">
-        {{range locales}}<a href="?lang={{.Code}}" {{if eq .Code (locale)}}class="active"{{end}}>{{.Name}}</a>{{end}}
-      </div>
-      <div class="topbar-user">
-        <span class="avatar">{{initial .User.Username}}</span>
-        <span class="name">{{.User.Username}}</span>
-      </div>
-      <a class="btn ghost" href="/self-service/">{{T "自助服务"}}</a>
-      <form method="post" action="/console/logout">
-        <input type="hidden" name="csrf" value="{{.CSRF}}">
-        <button class="btn secondary" type="submit">{{T "退出"}}</button>
-      </form>
+      <button class="command-trigger" id="commandTrigger" type="button" aria-haspopup="dialog" aria-controls="commandPalette" aria-keyshortcuts="Control+K Meta+K">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5l5 5"/></svg>
+        <span class="command-trigger-label">{{T "搜索或跳转"}}</span>
+        <kbd class="command-kbd">Ctrl K</kbd>
+      </button>
+      <button class="icon-btn theme-toggle" id="themeToggle" type="button" aria-label="{{T "主题：跟随系统"}}">
+        <svg class="icon theme-icon theme-icon-light" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5L19 19M19 5l-1.5 1.5M6.5 17.5L5 19"/></svg>
+        <svg class="icon theme-icon theme-icon-dark" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 0 9.5 10a8.5 8.5 0 1 0 10 4.5z"/></svg>
+      </button>
+      <details class="popover lang-menu">
+        <summary class="icon-btn popover-trigger" aria-label="{{T "切换语言"}}">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.7 3 2.7 15 0 18M12 3c-2.7 3-2.7 15 0 18"/></svg>
+          <span class="lang-code">{{range locales}}{{if eq .Code (locale)}}{{.Name}}{{end}}{{end}}</span>
+        </summary>
+        <div class="popover-panel">
+          <p class="popover-label">{{T "语言"}}</p>
+          <div class="lang-switch">
+            {{range locales}}<a href="?lang={{.Code}}"{{if eq .Code (locale)}} class="active" aria-current="true"{{end}}>{{.Name}}</a>{{end}}
+          </div>
+        </div>
+      </details>
+      <details class="popover user-menu">
+        <summary class="icon-btn popover-trigger user-trigger" aria-label="{{T "账户菜单"}}">
+          <span class="avatar">{{initial .User.Username}}</span>
+        </summary>
+        <div class="popover-panel">
+          <p class="popover-label">{{T "账户"}}</p>
+          <a class="menu-item" href="/self-service/">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-7 8-7s8 3 8 7"/></svg>
+            <span>{{T "自助服务"}}</span>
+          </a>
+          <a class="menu-item" href="/console/accounts">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h13l-3-3M20 16H7l3 3"/></svg>
+            <span>{{T "切换账号"}}</span>
+          </a>
+          <form method="post" action="/console/logout">
+            <input type="hidden" name="csrf" value="{{.CSRF}}">
+            <button class="menu-item danger" type="submit">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h5v16H5V4h5M12 9v7M9 13l3 3 3-3"/></svg>
+              <span>{{T "退出登录"}}</span>
+            </button>
+          </form>
+        </div>
+      </details>
     </header>
-    <main class="page">
-      {{if .Notice}}<div class="notice">{{T .Notice}}</div>{{end}}
-      {{if .Error}}<div class="alert">{{T .Error}}</div>{{end}}
+    <main id="main" class="page" tabindex="-1">
+      {{if .Notice}}<div class="notice" role="status"><span class="flash-text">{{T .Notice}}</span><button class="flash-close" type="button" data-dismiss aria-label="{{T "关闭提示"}}"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>{{end}}
+      {{if .Error}}<div class="alert" role="alert"><span class="flash-text">{{T .Error}}</span><button class="flash-close" type="button" data-dismiss aria-label="{{T "关闭提示"}}"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>{{end}}
 {{end}}
 
 {{define "console_end"}}
     </main>
   </div>
 </div>
+<dialog id="commandPalette" class="dialog command-dialog" aria-labelledby="commandPaletteTitle">
+  <div class="command-head">
+    <h2 id="commandPaletteTitle" class="sr-only">{{T "搜索或跳转"}}</h2>
+    <input id="commandInput" class="command-input" type="search" role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="commandList" aria-labelledby="commandPaletteTitle" placeholder="{{T "搜索页面或操作"}}" autocomplete="off" spellcheck="false">
+    <button class="icon-btn dialog-close" id="commandClose" type="button" aria-label="{{T "关闭"}}">
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+    </button>
+  </div>
+  <ul class="command-list" id="commandList" role="listbox" aria-labelledby="commandPaletteTitle"></ul>
+  <p class="command-empty" id="commandEmpty" hidden>{{T "没有匹配的页面"}}</p>
+  <p class="command-hint">{{T "↑↓ 选择，回车打开，Esc 关闭"}}</p>
+</dialog>
+<dialog id="confirmDialog" class="dialog confirm-dialog" aria-labelledby="confirmDialogTitle" aria-describedby="confirmDialogMessage">
+  <form method="dialog" class="dialog-form">
+    <div class="dialog-head">
+      <h2 id="confirmDialogTitle">{{T "确认操作"}}</h2>
+      <button class="icon-btn dialog-close" type="submit" value="cancel" aria-label="{{T "关闭"}}">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <p id="confirmDialogMessage" class="dialog-message"></p>
+    <label class="field" id="confirmInputField" hidden>
+      <span id="confirmInputLabel">{{T "输入内容"}}</span>
+      <input id="confirmInput" type="text" autocomplete="off" spellcheck="false">
+    </label>
+    <p class="muted-block" id="confirmHint" hidden></p>
+    <div class="form-actions">
+      <button class="btn secondary" type="submit" value="cancel">{{T "取消"}}</button>
+      <button class="btn danger" id="confirmAccept" type="button">{{T "确认"}}</button>
+    </div>
+  </form>
+</dialog>
+<div class="toast-region" id="toastRegion" aria-live="polite" aria-atomic="false"></div>
 </body>
 </html>{{end}}

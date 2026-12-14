@@ -1,13 +1,20 @@
 {{define "console_directory"}}{{template "console_start" .}}
 <div class="page-head">
-  <div><h1>{{T "目录"}}</h1><p>{{T "组织单元定义层级与授权范围，用户组用于成员集合。"}}</p></div>
+  <div>
+    <p class="page-kicker">{{T "身份与权限"}}</p>
+    <h1>{{T "目录"}}</h1>
+    <p>{{T "组织单元定义层级与授权范围，用户组用于成员集合。"}}</p>
+  </div>
 </div>
 <div class="split">
   <section class="panel">
     <div class="panel-head"><h2>{{T "组织单元"}}</h2><span class="muted">{{Tf "%d 个" (len .Units)}}</span></div>
     <div class="panel-body flush table-wrap">
       <table><thead><tr><th>{{T "路径"}}</th><th>{{T "名称"}}</th></tr></thead><tbody>
-      {{range .Units}}<tr><td class="mono">{{.Path}}</td><td>{{.Name}}</td></tr>
+      {{range .Units}}<tr>
+        <td class="mono">{{.Path}}</td>
+        <td>{{.Name}}{{if not .ParentID}} <span class="badge neutral">{{T "根节点"}}</span>{{end}}</td>
+      </tr>
       {{else}}<tr><td colspan="2" class="empty">{{T "还没有组织单元"}}</td></tr>{{end}}
       </tbody></table>
     </div>
@@ -20,7 +27,7 @@
           <label class="field"><span>{{T "名称"}}</span><input name="name" required autocomplete="off"></label>
           <label class="field"><span>{{T "上级"}}</span><select name="parent"><option value="">{{T "根节点"}}</option>{{range .Units}}<option value="{{.Key}}">{{.Path}}</option>{{end}}</select></label>
         </div>
-        <button class="btn" type="submit">{{T "创建组织单元"}}</button>
+        <div class="form-actions"><button class="btn primary" type="submit">{{T "创建组织单元"}}</button></div>
       </form>
     </div>
     {{end}}
@@ -42,7 +49,7 @@
           <label class="field"><span>{{T "标识"}}</span><input name="key" required autocomplete="off"></label>
           <label class="field"><span>{{T "名称"}}</span><input name="name" required autocomplete="off"></label>
         </div>
-        <button class="btn" type="submit">{{T "创建用户组"}}</button>
+        <div class="form-actions"><button class="btn primary" type="submit">{{T "创建用户组"}}</button></div>
       </form>
     </div>
     {{end}}
@@ -50,19 +57,24 @@
 </div>
 
 {{if .Allow "directory.group.manage"}}
-<details class="panel">
-  <summary>{{T "管理组成员"}}</summary>
+<section class="panel">
+  <div class="panel-head"><h2>{{T "管理组成员"}}</h2><span class="muted">{{T "用户组"}}</span></div>
   <div class="panel-body">
     <form method="post" action="/console/groups/members">
       <input type="hidden" name="csrf" value="{{.CSRF}}">
       <div class="grid">
         <label class="field"><span>{{T "用户组"}}</span><select name="group_key">{{range .Groups}}<option value="{{.Key}}">{{.Key}}</option>{{end}}</select></label>
         <label class="field"><span>{{T "账号"}}</span><input name="username" required autocomplete="off"></label>
-        <label class="field"><span>{{T "操作"}}</span><select name="action"><option value="add">{{T "加入"}}</option><option value="remove">{{T "移除"}}</option></select></label>
       </div>
-      <button class="btn" type="submit">{{T "提交"}}</button>
+      <div class="field"><span>{{T "操作"}}</span>
+        <div class="choice-grid">
+          <label class="choice"><input type="radio" name="action" value="add" checked><span>{{T "加入"}}</span></label>
+          <label class="choice"><input type="radio" name="action" value="remove"><span>{{T "移除"}}</span></label>
+        </div>
+      </div>
+      <div class="form-actions"><button class="btn primary" type="submit">{{T "提交"}}</button></div>
     </form>
   </div>
-</details>
+</section>
 {{end}}
 {{template "console_end" .}}{{end}}

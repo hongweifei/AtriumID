@@ -90,7 +90,7 @@ func (s *Server) consoleRoles(w http.ResponseWriter, r *http.Request) {
 		platform.InternalError(w, r, s.log, err)
 		return
 	}
-	view := s.newConsoleView(ctx, "角色", "roles")
+	view := s.newConsoleView(ctx, "角色管理", "roles")
 	view.Notice = i18n.FromContext(ctx).T(r.URL.Query().Get("notice"))
 	data.consoleView = view
 	s.renderConsole(w, http.StatusOK, "console_roles", data)
@@ -104,7 +104,7 @@ func (s *Server) renderConsoleRoleError(w http.ResponseWriter, r *http.Request, 
 		platform.InternalError(w, r, s.log, err)
 		return
 	}
-	view := s.newConsoleView(ctx, "角色", "roles")
+	view := s.newConsoleView(ctx, "角色管理", "roles")
 	view.Error = i18n.FromContext(ctx).T(message)
 	data.consoleView = view
 	s.renderConsole(w, http.StatusBadRequest, "console_roles", data)

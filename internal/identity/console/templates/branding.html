@@ -1,26 +1,39 @@
 {{define "console_branding"}}{{template "console_start" .}}
-<div class="page-head"><div><h1>{{T "品牌"}}</h1><p>{{T "这些设置只影响当前租户的登录页。"}}</p></div></div>
-<section class="panel">
+<div class="page-head">
+  <div>
+    <p class="page-kicker">{{T "系统"}}</p>
+    <h1>{{T "品牌"}}</h1>
+    <p>{{T "这些设置只影响当前租户的登录页。"}}</p>
+  </div>
+</div>
+<section class="panel" id="tenant-branding">
+  <div class="panel-head"><h2>{{T "品牌"}}</h2><span class="muted">{{T "这些设置只影响当前租户的登录页。"}}</span></div>
   <div class="panel-body">
     <form method="post" action="/console/branding" enctype="multipart/form-data">
       <input type="hidden" name="csrf" value="{{.CSRF}}">
-      <label class="field"><span>{{T "品牌名称"}}</span><input name="brand_name" value="{{.BrandName}}" required maxlength="80" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
-      <label class="field"><span>{{T "品牌颜色（#rrggbb）"}}</span><input name="brand_color" value="{{.BrandColor}}" placeholder="#1f5eff" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
-      {{if .LogoData}}<div class="mt-sm"><span class="muted">{{T "当前 Logo"}}</span><div><img src="{{.LogoData}}" alt="{{T "当前 Logo"}}" style="max-width:180px;max-height:56px;display:block;margin-top:8px"></div></div>{{end}}
+      <div class="grid">
+        <label class="field"><span>{{T "品牌名称"}}</span><input name="brand_name" value="{{.BrandName}}" required maxlength="80" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
+        <label class="field"><span>{{T "品牌颜色（#rrggbb）"}}</span><input name="brand_color" value="{{.BrandColor}}" placeholder="#1f5eff" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
+      </div>
+      {{if .LogoData}}<div class="mt-sm"><span class="muted">{{T "当前 Logo"}}</span><div><img src="{{.LogoData}}" alt="{{T "当前 Logo"}}" width="180" height="56" loading="lazy"></div></div>{{end}}
       <label class="field"><span>{{T "上传 Logo（支持 PNG、JPEG、WebP、GIF，自动缩放压缩）"}}</span><input type="file" name="logo" accept="image/png,image/jpeg,image/webp,image/gif" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
       {{if .LogoData}}<label class="inline"><input type="checkbox" name="remove_logo"> {{T "移除当前 Logo"}}</label>{{end}}
-      <label class="field"><span>{{T "支持邮箱"}}</span><input name="support_email" type="email" value="{{.SupportEmail}}" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
-      <label class="field"><span>{{T "默认语言"}}</span>
-        <select name="locale" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}>
-          {{range .Locales}}<option value="{{.Code}}" {{if eq .Code $.TenantLocale}}selected{{end}}>{{.Name}}</option>{{end}}
-        </select>
-        <span class="muted">{{T "未登录页与未设置语言偏好的账号使用该语言。"}}</span>
-      </label>
-      {{if .Allow "deployment.settings.write"}}<button class="btn primary" type="submit">{{T "保存品牌"}}</button>{{else}}<p class="muted">{{T "当前账号没有修改权限。"}}</p>{{end}}
+      <div class="grid mt-sm">
+        <label class="field"><span>{{T "支持邮箱"}}</span><input name="support_email" type="email" value="{{.SupportEmail}}" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
+        <label class="field"><span>{{T "默认语言"}}</span>
+          <select name="locale" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}>
+            {{range .Locales}}<option value="{{.Code}}" {{if eq .Code $.TenantLocale}}selected{{end}}>{{.Name}}</option>{{end}}
+          </select>
+          <small class="muted-block">{{T "未登录页与未设置语言偏好的账号使用该语言。"}}</small>
+        </label>
+      </div>
+      <div class="form-actions">
+        {{if .Allow "deployment.settings.write"}}<button class="btn primary" type="submit">{{T "保存品牌"}}</button>{{else}}<span class="muted">{{T "当前账号没有修改权限。"}}</span>{{end}}
+      </div>
     </form>
   </div>
 </section>
-<section class="panel">
+<section class="panel" id="global-branding">
   <div class="panel-head"><h2>{{T "全局 Matrix 品牌"}}</h2><span class="muted">{{T "部署级"}}</span></div>
   <div class="panel-body">
     <p class="muted-block">{{T "该操作把当前租户的品牌名称、颜色与 Logo 写入全局 ATRIUM_BRAND_NAME、ATRIUM_BRAND_PRIMARY_COLOR 与 ATRIUM_BRAND_LOGO_URI，并调用部署控制脚本应用。保存租户品牌不会自动修改全局品牌。"}}</p>
@@ -34,8 +47,10 @@
       {{if .Allow "deployment.settings.write"}}
       <form method="post" action="/console/branding/global" data-confirm="{{T "确认把租户品牌同步到全局 Matrix 配置并立即应用？"}}">
         <input type="hidden" name="csrf" value="{{.CSRF}}">
-        <label class="field"><span>{{T "输入 APPLY 确认"}}</span><input name="confirm" required placeholder="APPLY" autocomplete="off"></label>
-        <button class="btn secondary" type="submit">{{T "同步全局品牌并应用"}}</button>
+        <div class="grid">
+          <label class="field"><span>{{T "输入 APPLY 确认"}}</span><input name="confirm" required placeholder="APPLY" autocomplete="off"></label>
+        </div>
+        <div class="form-actions"><button class="btn secondary" type="submit">{{T "同步全局品牌并应用"}}</button></div>
       </form>
       {{else}}<p class="muted">{{T "当前账号没有修改权限。"}}</p>{{end}}
     {{else}}<div class="alert">{{T .GlobalDisabledReason}}</div>{{end}}

@@ -1,22 +1,51 @@
 {{define "console_audit"}}{{template "console_start" .}}
 <div class="page-head">
-  <div><h1>{{T "审计"}}</h1><p>{{T "审计记录只追加，并以哈希链逐条校验。"}}</p></div>
+  <div>
+    <p class="page-kicker">{{T "安全概览"}}</p>
+    <h1>{{T "审计"}}</h1>
+    <p>{{T "审计记录只追加，并以哈希链逐条校验。"}}</p>
+  </div>
 </div>
 <form class="toolbar" method="get" action="/console/audit">
   <input name="action" value="{{.Action}}" placeholder="{{T "按操作前缀过滤，例如 identity.user."}}" aria-label="{{T "审计操作过滤"}}">
   <button class="btn secondary" type="submit">{{T "过滤"}}</button>
-  <a class="btn secondary" href="/console/audit?verify=1&action={{.Action}}">{{T "校验哈希链"}}</a>
   {{if .Action}}<a class="btn ghost" href="/console/audit">{{T "清除"}}</a>{{end}}
+  <span class="badge neutral">{{TN "%d 项" (len .Entries)}}</span>
 </form>
-{{if .Verified}}<div class="notice">{{Tf "已校验 %d 条记录，哈希链完整。" .VerifiedCount}}</div>{{end}}
-{{if .VerifyError}}<div class="alert">{{.VerifyError}}</div>{{end}}
 <section class="panel">
+  <div class="panel-head">
+    <h2>{{T "校验哈希链"}}</h2>
+    {{if .Verified}}<span class="badge success">{{T "健康"}}</span>{{else if .VerifyError}}<span class="badge danger">{{T "失败"}}</span>{{end}}
+    <div class="actions"><a class="btn small secondary" href="/console/audit?verify=1&action={{.Action}}">{{T "校验哈希链"}}</a></div>
+  </div>
+  <div class="panel-body">
+    {{if .Verified}}
+    <div class="inline"><span class="badge success">{{T "成功"}}</span><span>{{Tf "已校验 %d 条记录，哈希链完整。" .VerifiedCount}}</span></div>
+    {{else if .VerifyError}}
+    <div class="alert" role="alert">{{.VerifyError}}</div>
+    {{else}}
+    <p class="muted-block">{{T "审计记录只追加，并以哈希链逐条校验。"}}</p>
+    {{end}}
+  </div>
+</section>
+<section class="panel">
+  <div class="panel-head"><h2>{{T "审计"}}</h2><span class="muted">{{if .Action}}<code>{{.Action}}</code>{{else}}{{TN "%d 项" (len .Entries)}}{{end}}</span></div>
   <div class="panel-body flush table-wrap">
     <table>
       <thead><tr><th>{{T "序号"}}</th><th>{{T "时间"}}</th><th>{{T "操作"}}</th><th>{{T "操作者"}}</th><th>{{T "目标"}}</th><th>{{T "结果"}}</th></tr></thead>
       <tbody>
-      {{range .Entries}}<tr><td class="mono">{{.Seq}}</td><td class="muted">{{timefmt .OccurredAt}}</td><td><span title="{{.Action}}">{{actionName .Action}}</span></td><td class="mono">{{.ActorID}}</td><td>{{.TargetType}}<span class="muted mono">:{{.TargetID}}</span></td><td><span class="badge {{statusTone .Outcome}}">{{statusName .Outcome}}</span></td></tr>
-      {{else}}<tr><td colspan="6" class="empty">{{T "没有审计记录"}}</td></tr>{{end}}
+      {{range .Entries}}<tr>
+        <td class="mono muted">{{.Seq}}</td>
+        <td class="muted">{{timefmt .OccurredAt}}</td>
+        <td><div>{{actionName .Action}}</div><span class="muted mono">{{.Action}}</span></td>
+        <td class="mono">{{if gt (len .ActorID) 12}}{{printf "%.8s" .ActorID}}…{{else}}{{.ActorID}}{{end}}</td>
+        <td><span class="badge neutral">{{.TargetType}}</span> <span class="muted mono">{{if gt (len .TargetID) 12}}{{printf "%.8s" .TargetID}}…{{else}}{{.TargetID}}{{end}}</span></td>
+        <td><span class="badge {{statusTone .Outcome}}">{{statusName .Outcome}}</span></td>
+      </tr>
+      {{else}}<tr><td colspan="6" class="empty">
+        <p>{{T "没有审计记录"}}</p>
+        {{if .Action}}<a class="btn small secondary" href="/console/audit">{{T "清除"}}</a>{{end}}
+      </td></tr>{{end}}
       </tbody>
     </table>
   </div>

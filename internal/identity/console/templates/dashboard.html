@@ -1,42 +1,111 @@
 {{define "console_dashboard"}}{{template "console_start" .}}
 <div class="page-head">
-  <div><h1>{{T "总览"}}</h1><p>{{T "租户身份、目录、客户端与协作空间的关键状态。"}}</p></div>
+  <div>
+    <p class="page-kicker">{{T "工作台"}}</p>
+    <h1>{{T "总览"}}</h1>
+    <p>{{T "租户身份、目录、客户端与协作空间的关键状态。"}}</p>
+  </div>
+  <div class="actions">
+    {{if .Allow "identity.user.create"}}<a class="btn primary" href="/console/users#create-user">{{T "创建用户"}}</a>{{end}}
+    {{if .Allow "oidc.client.manage"}}<a class="btn secondary" href="/console/clients#create-client">{{T "注册客户端"}}</a>{{end}}
+    {{if .Allow "audit.read"}}<a class="btn secondary" href="/console/audit">{{T "审计"}}</a>{{end}}
+  </div>
 </div>
-{{if .MFAWarning}}<div class="alert">{{T "当前租户要求多因素认证，但当前会话尚未完成验证。修改类操作已锁定，请先到"}}<a href="/self-service/">{{T "自助服务"}}</a>{{T "绑定动态验证码后重新登录。"}}</div>{{end}}
+{{if .MFAWarning}}<div class="alert" role="alert">{{T "当前租户要求多因素认证，但当前会话尚未完成验证。修改类操作已锁定，请先到"}}<a href="/self-service/">{{T "自助服务"}}</a>{{T "绑定动态验证码后重新登录。"}}</div>{{end}}
+{{$identity := .Allow "identity.user.read"}}
+{{$clients := .Allow "oidc.client.manage"}}
+{{$spaces := .Allow "collab.space.manage"}}
+{{$security := or (.Allow "policy.e2ee.read") (.Allow "policy.mfa.write")}}
+{{$manage := or (.Allow "identity.role.read") (.Allow "identity.user.read") (.Allow "policy.e2ee.read") (.Allow "policy.mfa.write") (.Allow "audit.read") (.Allow "deployment.settings.read")}}
+{{if or $identity $clients $spaces}}
 <section class="cards" aria-label="{{T "租户统计"}}">
-  <div class="stat"><div class="stat-label">{{T "用户"}}</div><div class="stat-value">{{.Stats.Users}}</div><div class="stat-note">{{Tf "活跃 %d" .Stats.ActiveUsers}}</div></div>
-  <div class="stat"><div class="stat-label">{{T "组织单元"}}</div><div class="stat-value">{{.Stats.OrgUnits}}</div><div class="stat-note">{{T "目录层级"}}</div></div>
-  <div class="stat"><div class="stat-label">{{T "用户组"}}</div><div class="stat-value">{{.Stats.Groups}}</div><div class="stat-note">{{T "成员集合"}}</div></div>
-  <div class="stat"><div class="stat-label">{{T "OIDC 客户端"}}</div><div class="stat-value">{{.Stats.Clients}}</div><div class="stat-note">{{T "下游应用"}}</div></div>
-  <div class="stat"><div class="stat-label">{{T "协作空间"}}</div><div class="stat-value">{{.Stats.Spaces}}</div><div class="stat-note">{{T "Matrix 房间映射"}}</div></div>
+  {{if $identity}}<a class="stat stat-link" href="/console/users">
+    <div class="stat-top"><span class="stat-label">{{T "用户"}}</span></div>
+    <div class="stat-value">{{.Stats.Users}}</div>
+    <div class="stat-foot"><span class="stat-note">{{Tf "活跃 %d" .Stats.ActiveUsers}}</span><span class="stat-action">{{T "打开"}}</span></div>
+  </a>
+  <a class="stat stat-link" href="/console/directory">
+    <div class="stat-top"><span class="stat-label">{{T "组织单元"}}</span></div>
+    <div class="stat-value">{{.Stats.OrgUnits}}</div>
+    <div class="stat-foot"><span class="stat-note">{{T "目录层级"}}</span><span class="stat-action">{{T "打开"}}</span></div>
+  </a>
+  <a class="stat stat-link" href="/console/directory">
+    <div class="stat-top"><span class="stat-label">{{T "用户组"}}</span></div>
+    <div class="stat-value">{{.Stats.Groups}}</div>
+    <div class="stat-foot"><span class="stat-note">{{T "成员集合"}}</span><span class="stat-action">{{T "打开"}}</span></div>
+  </a>{{end}}
+  {{if $clients}}<a class="stat stat-link" href="/console/clients">
+    <div class="stat-top"><span class="stat-label">{{T "OIDC 客户端"}}</span></div>
+    <div class="stat-value">{{.Stats.Clients}}</div>
+    <div class="stat-foot"><span class="stat-note">{{T "下游应用"}}</span><span class="stat-action">{{T "打开"}}</span></div>
+  </a>{{end}}
+  {{if $spaces}}<a class="stat stat-link" href="/console/spaces">
+    <div class="stat-top"><span class="stat-label">{{T "协作空间"}}</span></div>
+    <div class="stat-value">{{.Stats.Spaces}}</div>
+    <div class="stat-foot"><span class="stat-note">{{T "Matrix 房间映射"}}</span><span class="stat-action">{{T "打开"}}</span></div>
+  </a>{{end}}
 </section>
-<div class="split mt">
-  <section class="panel">
-    <div class="panel-head"><h2>{{T "最近审计"}}</h2><span class="muted">{{T "最新 10 条"}}</span><div class="actions"><a class="btn small" href="/console/audit">{{T "查看全部"}}</a></div></div>
-    <div class="panel-body flush table-wrap">
-      <table>
-        <thead><tr><th>{{T "时间"}}</th><th>{{T "操作"}}</th><th>{{T "操作者"}}</th><th>{{T "结果"}}</th></tr></thead>
-        <tbody>
-        {{range .Recent}}<tr><td class="muted">{{timefmt .OccurredAt}}</td><td><span title="{{.Action}}">{{actionName .Action}}</span></td><td class="mono">{{.ActorID}}</td><td><span class="badge {{statusTone .Outcome}}">{{statusName .Outcome}}</span></td></tr>
-        {{else}}<tr><td colspan="4" class="empty">{{T "暂无审计记录"}}</td></tr>{{end}}
-        </tbody>
-      </table>
-    </div>
-  </section>
-  <section class="panel">
-    <div class="panel-head"><h2>{{T "当前策略"}}</h2></div>
+{{end}}
+{{if or $security $manage}}
+{{if and $security $manage}}<div class="split mt">{{else}}<div class="mt">{{end}}
+  {{if $security}}<section class="panel">
+    <div class="panel-head"><h2>{{T "安全概览"}}</h2><span class="muted">{{T "当前策略"}}</span></div>
     <div class="panel-body">
-      <dl class="dl">
-        <dt>{{T "端到端加密"}}</dt><dd><span class="badge {{if eq (printf "%s" (policyName .E2EE)) (T "禁止加密")}}neutral{{else}}success{{end}}">{{policyName .E2EE}}</span></dd>
-        <dt>{{T "多因素认证"}}</dt><dd>{{mfaName .MFA}}</dd>
-        <dt>{{T "租户"}}</dt><dd>{{.Tenant.Name}}</dd>
-        <dt>{{T "管理员"}}</dt><dd>{{.User.Username}}</dd>
-      </dl>
-      <div class="actions mt">
-        <a class="btn" href="/console/policies">{{T "调整策略"}}</a>
-        <a class="btn secondary" href="/console/settings">{{T "安装配置"}}</a>
+      <div class="stack-list">
+        <div class="inline">
+          <span class="badge {{if .MFAWarning}}danger{{else if eq (printf "%s" .MFA) "required"}}success{{else}}warning{{end}}">{{T "多因素认证"}}</span>
+          <span>{{mfaName .MFA}}</span>
+          <a class="btn small ghost" href="/console/policies">{{T "调整策略"}}</a>
+        </div>
+        <div class="inline">
+          <span class="badge {{if eq (printf "%s" .E2EE) "required"}}success{{else if eq (printf "%s" .E2EE) "allowed"}}warning{{else}}neutral{{end}}">{{T "端到端加密"}}</span>
+          <span>{{policyName .E2EE}}</span>
+          <a class="btn small ghost" href="/console/policies">{{T "调整策略"}}</a>
+        </div>
+        {{if .Allow "audit.read"}}
+        {{if not .Recent}}<p class="muted-block">{{T "暂无审计记录"}}</p>{{end}}
+        {{range .Recent}}{{if ne .Outcome "success"}}
+        <div class="inline">
+          <span class="badge {{statusTone .Outcome}}">{{statusName .Outcome}}</span>
+          <span>{{actionName .Action}}</span>
+          <span class="muted">{{timefmt .OccurredAt}}</span>
+        </div>
+        {{end}}{{end}}
+        {{end}}
       </div>
     </div>
-  </section>
+  </section>{{end}}
+  {{if $manage}}<section class="panel">
+    <div class="panel-head"><h2>{{T "管理"}}</h2></div>
+    <div class="panel-body">
+      <div class="stack-list">
+        {{if .Allow "identity.role.read"}}<a class="btn secondary" href="/console/roles">{{T "角色"}}</a>{{end}}
+        {{if .Allow "identity.user.read"}}<a class="btn secondary" href="/console/directory">{{T "目录"}}</a>{{end}}
+        {{if or (.Allow "policy.e2ee.read") (.Allow "policy.mfa.write")}}<a class="btn secondary" href="/console/policies">{{T "策略"}}</a>{{end}}
+        {{if .Allow "audit.read"}}<a class="btn secondary" href="/console/audit">{{T "审计"}}</a>{{end}}
+        {{if .Allow "deployment.settings.read"}}<a class="btn ghost" href="/console/settings">{{T "安装配置"}}</a>{{end}}
+      </div>
+    </div>
+  </section>{{end}}
 </div>
+{{end}}
+{{if .Allow "audit.read"}}
+<section class="panel">
+  <div class="panel-head"><h2>{{T "最近审计"}}</h2><span class="muted">{{T "最新 10 条"}}</span><div class="actions"><a class="btn small secondary" href="/console/audit">{{T "查看全部"}}</a></div></div>
+  <div class="panel-body flush table-wrap">
+    <table>
+      <thead><tr><th>{{T "时间"}}</th><th>{{T "操作"}}</th><th>{{T "操作者"}}</th><th>{{T "结果"}}</th></tr></thead>
+      <tbody>
+      {{range .Recent}}<tr>
+        <td class="muted">{{timefmt .OccurredAt}}</td>
+        <td><div>{{actionName .Action}}</div><span class="muted mono">{{.Action}}</span></td>
+        <td class="mono">{{if gt (len .ActorID) 12}}{{printf "%.8s" .ActorID}}…{{else}}{{.ActorID}}{{end}}</td>
+        <td><span class="badge {{statusTone .Outcome}}">{{statusName .Outcome}}</span></td>
+      </tr>
+      {{else}}<tr><td colspan="4" class="empty"><p>{{T "暂无审计记录"}}</p><a class="btn small secondary" href="/console/audit">{{T "查看全部"}}</a></td></tr>{{end}}
+      </tbody>
+    </table>
+  </div>
+</section>
+{{end}}
 {{template "console_end" .}}{{end}}

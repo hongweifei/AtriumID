@@ -112,6 +112,54 @@ func TestConsoleConfigNavRequiresReadPermission(t *testing.T) {
 	t.Fatal("nav entry missing")
 }
 
+func TestConsoleNavGroupsDropEmptySections(t *testing.T) {
+	server, ctx := newConfigConsoleTestServer(t, "zh-CN", nil)
+	view := server.newConsoleView(configConsoleContext(ctx, "identity.user.read"), "总览", "dashboard")
+
+	if len(view.NavGroups) != 2 {
+		t.Fatalf("groups = %#v", view.NavGroups)
+	}
+	if view.NavGroups[0].Key != "workspace" || view.NavGroups[0].Label != "工作台" {
+		t.Fatalf("first group = %#v", view.NavGroups[0])
+	}
+	if view.NavGroups[1].Key != "identity" || view.NavGroups[1].Label != "身份与权限" {
+		t.Fatalf("second group = %#v", view.NavGroups[1])
+	}
+	total := 0
+	grouped := map[string]string{}
+	for _, group := range view.NavGroups {
+		if len(group.Entries) == 0 {
+			t.Fatalf("empty group %q survived filtering", group.Key)
+		}
+		for _, entry := range group.Entries {
+			if entry.Group != group.Key {
+				t.Fatalf("entry %q in group %q claims %q", entry.Key, group.Key, entry.Group)
+			}
+			if _, ok := grouped[entry.Key]; ok {
+				t.Fatalf("entry %q rendered twice", entry.Key)
+			}
+			grouped[entry.Key] = group.Key
+			total++
+		}
+	}
+	if total != len(view.Nav) {
+		t.Fatalf("grouped %d entries, flat nav has %d", total, len(view.Nav))
+	}
+	for _, entry := range view.Nav {
+		if grouped[entry.Key] != entry.Group {
+			t.Fatalf("flat entry %#v missing from its group", entry)
+		}
+	}
+	for _, key := range []string{"roles", "policies", "archive", "clients", "saml", "spaces", "matrix", "branding", "installation", "config", "audit", "platform"} {
+		if _, ok := grouped[key]; ok {
+			t.Fatalf("permission-filtered entry %q survived in groups", key)
+		}
+	}
+	if grouped["dashboard"] != "workspace" || grouped["users"] != "identity" || grouped["directory"] != "identity" {
+		t.Fatalf("grouped entries = %#v", grouped)
+	}
+}
+
 func TestConfigPageDataHidesSecrets(t *testing.T) {
 	data := configPageData(map[string]string{
 		"smtp.host":     "mail.example.com",
@@ -181,6 +229,11 @@ func TestConsoleConfigPageRendersRuntimeSettings(t *testing.T) {
 		Locale: "en-US", Title: "Apply configuration", Active: "config", CSRF: "csrf-token",
 		User:  &store.User{Username: "operator"},
 		Perms: policy.NewPermissionSet("deployment.settings.write"),
+		NavGroups: []navGroup{{
+			Key: "system", Label: "System", Entries: []navEntry{
+				{Key: "config", Href: "/console/config", Label: "Apply configuration", Group: "system"},
+			},
+		}},
 	}
 	recorder := httptest.NewRecorder()
 	renderer.Render(recorder, http.StatusOK, "console_config", data)

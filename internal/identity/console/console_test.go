@@ -117,6 +117,7 @@ type archivePage struct {
 	Error     string
 	CSRF      string
 	Nav       []rolesNavItem
+	NavGroups []consoleNavGroup
 	User      *store.User
 	Tenant    *store.Tenant
 	Enabled   bool
@@ -143,6 +144,9 @@ func TestRenderArchiveLegalHold(t *testing.T) {
 	renderer.Render(recorder, 200, "console_archive", archivePage{
 		Locale: "en-US", Title: "Archive legal hold", CSRF: "token",
 		User: &store.User{Username: "alice"}, Tenant: &store.Tenant{Name: "Example"},
+		NavGroups: []consoleNavGroup{{Key: "system", Label: "System", Entries: []rolesNavItem{
+			{Key: "archive", Href: "/console/archive", Label: "Archive"},
+		}}},
 		Enabled: true, Reason: "litigation", ActorType: "user", ActorID: "alice", UpdatedAt: &now,
 	})
 	body := recorder.Body.String()
@@ -155,6 +159,12 @@ type rolesNavItem struct {
 	Key   string
 	Href  string
 	Label string
+}
+
+type consoleNavGroup struct {
+	Key     string
+	Label   string
+	Entries []rolesNavItem
 }
 
 type rolesRow struct {
@@ -171,6 +181,7 @@ type rolesPage struct {
 	Notice      string
 	Error       string
 	Nav         []rolesNavItem
+	NavGroups   []consoleNavGroup
 	User        *store.User
 	Tenant      *store.Tenant
 	Roles       []rolesRow
@@ -196,6 +207,10 @@ func TestRenderRolesPage(t *testing.T) {
 	renderer.Render(recorder, 200, "console_roles", rolesPage{
 		Locale: "en-US", Title: "Roles", Active: "roles", CSRF: "token",
 		User: &store.User{ID: uuid.New(), Username: "admin"},
+		NavGroups: []consoleNavGroup{{Key: "identity", Label: "Identity & access", Entries: []rolesNavItem{
+			{Key: "users", Href: "/console/users", Label: "Users"},
+			{Key: "roles", Href: "/console/roles", Label: "Roles"},
+		}}},
 		Roles: []rolesRow{{
 			Role:  store.Role{ID: uuid.New(), Key: "billing.viewer", Name: "Billing viewer", Description: "Read-only billing", CreatedAt: now},
 			Perms: []string{"identity.user.read"}, Editable: true,
