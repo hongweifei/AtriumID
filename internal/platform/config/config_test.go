@@ -193,3 +193,350 @@ func TestPlatformEmailLinkPolicy(t *testing.T) {
 		t.Fatal("invalid email link policy accepted")
 	}
 }
+
+func setMatrixControlEnv(t *testing.T, asToken, hsToken, manage string) {
+	t.Helper()
+	t.Setenv("ATRIUM_MATRIX_AS_TOKEN", asToken)
+	t.Setenv("ATRIUM_MATRIX_HS_TOKEN", hsToken)
+	t.Setenv("ATRIUM_MATRIX_MANAGE", manage)
+	t.Setenv("ATRIUM_MATRIX_CONTROL_SCRIPT", "")
+	t.Setenv("ATRIUM_MATRIX_DEPLOY_DIR", "")
+	t.Setenv("ATRIUM_MATRIX_CONTROL_URL", "")
+	t.Setenv("ATRIUM_MATRIX_CONTROL_TOKEN", "")
+}
+
+func matrixControlTree(t *testing.T) (script, deployDir string) {
+	t.Helper()
+	root := t.TempDir()
+	deployDir = filepath.Join(root, "matrix")
+	if err := os.MkdirAll(deployDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	script = filepath.Join(deployDir, "control.sh")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ATRIUM_MATRIX_CONTROL_SCRIPT", script)
+	t.Setenv("ATRIUM_MATRIX_DEPLOY_DIR", deployDir)
+	return script, deployDir
+}
+
+func TestMatrixControlConfig(t *testing.T) {
+	t.Run("missing script with default disables management", func(t *testing.T) {
+		setMinimalConfigEnv(t)
+		setMatrixControlEnv(t, "as-token", "hs-token", "")
+		missing := filepath.Join(t.TempDir(), "matrix", "control.sh")
+		t.Setenv("ATRIUM_MATRIX_CONTROL_SCRIPT", missing)
+		t.Setenv("ATRIUM_MATRIX_DEPLOY_DIR", filepath.Dir(missing))
+		cfg, err := Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Matrix.Manage {
+			t.Fatal("management defaulted to enabled without a control script")
+		}
+	})
+
+	t.Run("missing script with explicit true fails", func(t *testing.T) {
+		setMinimalConfigEnv(t)
+		setMatrixControlEnv(t, "as-token", "hs-token", "true")
+		missing := filepath.Join(t.TempDir(), "matrix", "control.sh")
+		t.Setenv("ATRIUM_MATRIX_CONTROL_SCRIPT", missing)
+		t.Setenv("ATRIUM_MATRIX_DEPLOY_DIR", filepath.Dir(missing))
+		if _, err := Load(); err == nil {
+			t.Fatal("management with a missing control script was accepted")
+		}
+	})
+
+	t.Run("existing script with explicit true enables management", func(t *testing.T) {
+		setMinimalConfigEnv(t)
+		setMatrixControlEnv(t, "as-token", "hs-token", "true")
+		script, deployDir := matrixControlTree(t)
+		cfg, err := Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !cfg.Matrix.Manage {
+			t.Fatal("management was not enabled by an existing control script")
+		}
+		if cfg.Matrix.ControlScript != script || cfg.Matrix.DeployDir != deployDir {
+			t.Fatalf("paths = %q / %q", cfg.Matrix.ControlScript, cfg.Matrix.DeployDir)
+		}
+	})
+
+	t.Run("disabled without local script or remote", func(t *testing.T) {
+		setMinimalConfigEnv(t)
+		setMatrixControlEnv(t, "", "", "")
+		cfg, err := Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Matrix.Manage {
+			t.Fatal("management defaulted to enabled without local or remote control")
+		}
+	})
+
+	t.Run("explicitly disabled with tokens", func(t *testing.T) {
+		setMinimalConfigEnv(t)
+		setMatrixControlEnv(t, "as-token", "hs-token", "false")
+		matrixControlTree(t)
+		cfg, err := Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Matrix.Manage {
+			t.Fatal("ATRIUM_MATRIX_MANAGE=false was ignored")
+		}
+	})
+
+	t.Run("core with local script and explicit true enables management without tokens", func(t *testing.T) {
+		setMinimalConfigEnv(t)
+		setMatrixControlEnv(t, "", "", "true")
+		matrixControlTree(t)
+		cfg, err := Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !cfg.Matrix.Manage {
+			t.Fatal("local control script did not enable management without AS/HS tokens")
+		}
+	})
+
+	t.Run("explicit true allows local management without tokens", func(t *testing.T) {
+		setMinimalConfigEnv(t)
+		setMatrixControlEnv(t, "", "", "true")
+		matrixControlTree(t)
+		cfg, err := Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !cfg.Matrix.Manage {
+			t.Fatal("explicit local management without AS/HS tokens was disabled")
+		}
+	})
+
+	t.Run("absolute overrides", func(t *testing.T) {
+		setMinimalConfigEnv(t)
+		setMatrixControlEnv(t, "as-token", "hs-token", "true")
+		script, deployDir := matrixControlTree(t)
+		cfg, err := Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Matrix.DeployDir != deployDir || cfg.Matrix.ControlScript != script {
+			t.Fatalf("override = %q / %q", cfg.Matrix.DeployDir, cfg.Matrix.ControlScript)
+		}
+	})
+
+	t.Run("invalid manage value", func(t *testing.T) {
+		setMinimalConfigEnv(t)
+		setMatrixControlEnv(t, "as-token", "hs-token", "sometimes")
+		matrixControlTree(t)
+		if _, err := Load(); err == nil {
+			t.Fatal("invalid boolean accepted")
+		}
+	})
+
+	t.Run("sync service ignores control plane", func(t *testing.T) {
+		setMinimalConfigEnv(t)
+		setMatrixControlEnv(t, "as-token", "hs-token", "true")
+		t.Setenv("ATRIUM_MATRIX_HOMESERVER_URL", "http://127.0.0.1:8008")
+		t.Setenv("ATRIUM_MATRIX_DEPLOY_DIR", "/")
+		t.Setenv("ATRIUM_MATRIX_CONTROL_SCRIPT", "/")
+		if _, err := LoadSync(); err != nil {
+			t.Fatalf("LoadSync rejected matrix control settings: %v", err)
+		}
+	})
+}
+
+func TestDefaultMatrixManage(t *testing.T) {
+	cases := []struct {
+		name             string
+		localScript      bool
+		remoteConfigured bool
+		explicit         string
+		euid             int
+		goos             string
+		want             bool
+		wantErr          bool
+	}{
+		{name: "root local script", localScript: true, euid: 0, goos: "linux", want: true},
+		{name: "non-root local script", localScript: true, euid: 1000, goos: "linux", want: false},
+		{name: "root without local script", euid: 0, goos: "linux", want: false},
+		{name: "non-root remote", remoteConfigured: true, euid: 1000, goos: "linux", want: true},
+		{name: "non-root remote on windows", remoteConfigured: true, euid: 1000, goos: "windows", want: true},
+		{name: "root local script on windows", localScript: true, euid: 0, goos: "windows", want: false},
+		{name: "explicit true non-root local script", localScript: true, explicit: "true", euid: 1000, goos: "linux", want: true},
+		{name: "explicit true on windows", localScript: true, explicit: "true", euid: 1000, goos: "windows", want: true},
+		{name: "explicit false root remote", remoteConfigured: true, explicit: "false", euid: 0, goos: "linux", want: false},
+		{name: "explicit false root local script", localScript: true, explicit: "false", euid: 0, goos: "linux", want: false},
+		{name: "remote wins over non-root local script", localScript: true, remoteConfigured: true, euid: 1000, goos: "linux", want: true},
+		{name: "invalid explicit", explicit: "sometimes", euid: 0, goos: "linux", wantErr: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := defaultMatrixManage(tc.localScript, tc.remoteConfigured, tc.explicit, tc.euid, tc.goos)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatal("invalid ATRIUM_MATRIX_MANAGE was accepted")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != tc.want {
+				t.Fatalf("Manage = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func setRemoteMatrixControl(t *testing.T, rawURL, token string) {
+	t.Helper()
+	t.Setenv("ATRIUM_MATRIX_CONTROL_URL", rawURL)
+	t.Setenv("ATRIUM_MATRIX_CONTROL_TOKEN", token)
+}
+
+func TestMatrixRemoteControlConfig(t *testing.T) {
+	missingScript := func(t *testing.T) string {
+		t.Helper()
+		path := filepath.Join(t.TempDir(), "matrix", "control.sh")
+		t.Setenv("ATRIUM_MATRIX_DEPLOY_DIR", filepath.Dir(path))
+		return path
+	}
+
+	t.Run("remote default enables management without local script", func(t *testing.T) {
+		setMinimalConfigEnv(t)
+		setMatrixControlEnv(t, "as-token", "hs-token", "")
+		script := missingScript(t)
+		t.Setenv("ATRIUM_MATRIX_CONTROL_SCRIPT", script)
+		setRemoteMatrixControl(t, "https://control.example.com/api", "remote-token")
+		cfg, err := Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !cfg.Matrix.Manage {
+			t.Fatal("remote control plane did not enable management")
+		}
+		if cfg.Matrix.ControlURL != "https://control.example.com/api" || cfg.Matrix.ControlToken != "remote-token" {
+			t.Fatalf("remote settings = %q / %q", cfg.Matrix.ControlURL, cfg.Matrix.ControlToken)
+		}
+	})
+
+	t.Run("remote explicit enables management", func(t *testing.T) {
+		setMinimalConfigEnv(t)
+		setMatrixControlEnv(t, "as-token", "hs-token", "true")
+		t.Setenv("ATRIUM_MATRIX_CONTROL_SCRIPT", missingScript(t))
+		setRemoteMatrixControl(t, "http://control.internal:8080", "remote-token")
+		cfg, err := Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !cfg.Matrix.Manage {
+			t.Fatal("explicit management with remote control was disabled")
+		}
+	})
+
+	t.Run("remote default enables management without sync tokens", func(t *testing.T) {
+		setMinimalConfigEnv(t)
+		setMatrixControlEnv(t, "", "", "")
+		t.Setenv("ATRIUM_MATRIX_CONTROL_SCRIPT", missingScript(t))
+		setRemoteMatrixControl(t, "https://control.example.com/api", "remote-token")
+		cfg, err := Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !cfg.Matrix.Manage {
+			t.Fatal("remote control plane did not enable management without AS/HS tokens")
+		}
+	})
+
+	t.Run("remote missing token stays disabled by default", func(t *testing.T) {
+		setMinimalConfigEnv(t)
+		setMatrixControlEnv(t, "as-token", "hs-token", "")
+		t.Setenv("ATRIUM_MATRIX_CONTROL_SCRIPT", missingScript(t))
+		setRemoteMatrixControl(t, "https://control.example.com/api", "")
+		cfg, err := Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Matrix.Manage {
+			t.Fatal("remote control without a token enabled management")
+		}
+	})
+
+	t.Run("remote missing token with explicit true fails", func(t *testing.T) {
+		setMinimalConfigEnv(t)
+		setMatrixControlEnv(t, "as-token", "hs-token", "true")
+		t.Setenv("ATRIUM_MATRIX_CONTROL_SCRIPT", missingScript(t))
+		setRemoteMatrixControl(t, "https://control.example.com/api", "")
+		if _, err := Load(); err == nil {
+			t.Fatal("remote control without a token was accepted")
+		}
+	})
+
+	t.Run("invalid remote URLs stay disabled by default", func(t *testing.T) {
+		for _, rawURL := range []string{
+			"ftp://control.example.com",
+			"/relative/control",
+			"https:///missing-host",
+			"https://control.example.com/api?tenant=1",
+			"https://control.example.com/api?",
+			"https://control.example.com/api#fragment",
+			"https://control.example.com/api#",
+		} {
+			t.Run(rawURL, func(t *testing.T) {
+				setMinimalConfigEnv(t)
+				setMatrixControlEnv(t, "as-token", "hs-token", "")
+				t.Setenv("ATRIUM_MATRIX_CONTROL_SCRIPT", missingScript(t))
+				setRemoteMatrixControl(t, rawURL, "remote-token")
+				cfg, err := Load()
+				if err != nil {
+					t.Fatalf("invalid URL rejected before explicit enable: %v", err)
+				}
+				if cfg.Matrix.Manage {
+					t.Fatal("invalid remote URL enabled management")
+				}
+			})
+		}
+	})
+
+	t.Run("invalid remote URL with explicit true fails", func(t *testing.T) {
+		setMinimalConfigEnv(t)
+		setMatrixControlEnv(t, "as-token", "hs-token", "true")
+		t.Setenv("ATRIUM_MATRIX_CONTROL_SCRIPT", missingScript(t))
+		setRemoteMatrixControl(t, "https://control.example.com/api?tenant=1", "remote-token")
+		if _, err := Load(); err == nil {
+			t.Fatal("invalid remote URL was accepted")
+		}
+	})
+
+	t.Run("explicit local script takes precedence over remote", func(t *testing.T) {
+		setMinimalConfigEnv(t)
+		setMatrixControlEnv(t, "as-token", "hs-token", "true")
+		matrixControlTree(t)
+		setRemoteMatrixControl(t, "not a url", "")
+		cfg, err := Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !cfg.Matrix.Manage {
+			t.Fatal("local control script did not enable management")
+		}
+	})
+
+	t.Run("explicit false disables remote management", func(t *testing.T) {
+		setMinimalConfigEnv(t)
+		setMatrixControlEnv(t, "as-token", "hs-token", "false")
+		t.Setenv("ATRIUM_MATRIX_CONTROL_SCRIPT", missingScript(t))
+		setRemoteMatrixControl(t, "https://control.example.com/api", "remote-token")
+		cfg, err := Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Matrix.Manage {
+			t.Fatal("ATRIUM_MATRIX_MANAGE=false was ignored for remote control")
+		}
+	})
+}

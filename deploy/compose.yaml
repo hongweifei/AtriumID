@@ -12,7 +12,8 @@ services:
 
   identityd:
     build:
-      context: ..
+      # 宿主构建默认 ..；matrix-manager sidecar 将其指向只读挂载的 /src。
+      context: ${ATRIUM_COMPOSE_BUILD_CONTEXT:-..}
       dockerfile: Dockerfile
     command: ["/usr/local/bin/identityd", "--env-file", "/var/lib/atrium/atrium.env"]
     environment:
@@ -24,6 +25,18 @@ services:
       ATRIUM_SETUP_TLS_KEY_FILE: ${ATRIUM_SETUP_TLS_KEY_FILE:-}
       ATRIUM_SETUP_TLS_REVERSE_PROXY: ${ATRIUM_SETUP_TLS_REVERSE_PROXY:-}
       ATRIUM_DEFAULT_DATABASE_URL: ${ATRIUM_DEFAULT_DATABASE_URL:-}
+      # 一键 Matrix 管理由 matrix-manager sidecar 执行（该服务无 profile，core 也
+      # 会启动）。identityd 是 distroless 镜像，既不挂载 docker.sock 也不包含
+      # control.sh。远程管理在 ControlURL 与 ControlToken 同时存在时自动启用，
+      # 与 AS/HS 令牌无关：下面固定指向 sidecar，令牌由部署脚本生成，因此 core
+      # 安装也会构造管理器，控制台补全 Matrix 设置后即可 enable。需要强制关闭时
+      # 在 atrium.env 中设置 ATRIUM_MATRIX_MANAGE=false。
+      ATRIUM_MATRIX_CONTROL_URL: http://matrix-manager:8083
+      # 与 matrix-manager 共享同一个令牌。允许为空以保证不含 Matrix 的 core
+      # 部署、backup.sh 与 upgrade.sh 仍能解析本文件；matrix-manager 自己会在
+      # 启动时拒绝空令牌。deploy/init.sh、up.sh、first-run.sh 会自动生成它。
+      ATRIUM_MATRIX_CONTROL_TOKEN: ${ATRIUM_MATRIX_MANAGER_TOKEN:-}
+    # 稳定路径：与 up.sh、first-run.sh、deploy/matrix/setup.sh 共用 deploy/atrium.env。
     env_file:
       - path: ./atrium.env
         required: false
@@ -37,15 +50,78 @@ services:
       - ./secrets/setup:/run/secrets/setup:ro
     extra_hosts:
       - "host.docker.internal:host-gateway"
+    networks:
+      - default
+      - matrix-control
     depends_on:
       permissions:
         condition: service_completed_successfully
     restart: unless-stopped
 
+  # Matrix 控制面 sidecar。identityd 通过
+  # http://matrix-manager:8083/v1/<command> 调用 deploy/matrix/control.sh。
+  #
+  # 该服务没有 profile：core 部署也会启动它，这样只有账号服务器的安装可以在
+  # 管理控制台中直接 enable Matrix。syncsd 仍然只在 matrix profile 下启动。
+  # core 阶段 control.sh status 返回 configured=false；导出 atrium.env 后
+  # enable/apply 使用同一路径即可收敛 Matrix。请勿删除本服务，否则控制台的
+  # Matrix 开关不可用。
+  #
+  # 安全边界：/var/run/docker.sock 等价于宿主 root，且本服务可写整个 deploy
+  # 目录（control.sh 与 setup.sh 需要 compose.yaml、secrets/ 和 data/）。它只
+  # 加入 internal 网络 matrix-control（与 identityd 共享），不发布端口，并要求
+  # Bearer 令牌。所有使用本 compose 的部署（包括 core）都会运行它；不要把它
+  # 暴露到宿主机或公网，也不要把令牌写进镜像或日志。
+  #
+  # 路径一致性：control.sh 生成的 compose 卷使用相对路径，Docker 守护进程按
+  # 宿主机绝对路径解析。默认假定部署目录在宿主机 /deploy；用 init.sh/up.sh/
+  # first-run.sh 部署时会写入 ATRIUM_MATRIX_DEPLOY_ROOT=<绝对路径>，并把该目录
+  # 挂载到容器内相同路径。手工部署请显式设置该变量（见 deploy/README.md）。
+  matrix-manager:
+    build:
+      context: ..
+      dockerfile: deploy/matrix/Dockerfile.manager
+    environment:
+      # matrixd 启动时要求非空；这里使用 :- 而不是 :?，因为 core、backup.sh、
+      # restore.sh 与 upgrade.sh 共用本文件，旧 env 缺少该变量时不应整体失败。
+      ATRIUM_MATRIX_MANAGER_TOKEN: ${ATRIUM_MATRIX_MANAGER_TOKEN:-}
+      ATRIUM_MATRIX_MANAGER_ADDR: ":8083"
+      ATRIUM_MATRIX_DEPLOY_DIR: ${ATRIUM_MATRIX_DEPLOY_ROOT:-/deploy}/matrix
+      ATRIUM_ENV_FILE: ${ATRIUM_MATRIX_DEPLOY_ROOT:-/deploy}/atrium.env
+      # control.sh -> setup.sh 会在容器内构建 syncsd（context ..）与 client
+      # （context ../../client）；源码只读挂载到 /src，并用这两个变量覆盖
+      # 相对构建上下文。宿主直接执行 compose 时不设置，保持原有相对路径。
+      ATRIUM_COMPOSE_BUILD_CONTEXT: /src
+      ATRIUM_MATRIX_CLIENT_BUILD_CONTEXT: /src/client
+    volumes:
+      # control.sh 以自身目录的父目录为 $DEPLOY，需要 env、compose、secrets 与
+      # data 的读写权限；setup.sh 也会写入 atrium.env 与 data/。
+      - .:${ATRIUM_MATRIX_DEPLOY_ROOT:-/deploy}
+      # 显式矩阵树（父挂载已包含），保持 /deploy/matrix 稳定。
+      - ./matrix:${ATRIUM_MATRIX_DEPLOY_ROOT:-/deploy}/matrix
+      # 只读源码树：enable 会构建 syncsd，apply 会构建 client。
+      - ..:/src:ro
+      # identityd 把安装配置写入命名卷；sidecar 只读取并复制到 deploy 路径。
+      - atrium-data:/var/lib/atrium:ro
+      - /var/run/docker.sock:/var/run/docker.sock
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8083/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+    networks:
+      - matrix-control
+    restart: unless-stopped
+
+  # 同步/归档容器不会消费 sync.reload、archive.reload 标记：镜像是 distroless，
+  # 没有 shell 轮询入口，且 env_file 只在创建容器时解析。管理控制台保存配置后
+  # 需要显式重建（不会无限轮询）：
+  #   docker compose --env-file deploy/atrium.env -f deploy/compose.yaml \
+  #     --profile matrix --profile archive up -d --force-recreate syncsd archiver
   syncsd:
     profiles: ["matrix"]
     build:
-      context: ..
+      context: ${ATRIUM_COMPOSE_BUILD_CONTEXT:-..}
       dockerfile: Dockerfile
     command: ["/usr/local/bin/syncsd", "--env-file", "/var/lib/atrium/atrium.env", "--wait-marker", "/var/lib/atrium/matrix.enabled"]
     environment:
@@ -64,6 +140,7 @@ services:
         condition: service_completed_successfully
     restart: unless-stopped
 
+  # 归档容器同样不消费 archive.reload；保存配置后按上方命令重建。
   archiver:
     profiles: ["archive"]
     build:
@@ -86,6 +163,11 @@ services:
       permissions:
         condition: service_completed_successfully
     restart: unless-stopped
+
+networks:
+  # identityd 与 matrix-manager 的专用控制网络：不路由到宿主机或公网。
+  matrix-control:
+    internal: true
 
 volumes:
   atrium-data:

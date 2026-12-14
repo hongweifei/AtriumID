@@ -23,6 +23,7 @@ ADMIN_TOKEN="$(openssl rand -base64 32)"
 ADMIN_HASH="$(printf '%s' "$ADMIN_TOKEN" | sha256sum | cut -d' ' -f1)"
 STORE_PASSPHRASE="$(openssl rand -base64 32)"
 ARCHIVE_API_TOKEN="$(openssl rand -base64 32)"
+MATRIX_MANAGER_TOKEN="$(openssl rand -base64 32)"
 
 mkdir -p "$DIR/secrets/oidc-keys" "$DIR/secrets/tls" "$DIR/data/archiver"
 
@@ -52,6 +53,9 @@ ATRIUM_MATRIX_SERVER_NAME="$MATRIX_SERVER"
 ATRIUM_MATRIX_AS_TOKEN=""
 ATRIUM_MATRIX_HS_TOKEN=""
 ATRIUM_MATRIX_ADMIN_TOKEN=""
+ATRIUM_MATRIX_MANAGER_TOKEN="$MATRIX_MANAGER_TOKEN"
+# Docker 控制面 sidecar 与宿主 Docker 守护进程必须看到同一个绝对路径。
+ATRIUM_MATRIX_DEPLOY_ROOT="$DIR"
 ATRIUM_MATRIX_ARCHIVER_MXID=""
 ATRIUM_MATRIX_REDIRECT_URI=""
 ATRIUM_MATRIX_BACKCHANNEL_URI=""

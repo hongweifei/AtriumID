@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/pem"
 	"errors"
 	"os"
@@ -400,7 +401,7 @@ func TestWindowsEnvironment(t *testing.T) {
 		FieldKey: "field-key", AdminTokenHash: "hash", SigningDir: filepath.Join(dataDir, "signing"),
 		CertFile: filepath.Join(dataDir, "tls", "tls.crt"), KeyFile: filepath.Join(dataDir, "tls", "tls.key"),
 	}
-	env := windowsEnvironment(answers, dataDir, secrets)
+	env := windowsEnvironment(answers, dataDir, "", secrets, nil)
 	for key, expected := range map[string]string{
 		"ATRIUM_ISSUER":                "https://id.example.com",
 		"ATRIUM_DATABASE_URL":          answers.DatabaseURL,
@@ -540,7 +541,7 @@ func TestSystemdEnvironmentIncludesArchive(t *testing.T) {
 		SigningDir: "/data/signing", CertFile: "/data/tls/tls.crt", KeyFile: "/data/tls/tls.key",
 	}
 	archive := archiveSecrets{APIToken: "archive-api", AuditToken: "admin-token", StorePassphrase: "store-pass"}
-	env := systemdEnvironment(answers, "/data", secrets, archive)
+	env := systemdEnvironment(answers, "/data", "", secrets, archive, nil)
 	for key, expected := range map[string]string{
 		"ATRIUM_LOG_FILE":                  "",
 		"ATRIUM_MATRIX_LISTEN_ADDR":        "127.0.0.1:8081",
@@ -725,7 +726,7 @@ func TestNativeMatrixEnvironmentCreatesOIDCClient(t *testing.T) {
 		MatrixRedirectURI:    "https://matrix.id.example.com/upstream/callback/01ARZ3NDEKTSV4RRFFQ69G5FAV",
 		MatrixBackchannelURI: "https://matrix.id.example.com/upstream/backchannel-logout/01ARZ3NDEKTSV4RRFFQ69G5FAV",
 	}
-	env := windowsEnvironment(answers, `C:\ProgramData\Atrium`, windowsSecrets{})
+	env := windowsEnvironment(answers, `C:\ProgramData\Atrium`, "", windowsSecrets{}, nil)
 	if env["ATRIUM_BOOTSTRAP_CLIENT_ID"] != "matrix" {
 		t.Fatalf("bootstrap client id = %q", env["ATRIUM_BOOTSTRAP_CLIENT_ID"])
 	}
@@ -734,5 +735,276 @@ func TestNativeMatrixEnvironmentCreatesOIDCClient(t *testing.T) {
 	}
 	if env["ATRIUM_BOOTSTRAP_CLIENT_BACKCHANNEL_URI"] != answers.MatrixBackchannelURI {
 		t.Fatalf("bootstrap backchannel = %q", env["ATRIUM_BOOTSTRAP_CLIENT_BACKCHANNEL_URI"])
+	}
+}
+
+func TestEnsureMatrixSecretsGeneratesStableDistinctTokens(t *testing.T) {
+	answers := Answers{Mode: ModeMatrix}
+	if err := answers.EnsureMatrixSecrets(nil); err != nil {
+		t.Fatal(err)
+	}
+	for name, token := range map[string]string{
+		"as":    answers.MatrixASToken,
+		"hs":    answers.MatrixHSToken,
+		"admin": answers.MatrixAdminToken,
+	} {
+		if len(token) != 64 {
+			t.Fatalf("%s token length = %d, want 64 hex characters", name, len(token))
+		}
+		if _, err := hex.DecodeString(token); err != nil {
+			t.Fatalf("%s token is not hex: %v", name, err)
+		}
+	}
+	if answers.MatrixASToken == answers.MatrixHSToken {
+		t.Fatal("as and hs tokens are equal")
+	}
+	if answers.MatrixAdminToken == answers.MatrixASToken || answers.MatrixAdminToken == answers.MatrixHSToken {
+		t.Fatal("admin token duplicates an application service token")
+	}
+	updates := answers.EnvUpdates()
+	if updates["ATRIUM_MATRIX_AS_TOKEN"] != answers.MatrixASToken ||
+		updates["ATRIUM_MATRIX_HS_TOKEN"] != answers.MatrixHSToken ||
+		updates["ATRIUM_MATRIX_ADMIN_TOKEN"] != answers.MatrixAdminToken {
+		t.Fatal("generated tokens are not persisted into the environment updates")
+	}
+
+	generated := answers
+	if err := answers.EnsureMatrixSecrets(nil); err != nil {
+		t.Fatal(err)
+	}
+	if answers != generated {
+		t.Fatal("calling EnsureMatrixSecrets again rotated existing tokens")
+	}
+
+	preserved := Answers{Mode: ModeMatrix}
+	existing := map[string]string{
+		"ATRIUM_MATRIX_AS_TOKEN":    answers.MatrixASToken,
+		"ATRIUM_MATRIX_HS_TOKEN":    answers.MatrixHSToken,
+		"ATRIUM_MATRIX_ADMIN_TOKEN": answers.MatrixAdminToken,
+	}
+	if err := preserved.EnsureMatrixSecrets(existing); err != nil {
+		t.Fatal(err)
+	}
+	if preserved.MatrixASToken != answers.MatrixASToken ||
+		preserved.MatrixHSToken != answers.MatrixHSToken ||
+		preserved.MatrixAdminToken != answers.MatrixAdminToken {
+		t.Fatal("existing tokens were not reused")
+	}
+
+	explicit := Answers{
+		Mode:             ModeArchive,
+		MatrixASToken:    "operator-as-token",
+		MatrixHSToken:    "operator-hs-token",
+		MatrixAdminToken: "operator-admin-token",
+	}
+	if err := explicit.EnsureMatrixSecrets(existing); err != nil {
+		t.Fatal(err)
+	}
+	if explicit.MatrixASToken != "operator-as-token" ||
+		explicit.MatrixHSToken != "operator-hs-token" ||
+		explicit.MatrixAdminToken != "operator-admin-token" {
+		t.Fatal("operator supplied tokens were replaced")
+	}
+
+	core := Answers{Mode: ModeCore}
+	if err := core.EnsureMatrixSecrets(existing); err != nil {
+		t.Fatal(err)
+	}
+	if core.MatrixASToken != "" || core.MatrixAdminToken != "" {
+		t.Fatal("core mode generated matrix credentials")
+	}
+}
+
+func TestEnsureMatrixSecretsFillsOnlyBlankValues(t *testing.T) {
+	answers := Answers{Mode: ModeMatrix, MatrixASToken: "operator-as-token"}
+	if err := answers.EnsureMatrixSecrets(nil); err != nil {
+		t.Fatal(err)
+	}
+	if answers.MatrixASToken != "operator-as-token" {
+		t.Fatal("operator as token was replaced")
+	}
+	if len(answers.MatrixHSToken) != 64 || answers.MatrixHSToken == answers.MatrixASToken {
+		t.Fatal("blank hs token was not generated distinctly")
+	}
+	if len(answers.MatrixAdminToken) != 64 {
+		t.Fatal("blank admin token was not generated")
+	}
+
+	equal := Answers{Mode: ModeMatrix, MatrixASToken: "same", MatrixHSToken: "same"}
+	if err := equal.EnsureMatrixSecrets(nil); err != nil {
+		t.Fatal(err)
+	}
+	if equal.MatrixHSToken != "same" {
+		t.Fatal("equal operator tokens were silently rotated instead of rejected by validation")
+	}
+	found := false
+	for _, problem := range equal.Validate() {
+		if problem.Field == "matrix_hs_token" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("equal operator tokens were not rejected by validation")
+	}
+}
+
+func TestNativeMatrixManagementFollowsBundleTree(t *testing.T) {
+	answers := DefaultAnswersFor(TargetSystemd)
+	answers.Domain = "id.example.com"
+	answers.Mode = ModeMatrix
+	answers.MatrixServerName = "matrix.id.example.com"
+	answers.MatrixASToken, answers.MatrixHSToken = "as-token-value", "hs-token-value"
+	answers.MatrixRedirectURI = "https://matrix.id.example.com/callback"
+
+	withoutTree := map[string]string{}
+	applyMatrixManagementFor(withoutTree, answers, "", nil, "linux")
+	if withoutTree["ATRIUM_MATRIX_MANAGE"] != "false" {
+		t.Fatalf("bundle without matrix tree: manage = %q", withoutTree["ATRIUM_MATRIX_MANAGE"])
+	}
+	if withoutTree["ATRIUM_MATRIX_CONTROL_SCRIPT"] != "" {
+		t.Fatal("bundle without matrix tree advertised a control script")
+	}
+
+	bundle := t.TempDir()
+	matrixDir := filepath.Join(bundle, "matrix")
+	if err := os.MkdirAll(matrixDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	script := filepath.Join(matrixDir, "control.sh")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	withTree := map[string]string{}
+	applyMatrixManagementFor(withTree, answers, bundle, nil, "linux")
+	if withTree["ATRIUM_MATRIX_MANAGE"] != "true" {
+		t.Fatalf("bundle with matrix tree: manage = %q", withTree["ATRIUM_MATRIX_MANAGE"])
+	}
+	if withTree["ATRIUM_MATRIX_CONTROL_SCRIPT"] != script {
+		t.Fatalf("control script = %q", withTree["ATRIUM_MATRIX_CONTROL_SCRIPT"])
+	}
+	if withTree["ATRIUM_MATRIX_DEPLOY_DIR"] != matrixDir {
+		t.Fatalf("deploy dir = %q", withTree["ATRIUM_MATRIX_DEPLOY_DIR"])
+	}
+
+	core := answers
+	core.Mode = ModeCore
+	coreWithoutTree := map[string]string{}
+	applyMatrixManagementFor(coreWithoutTree, core, "", nil, "linux")
+	if coreWithoutTree["ATRIUM_MATRIX_MANAGE"] != "false" {
+		t.Fatalf("core deployment without matrix tree manage = %q", coreWithoutTree["ATRIUM_MATRIX_MANAGE"])
+	}
+	coreWithTree := map[string]string{}
+	applyMatrixManagementFor(coreWithTree, core, bundle, nil, "linux")
+	if coreWithTree["ATRIUM_MATRIX_MANAGE"] != "true" {
+		t.Fatalf("core deployment with matrix tree manage = %q", coreWithTree["ATRIUM_MATRIX_MANAGE"])
+	}
+}
+
+func TestWindowsMatrixManagementNeverEnablesLocalControl(t *testing.T) {
+	t.Setenv("ATRIUM_MATRIX_CONTROL_URL", "")
+	answers := DefaultAnswersFor(TargetWindows)
+	answers.Mode = ModeMatrix
+	bundle := t.TempDir()
+	matrixDir := filepath.Join(bundle, "matrix")
+	if err := os.MkdirAll(matrixDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(matrixDir, "control.sh"), []byte("#!/bin/sh\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	env := map[string]string{}
+	applyMatrixManagementFor(env, answers, bundle, nil, "windows")
+	if env["ATRIUM_MATRIX_MANAGE"] != "false" {
+		t.Fatalf("windows local control manage = %q", env["ATRIUM_MATRIX_MANAGE"])
+	}
+	if env["ATRIUM_MATRIX_CONTROL_SCRIPT"] != "" || env["ATRIUM_MATRIX_DEPLOY_DIR"] != "" {
+		t.Fatal("windows advertised a POSIX control script")
+	}
+
+	remote := map[string]string{}
+	applyMatrixManagementFor(remote, answers, bundle, map[string]string{"ATRIUM_MATRIX_CONTROL_URL": "https://control.example.com/api"}, "windows")
+	if _, forced := remote["ATRIUM_MATRIX_MANAGE"]; forced {
+		t.Fatalf("windows overrode remote management with %q", remote["ATRIUM_MATRIX_MANAGE"])
+	}
+	if remote["ATRIUM_MATRIX_CONTROL_SCRIPT"] != "" {
+		t.Fatal("windows remote management advertised a POSIX control script")
+	}
+}
+
+func TestWriteMatrixClientSecret(t *testing.T) {
+	deployDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(deployDir, "matrix"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(deployDir, "matrix", "data", "mas", "secrets", "oidc-client-secret")
+	if err := writeMatrixClientSecret(deployDir, "bootstrap-secret"); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "bootstrap-secret" {
+		t.Fatalf("secret = %q", data)
+	}
+	if runtime.GOOS != "windows" {
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm() != 0o600 {
+			t.Fatalf("secret mode = %o", info.Mode().Perm())
+		}
+	}
+
+	if err := writeMatrixClientSecret(deployDir, "rotated-secret"); err != nil {
+		t.Fatal(err)
+	}
+	data, err = os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "bootstrap-secret" {
+		t.Fatal("reconfigure overwrote the existing client secret")
+	}
+
+	bare := t.TempDir()
+	bin := filepath.Join(bare, "bin")
+	if err := os.MkdirAll(bin, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeMatrixClientSecret(matrixDeployRootFor(bin, nil), "orphan-secret"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(bin, "matrix")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("created a matrix stack inside an executable directory")
+	}
+	if err := writeMatrixClientSecret(deployDir, ""); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMatrixDeployRootFor(t *testing.T) {
+	root := t.TempDir()
+	matrixDir := filepath.Join(root, "matrix")
+	if err := os.MkdirAll(matrixDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if got := matrixDeployRootFor("", map[string]string{"ATRIUM_MATRIX_DEPLOY_DIR": matrixDir}); got != root {
+		t.Fatalf("deploy root from env = %q, want %q", got, root)
+	}
+	if got := matrixDeployRootFor(root, nil); got != root {
+		t.Fatalf("deploy root from bundle = %q, want %q", got, root)
+	}
+	bin := filepath.Join(t.TempDir(), "bin")
+	if err := os.MkdirAll(bin, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if got := matrixDeployRootFor(bin, nil); got != "" {
+		t.Fatalf("executable directory resolved to %q", got)
+	}
+	if got := matrixDeployRootFor("", map[string]string{"ATRIUM_MATRIX_DEPLOY_DIR": t.TempDir()}); got != "" {
+		t.Fatalf("non-matrix env directory resolved to %q", got)
 	}
 }

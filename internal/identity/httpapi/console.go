@@ -78,6 +78,7 @@ func (s *Server) consoleNav() []navEntry {
 		{Key: "archive", Href: "/console/archive", Label: "归档"},
 		{Key: "clients", Href: "/console/clients", Label: "客户端"},
 		{Key: "branding", Href: "/console/branding", Label: "品牌"},
+		{Key: "matrix", Href: "/console/matrix", Label: "Matrix"},
 		{Key: "installation", Href: "/console/settings", Label: "安装配置"},
 		{Key: "spaces", Href: "/console/spaces", Label: "空间"},
 		{Key: "audit", Href: "/console/audit", Label: "审计"},
@@ -103,6 +104,7 @@ func (s *Server) newConsoleView(ctx context.Context, title, active string) conso
 		"archive":      "archive.legal_hold.manage",
 		"clients":      "oidc.client.manage",
 		"branding":     "deployment.settings.read",
+		"matrix":       "deployment.settings.read",
 		"installation": "deployment.settings.read",
 		"spaces":       "collab.space.manage",
 		"audit":        "audit.read",
@@ -171,7 +173,7 @@ func (s *Server) consoleSession(next http.Handler) http.Handler {
 		}
 		if !permissions.Has("identity.user.read") && !permissions.Has("platform.tenant.manage") &&
 			!permissions.Has("identity.role.read") && !permissions.Has("archive.legal_hold.manage") &&
-			!permissions.Has("platform.identity.read") {
+			!permissions.Has("platform.identity.read") && !permissions.Has("deployment.settings.read") {
 			localizer := i18n.FromContext(r.Context())
 			s.renderConsole(w, http.StatusForbidden, "console_message", consoleView{
 				Locale: localizer.Locale(), Title: localizer.T("没有控制台权限"),

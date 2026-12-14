@@ -60,18 +60,18 @@ func (s *Server) consoleMutation(w http.ResponseWriter, r *http.Request, state *
 		s.consoleForbiddenf(w, r, "缺少权限 %s", permission)
 		return false
 	}
-	if !s.consoleMutationsAllowed(r.Context(), state) {
-		view := s.newConsoleView(r.Context(), "需要多因素认证", "")
-		view.Error = i18n.FromContext(r.Context()).T("租户策略要求多因素认证。请先在自助服务中绑定动态验证码，重新登录后再执行修改操作。")
-		s.renderConsole(w, http.StatusForbidden, "console_message", view)
-		return false
-	}
 	if err := r.ParseForm(); err != nil {
 		platform.WriteProblem(w, r, http.StatusBadRequest, "invalid_request", "表单无法解析")
 		return false
 	}
 	if !s.verifyConsoleCSRF(state.Session.ID, r.PostFormValue("csrf")) {
 		s.consoleForbidden(w, r, "表单校验失败，请刷新页面后重试。")
+		return false
+	}
+	if !s.consoleMutationsAllowed(r.Context(), state) {
+		view := s.newConsoleView(r.Context(), "需要多因素认证", "")
+		view.Error = i18n.FromContext(r.Context()).T("租户策略要求多因素认证。请先在自助服务中绑定动态验证码，重新登录后再执行修改操作。")
+		s.renderConsole(w, http.StatusForbidden, "console_message", view)
 		return false
 	}
 	return true

@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/base64"
 	"io"
 	"net/http"
@@ -23,6 +24,41 @@ type consoleBrandingData struct {
 	SupportEmail string
 	TenantLocale string
 	Locales      []i18n.Locale
+	// Global brand synchronisation is a separate, explicit action.
+	GlobalAvailable      bool
+	GlobalDisabledReason string
+	GlobalName           string
+	GlobalColor          string
+}
+
+// setGlobalBrand prepares the explicit tenant-to-deployment branding action.
+// MAS also accepts logo/policy/terms URIs, but tenant branding has no URI
+// fields, so those environment values are left unchanged.
+func (d *consoleBrandingData) setGlobalBrand(s *Server) {
+	d.GlobalName = d.BrandName
+	d.GlobalColor = d.BrandColor
+	switch {
+	case s.cfg.EnvFile == "":
+		d.GlobalDisabledReason = "当前进程未通过环境文件启动"
+	case s.matrix == nil:
+		d.GlobalDisabledReason = "Matrix 控制面未启用"
+	default:
+		d.GlobalAvailable = true
+	}
+}
+
+func (s *Server) newBrandingData(ctx context.Context, state *consoleContext) consoleBrandingData {
+	data := consoleBrandingData{
+		consoleView:  s.newConsoleView(ctx, "品牌", "branding"),
+		BrandName:    state.Tenant.BrandName,
+		BrandColor:   state.Tenant.BrandColor,
+		LogoData:     state.Tenant.LogoData,
+		SupportEmail: state.Tenant.SupportEmail,
+		TenantLocale: state.Tenant.Locale,
+		Locales:      s.supportedLocales(),
+	}
+	data.setGlobalBrand(s)
+	return data
 }
 
 func (s *Server) consoleBranding(w http.ResponseWriter, r *http.Request) {
@@ -31,13 +67,9 @@ func (s *Server) consoleBranding(w http.ResponseWriter, r *http.Request) {
 	if !s.consoleRequireView(w, r, state, "deployment.settings.read") {
 		return
 	}
-	view := s.newConsoleView(ctx, "品牌", "branding")
-	view.Notice = i18n.FromContext(r.Context()).T(r.URL.Query().Get("notice"))
-	s.renderConsole(w, http.StatusOK, "console_branding", consoleBrandingData{
-		consoleView: view, BrandName: state.Tenant.BrandName, BrandColor: state.Tenant.BrandColor,
-		LogoData: state.Tenant.LogoData, SupportEmail: state.Tenant.SupportEmail,
-		TenantLocale: state.Tenant.Locale, Locales: s.supportedLocales(),
-	})
+	data := s.newBrandingData(ctx, state)
+	data.Notice = i18n.FromContext(ctx).T(r.URL.Query().Get("notice"))
+	s.renderConsole(w, http.StatusOK, "console_branding", data)
 }
 
 func (s *Server) consoleBrandingSave(w http.ResponseWriter, r *http.Request) {

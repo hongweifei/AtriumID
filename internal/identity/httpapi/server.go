@@ -54,6 +54,7 @@ type Server struct {
 	restart   chan struct{}
 	console   *consoleui.Renderer
 	mailer    *mail.Client
+	matrix    matrixManager
 	upstreams map[string]upstream.Provider
 	i18n      i18n.Handler
 	limiter   *ratelimit.Limiter
@@ -126,6 +127,14 @@ func New(cfg *config.Config, log *slog.Logger, st *store.Store) (*Server, error)
 	if err != nil {
 		return nil, fmt.Errorf("server: 外部登录：%w", err)
 	}
+	var manager matrixManager
+	if cfg.Matrix.Manage {
+		controlPlane, err := newMatrixManager(cfg)
+		if err != nil {
+			return nil, fmt.Errorf("server: Matrix 控制面：%w", err)
+		}
+		manager = controlPlane
+	}
 	srv := &Server{
 		cfg:       cfg,
 		log:       log,
@@ -142,6 +151,7 @@ func New(cfg *config.Config, log *slog.Logger, st *store.Store) (*Server, error)
 		restart:   make(chan struct{}, 1),
 		console:   consoleRenderer,
 		mailer:    mailer,
+		matrix:    manager,
 		upstreams: upstreams,
 		i18n:      i18n.Handler{Bundle: bundle, Default: cfg.DefaultLocale, CookieName: i18n.CookieName},
 		limiter:   ratelimit.New(st),
@@ -247,6 +257,24 @@ func (s *Server) Handler() http.Handler {
 			pr.Post("/platform/identities/{identityID}/merge", s.consolePlatformIdentityMerge)
 			pr.Get("/branding", s.consoleBranding)
 			pr.Post("/branding", s.consoleBrandingSave)
+			pr.Post("/branding/global", s.consoleBrandingGlobalSync)
+			pr.Get("/matrix", s.consoleMatrix)
+			pr.Post("/matrix/apply", s.consoleMatrixApply)
+			pr.Post("/matrix/restart", s.consoleMatrixRestart)
+			pr.Get("/matrix/users", s.consoleMatrixUsers)
+			pr.Post("/matrix/users/deactivate", s.consoleMatrixDeactivate)
+			pr.Get("/matrix/rooms", s.consoleMatrixRooms)
+			pr.Post("/matrix/rooms/delete", s.consoleMatrixDeleteRoom)
+			pr.Get("/matrix/media", s.consoleMatrixMedia)
+			pr.Post("/matrix/media/purge", s.consoleMatrixPurgeMedia)
+			pr.Get("/matrix/server", s.consoleMatrixServer)
+			pr.Get("/matrix/logs", s.consoleMatrixLogs)
+			pr.Get("/matrix/upstreams", s.consoleMatrixUpstreams)
+			pr.Post("/matrix/upstreams/save", s.consoleMatrixUpstreamSave)
+			pr.Post("/matrix/upstreams/delete", s.consoleMatrixUpstreamDelete)
+			pr.Post("/matrix/branding", s.consoleMatrixBrandingSave)
+			pr.Post("/matrix/enable", s.consoleMatrixEnable)
+			pr.Post("/matrix/disable", s.consoleMatrixDisable)
 			pr.Get("/settings", s.installationPage)
 			pr.Post("/settings", s.installationSave)
 			pr.Post("/settings/rollback", s.installationRollback)
@@ -300,6 +328,12 @@ func (s *Server) Handler() http.Handler {
 		r.Get("/audit/verify", s.adminAuditVerify)
 		r.Post("/audit/ingest", s.adminAuditIngest)
 		r.Post("/signing-keys/reload", s.adminReloadSigningKeys)
+		r.Get("/matrix/status", s.adminMatrixStatus)
+		r.Post("/matrix/apply", s.adminMatrixApply)
+		r.Get("/matrix/users", s.adminMatrixUsers)
+		r.Get("/matrix/rooms", s.adminMatrixRooms)
+		r.Get("/matrix/media", s.adminMatrixMedia)
+		r.Get("/matrix/server", s.adminMatrixServer)
 	})
 
 	r.Route("/platform/v1", func(r chi.Router) {

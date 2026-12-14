@@ -59,7 +59,9 @@ services:
 
   client:
     build:
-      context: ../../client
+      # 宿主直接执行时是 ../../client；matrix-manager sidecar 使用只读挂载
+      # 的 /src/client，以便在容器内完成 setup.sh 触发的构建。
+      context: ${ATRIUM_MATRIX_CLIENT_BUILD_CONTEXT:-../../client}
       dockerfile: Dockerfile
     expose:
       - "8080"

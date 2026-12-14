@@ -41,6 +41,11 @@
         <label class="field"><span>{{T "OIDC 回调地址"}}</span><input name="matrix_redirect_uri" value="{{.MatrixRedirect}}" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
         <label class="field"><span>{{T "后通道登出地址"}}</span><input name="matrix_backchannel_uri" value="{{.MatrixBackchannel}}" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
       </div>
+      {{if .MatrixManage}}
+      <p class="muted-block">{{T "保存后会同步调用部署控制脚本应用 Matrix 配置，因此保存可能需要等待数分钟。"}}</p>
+      {{else}}
+      <div class="alert">{{T "Matrix 自动应用不可用：未启用 Matrix 控制面（ATRIUM_MATRIX_MANAGE）或控制脚本配置缺失。保存后请手动运行 deploy/matrix/control.sh apply。"}}</div>
+      {{end}}
     </div>
   </section>
   {{end}}

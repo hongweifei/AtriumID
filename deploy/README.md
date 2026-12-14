@@ -17,11 +17,16 @@ cd deploy
 
 `compose.yaml` 使用了 `env_file.required: false`，需要 Docker Compose 2.24 及以上。首次安装与显式配置不能同时使用同一个数据卷；已有 `atrium.env` 时使用 `./up.sh`。
 
-首次安装选择 Matrix 或归档后，再启动对应 profile；`syncsd` 与 `archiver` 会等待命名卷中的初始化标记：
+首次安装会先启动 core compose（包含无 profile 的 `matrix-manager`），导出 `deploy/atrium.env` 后再对 sidecar 做一次有界 `up -d matrix-manager` 校验。选择 Matrix 后，`first-run.sh` 还会自动开通 Matrix 层：默认 `ATRIUM_FIRST_RUN_MATRIX=auto`，仅当导出的文件含非空 `ATRIUM_MATRIX_AS_TOKEN` 且存在 `deploy/matrix/control.sh` 时，以 root 运行 `bash deploy/matrix/control.sh apply`（默认最多等待 900 秒），成功后按主 compose 的 `matrix` profile 启动 `syncsd`。该流程需要 root、Docker Compose 2.24+ 与完整的 `deploy/matrix` 目录；以非 root 运行时会打印 `sudo bash deploy/matrix/control.sh apply` 并返回非零。`ATRIUM_FIRST_RUN_MATRIX=0` 可关闭自动开通；`ATRIUM_FIRST_RUN_MATRIX_TIMEOUT` 调整超时秒数。core 安装没有 Matrix 令牌，不会启动 Matrix，但 sidecar 可用于之后从控制台启用。
+
+未自动开通或需要归档时，再启动对应 profile；`syncsd` 与 `archiver` 会等待命名卷中的初始化标记：
 
 ```bash
-docker compose --env-file .env -f compose.yaml -f compose.postgres.yaml --profile matrix up -d
-docker compose --env-file .env -f compose.yaml -f compose.postgres.yaml --profile matrix --profile archive up -d
+# 仅当 first-run 未自动开通 Matrix 时：
+sudo bash deploy/matrix/control.sh apply
+docker compose --env-file atrium.env -f compose.yaml -f compose.postgres.yaml --profile matrix up -d
+# 归档参与者：
+docker compose --env-file atrium.env -f compose.yaml -f compose.postgres.yaml --profile matrix --profile archive up -d
 ```
 
 ## 显式配置部署
@@ -41,6 +46,8 @@ cd deploy
 
 命令行方式一条命令完成：生成密钥与最小配置、启动数据库、执行迁移、创建租户与管理员、启动服务。Matrix 融合层参考编排见 `deploy/matrix/README.md`。
 
+显式配置模式（`compose.env.yaml`）把 `deploy/atrium.env` 以 **rw** 挂载给 identityd，否则以 UID 65532 运行的非 root 进程无法保存控制台中的 Matrix、品牌与上游设置。`up.sh` 启动前会执行 `chmod 600` 并尽力 `chown 65532:65532`；修改属主需要 root，非 root 运行时 `up.sh` 继续但控制台可能无法写回。此后在宿主机直接编辑该文件也需要 root 或 UID 65532 的权限；`syncsd`/`archiver` 的挂载仍是只读。
+
 ```bash
 cd deploy
 ./up.sh
@@ -53,11 +60,15 @@ cat bootstrap.json
 
 | 命令 | 启动内容 | 额外需要 |
 |---|---|---|
-| `./up.sh` | PostgreSQL 与账号服务器 | 无 |
-| `./up.sh matrix` | 增加同步服务 | Matrix 令牌与 MAS 回调地址 |
-| `./up.sh archive` | 增加同步服务与归档参与者 | 归档账号令牌 |
+| `./up.sh` | PostgreSQL、账号服务器与 Matrix 控制面 sidecar | 无 |
+| `./up.sh matrix` | 增加同步服务与 Matrix 控制面，并自动收敛 Matrix 层 | Matrix 令牌、MAS 回调地址、root、完整 `deploy/matrix` |
+| `./up.sh archive` | 增加同步服务、Matrix 控制面与归档参与者，并自动收敛 Matrix 层 | 归档账号令牌、root、完整 `deploy/matrix` |
 
 `up.sh` 只读取 `deploy/atrium.env`。文件不存在时自动生成，之后可以手工修改再重新执行。
+
+本机控制面还要求 identityd 进程能读取 `deploy/matrix` 目录并执行 `docker` / `docker compose`；容器编排不会把该目录挂进 identityd，因此 Docker 部署默认关闭本机管理，标准路径是独立 sidecar 控制面（或配置远程 `ATRIUM_MATRIX_CONTROL_URL`）。本机 control.sh 存在时，core 安装也可启用管理，AS/HS 令牌由 enable 流程生成。
+
+Matrix/归档模式下，`up.sh` 在 `up -d` 之后以当前（应为 root）用户调用 `bash deploy/matrix/control.sh apply` 一次，由 `setup.sh` 收敛 MAS/Synapse 层。自动收敛默认 `ATRIUM_PROVISION_MATRIX=auto`：只有控制脚本存在且以 root 运行时才执行；否则打印警告与手动命令，不影响原有部署。`ATRIUM_PROVISION_MATRIX=1` 强制要求收敛（缺少脚本、非 root 或 apply 失败会以非零退出），`0` 关闭。`ATRIUM_PROVISION_MATRIX_TIMEOUT` 默认 900 秒。失败时 `up.sh` 打印 `sudo bash deploy/matrix/control.sh apply` 并以非零退出，不会声称部署完成。
 
 ## 启用 Matrix
 
@@ -72,9 +83,49 @@ ATRIUM_MATRIX_BACKCHANNEL_URI=https://matrix.example.com/oidc/backchannel-logout
 ATRIUM_MATRIX_ADMIN_TOKEN=…
 ```
 
-然后执行 `./up.sh matrix`。同步服务会在 127.0.0.1:8081 提供应用服务回调，把 `deploy/matrix/appservice.yaml` 注册到同机的 Synapse 即可。
+然后执行 `./up.sh matrix`。同步服务会在 127.0.0.1:8081 提供应用服务回调。`up.sh` 以 root 运行时会调用一次 `bash deploy/matrix/control.sh apply` 收敛同机的 MAS/Synapse/代理层（默认 `ATRIUM_PROVISION_MATRIX=auto`；未以 root 运行或缺少控制脚本时会打印警告与手动命令）。Matrix 层就绪后不再需要手工把 `appservice.yaml` 注册到同机 Synapse；只有外部 Synapse 部署才需手工注册 `deploy/matrix/appservice.yaml` 或图形化生成的 `deploy/matrix/appservice.rendered.yaml`。
 
 图形化部署在填写两个服务令牌后会生成 `deploy/matrix/appservice.rendered.yaml`，其中占位符已替换为真实令牌，服务器名称也已按填写值渲染，可直接注册到 Synapse。数据库默认使用简单模式：填写地址、端口、管理员账号与口令后自动创建 `atrium` 数据库；需要自定义连接参数时切换到高级模式。
+
+### Docker 控制面 sidecar
+
+标准 Docker 部署中的 identityd 是 distroless 镜像，既没有 `deploy/matrix/control.sh`，也没有 Docker CLI，因此不能直接执行 Matrix 管理命令。`compose.yaml` 的 `matrix-manager` 服务承载这些操作。它**没有 profile**，所以 `./up.sh`（core）与 `first-run.sh` 的初次安装都会启动它；`syncsd` 仍然只在 `matrix` profile 下启动。
+
+core 安装只有账号服务器时，sidecar 已运行但 `control.sh status` 返回 `configured=false`。导出 `atrium.env` 后，在管理控制台保存 Matrix 设置并点击启用，identityd 会调用 `/v1/enable`：sidecar 先把命名卷中的 `atrium.env` 复制到部署路径，再执行 `control.sh enable`，因此可以从纯 core 安装开通 Matrix。
+
+- identityd 通过 `ATRIUM_MATRIX_CONTROL_URL=http://matrix-manager:8083` 与 `ATRIUM_MATRIX_CONTROL_TOKEN` 调用 sidecar；sidecar 以 Bearer 令牌保护 `/v1/{status,apply,restart,logs,enable,disable}`，每条命令直接执行 `control.sh`（不经过 shell），并按命令限时（status/logs 30 秒，restart 5 分钟，apply/enable/disable 15 分钟）。
+- 不发布任何宿主端口，只加入专用的 internal 网络 `matrix-control`（与 identityd 共享，不路由到宿主机或公网）；identityd 与 matrix-manager 之间没有 `depends_on`。identityd 先启动不影响 core 使用，管理控制台在 sidecar 健康前会收到控制面错误；反向依赖（sidecar 依赖 identityd）会形成启动环，因为 `apply/enable` 可能重建 identityd。
+- 令牌由 `init.sh`、`up.sh` 与 `first-run.sh` 自动生成到 `atrium.env` 的 `ATRIUM_MATRIX_MANAGER_TOKEN`（首次 `control.sh apply` 也会补生成），与 `ATRIUM_MATRIX_ADMIN_TOKEN` 不共用。matrixd 启动时拒绝空令牌；轮换令牌需同时重建 matrix-manager 与 identityd：
+
+  ```bash
+  cd deploy
+  # 写入新令牌后
+  docker compose --env-file atrium.env -f compose.yaml -f compose.postgres.yaml \
+    up -d --force-recreate matrix-manager identityd
+  ```
+
+- 远程管理在 `ATRIUM_MATRIX_CONTROL_URL` 与 `ATRIUM_MATRIX_CONTROL_TOKEN` 同时存在（URL 为绝对 http(s) 地址）时自动启用，与 AS/HS 令牌无关（`ATRIUM_MATRIX_MANAGE` 留空即可，显式值优先）。`compose.yaml` 已把 URL 固定指向 `http://matrix-manager:8083`，令牌由 `init.sh`/`up.sh`/`first-run.sh` 生成，因此 core 安装也会构造管理器：控制台补全 Matrix 设置后可直接 enable，AS/HS 令牌由 enable 流程生成。需要显式关闭时在 `atrium.env` 写 `ATRIUM_MATRIX_MANAGE=false`。
+- 状态类命令执行前，sidecar 会把 identityd 写入的 `/var/lib/atrium/atrium.env`（命名卷）复制到 `/deploy/atrium.env`（`0600`，原子替换），并保留 `ATRIUM_MATRIX_MANAGER_TOKEN` 与 `ATRIUM_MATRIX_DEPLOY_ROOT`；`restart`/`logs` 不做复制。文件内容不会写入日志。
+- `first-run.sh` 在 `.env` 中先生成令牌/部署路径，所以 core compose 首次启动时 matrix-manager 已拿到正确环境；导出 `atrium.env` 后会再做一次有界 `up -d matrix-manager`。之后不需要重建 sidecar：它每次 `status`/`enable`/`apply` 都会重新读取命名卷中的 env。
+
+> **安全警告**：matrix-manager 在所有 Docker 部署（包括只有账号服务器的 core）中运行，并挂载 `/var/run/docker.sock`，等价于宿主机 root 权限；它还可写整个 `deploy/` 目录（`control.sh`/`setup.sh` 需要 `compose.yaml`、`secrets/` 与 `matrix/data/`），并只读挂载仓库根到 `/src` 以便在容器内构建 `syncsd` 与 `client`。该服务只应在内部网络运行，绝不能发布端口或把令牌写入镜像、日志或版本库。任何能调用它的人都应视为宿主机管理员。若不需要从控制台启用 Matrix，可停止该服务（`docker compose ... stop matrix-manager`），但随后控制台的 Matrix 开关会报控制面不可用。
+
+路径一致性：`control.sh` 生成或调用的 Matrix compose 使用 `./data` 等相对卷，宿主机 Docker 守护进程按绝对路径解析。`init.sh`/`up.sh`/`first-run.sh` 会把 `deploy` 目录的绝对路径写入 `ATRIUM_MATRIX_DEPLOY_ROOT`，sidecar 以同一路径挂载；`compose.yaml` 的默认值是 `/deploy`。如果手工执行 compose 且部署目录不在 `/deploy`，必须显式设置该变量，否则容器会按错误路径创建数据目录：
+
+```bash
+ATRIUM_MATRIX_DEPLOY_ROOT=/opt/atrium/deploy \
+  docker compose --env-file atrium.env -f compose.yaml -f compose.postgres.yaml \
+  --profile matrix up -d
+```
+
+只检查 sidecar（不发布端口）：
+
+```bash
+docker compose --env-file atrium.env -f compose.yaml -f compose.postgres.yaml \
+  exec matrix-manager curl -fsS http://127.0.0.1:8083/healthz
+```
+
+镜像 `deploy/matrix/Dockerfile.manager` 使用 Alpine，安装 `bash`、`docker-cli`、`docker-cli-compose`、`curl`、`openssl`、`python3` 与 `coreutils`，以 root 运行以访问 Docker socket 并让 `setup.sh` 调整 MAS 数据目录属主。它需要在能访问 Docker 守护进程的主机上构建。
 
 MAS 的上游提供者参数：
 

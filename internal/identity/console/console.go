@@ -53,6 +53,12 @@ func New(bundle *i18n.Bundle) (*Renderer, error) {
 				}
 				return localizer.FormatTime(*value)
 			},
+			"unixTime": func(seconds int64) string {
+				if seconds <= 0 {
+					return "—"
+				}
+				return localizer.FormatTime(time.Unix(seconds, 0))
+			},
 			"has":           contains,
 			"uuidstring":    uuidString,
 			"statusTone":    statusTone,
@@ -66,6 +72,12 @@ func New(bundle *i18n.Bundle) (*Renderer, error) {
 			"mfaName":       func(value any) string { return mfaName(localizer, value) },
 			"triggerName":   func(value string) string { return triggerName(localizer, value) },
 			"scopeName":     func(value string) string { return scopeName(localizer, value) },
+			"serviceStateName": func(value string) string {
+				return serviceStateName(localizer, value)
+			},
+			"serviceHealthName": func(value string) string {
+				return serviceHealthName(localizer, value)
+			},
 		}
 		parsed, err := template.New("console").Funcs(funcs).ParseFS(files, "templates/*.html")
 		if err != nil {
@@ -161,11 +173,11 @@ func uuidString(id interface{ String() string }) string { return id.String() }
 
 func statusTone(status string) string {
 	switch strings.ToLower(strings.TrimSpace(status)) {
-	case "active", "success", "ok":
+	case "active", "success", "ok", "healthy":
 		return "success"
-	case "disabled", "archived", "failure", "error":
+	case "disabled", "archived", "failure", "error", "unhealthy", "dead":
 		return "danger"
-	case "pending", "warning", "suspended":
+	case "pending", "warning", "suspended", "starting", "restarting":
 		return "warning"
 	default:
 		return "neutral"
@@ -248,6 +260,16 @@ func actionName(localizer *i18n.Localizer, value string) string {
 		"matrix.space.provisioned":          "同步空间到 Matrix",
 		"matrix.space.power_levels":         "更新空间权限",
 		"matrix.space.rejected":             "拒绝同步空间",
+		"matrix.apply":                      "应用 Matrix 配置",
+		"matrix.restart":                    "重启 Matrix 服务",
+		"matrix.user.deactivate":            "停用 Matrix 用户",
+		"matrix.room.delete":                "删除 Matrix 房间",
+		"matrix.media.purge":                "清理 Matrix 媒体缓存",
+		"matrix.branding.sync":              "同步全局品牌",
+		"matrix.enable":                     "启用 Matrix",
+		"matrix.disable":                    "禁用 Matrix",
+		"matrix.upstreams.save":             "保存上游提供方",
+		"matrix.upstreams.delete":           "删除上游提供方",
 		"platform.identity.member.linked":   "关联平台身份成员",
 		"platform.identity.member.unlinked": "解除平台身份成员",
 		"platform.identity.merged":          "合并平台身份",
@@ -309,6 +331,7 @@ func navIcon(key string) template.HTML {
 		"spaces":       `<path d="M4 5h16v14H4z"/><path d="M4 9h16M9 9v10"/>`,
 		"audit":        `<path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5M9 12h6M9 16h6"/>`,
 		"platform":     `<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/>`,
+		"matrix":       `<path d="M4 4h4v16H4zM16 4h4v16h-4zM8 12h8"/><path d="M8 7h8M8 17h8"/>`,
 	}
 	path, ok := icons[key]
 	if !ok {
@@ -368,6 +391,39 @@ func triggerName(localizer *i18n.Localizer, value string) string {
 		"geo_anomaly":         "异常位置",
 		"sensitive_operation": "敏感操作",
 		"always":              "每次登录",
+	}
+	if label, ok := labels[value]; ok {
+		return localizer.T(label)
+	}
+	return value
+}
+
+// serviceStateName labels Docker compose container states shown by the Matrix
+// console.
+func serviceStateName(localizer *i18n.Localizer, value string) string {
+	labels := map[string]string{
+		"running":    "运行中",
+		"exited":     "已停止",
+		"created":    "已创建",
+		"restarting": "重启中",
+		"paused":     "已挂起",
+		"dead":       "已终止",
+		"absent":     "不存在",
+		"unknown":    "未知",
+	}
+	if label, ok := labels[value]; ok {
+		return localizer.T(label)
+	}
+	return value
+}
+
+// serviceHealthName labels the health probe state reported by the control script.
+func serviceHealthName(localizer *i18n.Localizer, value string) string {
+	labels := map[string]string{
+		"healthy":   "健康",
+		"unhealthy": "不健康",
+		"starting":  "启动中",
+		"none":      "无健康检查",
 	}
 	if label, ok := labels[value]; ok {
 		return localizer.T(label)

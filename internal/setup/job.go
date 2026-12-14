@@ -290,6 +290,11 @@ func (m *Manager) run(ctx context.Context, current *job, a Answers, adminPasswor
 	} else {
 		current.appendLine("检测到现有 atrium.env，沿用数据库口令与签名密钥。")
 	}
+	existingValues, _ := ReadEnvFile(envPath)
+	if err := a.EnsureMatrixSecrets(existingValues); err != nil {
+		m.finish(current, fmt.Errorf("生成 Matrix 令牌失败：%w", err))
+		return
+	}
 
 	if a.TLSMode == TLSUpload {
 		current.appendLine("写入上传的 TLS 证书与私钥…")
@@ -456,6 +461,11 @@ func (m *Manager) readResult(current *job, a Answers, appServicePath string, exi
 	var document bootstrapDocument
 	if err := json.Unmarshal(data, &document); err != nil {
 		return nil, fmt.Errorf("解析 bootstrap.json 失败：%w", err)
+	}
+	if err := writeMatrixClientSecret(m.deployDir, document.ClientSecret); err != nil {
+		current.appendLine("Matrix 客户端密钥写入失败：" + err.Error())
+	} else if document.ClientSecret != "" {
+		current.appendLine("已保存 Matrix 客户端密钥：deploy/matrix/data/mas/secrets/oidc-client-secret")
 	}
 	if document.Issuer == "" {
 		document.Issuer = PublicOrigin(a.Domain)

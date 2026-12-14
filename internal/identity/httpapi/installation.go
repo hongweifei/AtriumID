@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"crypto/tls"
 	"errors"
 	"net/http"
@@ -32,6 +33,7 @@ type installationData struct {
 	HasCertificate    bool
 	Mode              string
 	Matrix            bool
+	MatrixManage      bool
 	MatrixServer      string
 	MatrixHomeserver  string
 	MatrixAdminURL    string
@@ -107,6 +109,7 @@ func (s *Server) installationPage(w http.ResponseWriter, r *http.Request) {
 		data.Mode = "archive"
 	}
 	data.Matrix = data.Mode != "core"
+	data.MatrixManage = s.matrix != nil
 	data.Archive = data.Mode == "archive"
 	data.MatrixServer = s.cfg.Matrix.ServerName
 	data.MatrixHomeserver = s.cfg.Matrix.HomeserverURL
@@ -376,8 +379,55 @@ func (s *Server) installationSave(w http.ResponseWriter, r *http.Request) {
 			go restartWindowsService("atrium-archiver")
 		}
 	}
+	// The environment file now holds the new integration settings. Reconcile
+	// the Matrix deployment synchronously so setup.sh propagates them to MAS,
+	// and never report success when reconciliation failed. A remote manager may
+	// exist in core mode, so only an actual Matrix/archive deployment applies.
+	s.finishInstallationSave(ctx, w, r, state, matrixMode)
+}
+
+// finishInstallationSave performs the post-write reconciliation and redirect.
+func (s *Server) finishInstallationSave(ctx context.Context, w http.ResponseWriter, r *http.Request, state *consoleContext, matrixMode bool) {
+	applyErr := s.reconcileInstallationMatrix(ctx, w, r, state, matrixMode)
 	s.scheduleRestart()
-	consoleRedirect(w, r, "/console/settings", "安装配置已保存，服务将在数秒后重启")
+	if applyErr != nil {
+		view := s.newConsoleView(ctx, "安装配置", "installation")
+		view.Error = i18n.FromContext(ctx).T("配置已保存，但 Matrix 应用失败：") + applyErr.Error()
+		s.renderConsole(w, http.StatusBadGateway, "console_message", view)
+		return
+	}
+	consoleRedirect(w, r, "/console/settings", s.installationSavedNotice(matrixMode))
+}
+
+// reconcileInstallationMatrix applies the Matrix deployment only when the
+// deployment uses Matrix/archive mode and a control plane is configured.
+func (s *Server) reconcileInstallationMatrix(ctx context.Context, w http.ResponseWriter, r *http.Request, state *consoleContext, matrixMode bool) error {
+	if !matrixMode || s.matrix == nil {
+		return nil
+	}
+	extendMatrixWriteDeadline(w)
+	result, err := s.applyMatrix(ctx)
+	if err != nil {
+		s.auditMatrix(ctx, r, state, "matrix.apply", "deployment", "matrix", "failure", map[string]any{"error": err.Error()})
+		return err
+	}
+	s.auditMatrix(ctx, r, state, "matrix.apply", "deployment", "matrix", "success", map[string]any{
+		"changed": result.Changed, "recreated": result.Recreated, "config_hash": result.ConfigHash,
+	})
+	return nil
+}
+
+// installationSavedNotice selects the post-save notice. Matrix mode without a
+// control plane must say the apply still needs to be run manually.
+func (s *Server) installationSavedNotice(matrixMode bool) string {
+	switch {
+	case matrixMode && s.matrix != nil:
+		return "安装配置已保存，Matrix 配置已应用，服务将在数秒后重启"
+	case matrixMode:
+		return "安装配置已保存；Matrix 自动应用不可用，请手动运行 deploy/matrix/control.sh apply，服务将在数秒后重启"
+	default:
+		return "安装配置已保存，服务将在数秒后重启"
+	}
 }
 
 func (s *Server) renderInstallationErrorf(w http.ResponseWriter, r *http.Request, format string, args ...any) {

@@ -1,0 +1,30 @@
+# syntax=docker/dockerfile:1
+# Matrix control-plane sidecar: exposes deploy/matrix/control.sh over HTTP so
+# the distroless identityd container can manage the Matrix layer.
+FROM golang:1.27-alpine AS build
+ARG GOPROXY=https://proxy.golang.org,direct
+ENV GOPROXY=${GOPROXY}
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . .
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/matrixd ./cmd/matrixd
+
+FROM alpine:3.20
+# bash/curl/openssl/python3/coreutils mirror what deploy/matrix/setup.sh and
+# control.sh call at runtime. docker-cli + docker-cli-compose provide the same
+# `docker compose` interface as a host installation.
+RUN apk add --no-cache \
+    bash \
+    coreutils \
+    curl \
+    docker-cli \
+    docker-cli-compose \
+    openssl \
+    python3
+
+COPY --from=build /out/matrixd /usr/local/bin/matrixd
+
+# Runs as root on purpose: control.sh needs the Docker socket, and setup.sh
+# must chown MAS data to UID 65532.
+ENTRYPOINT ["/usr/local/bin/matrixd"]

@@ -422,6 +422,11 @@ func (s *Server) deploy(w http.ResponseWriter, r *http.Request) {
 	if s.target == TargetSetup || s.target == TargetWindows || s.target == TargetSystemd {
 		answers.DataDir = s.runner.WorkDir()
 	}
+	existing, _ := ReadEnvFile(s.runner.EnvFile())
+	if err := answers.EnsureMatrixSecrets(existing); err != nil {
+		writeError(w, r, http.StatusInternalServerError, "生成 Matrix 令牌失败："+err.Error())
+		return
+	}
 	localizer := i18n.FromContext(r.Context())
 	problems := localizeFieldErrors(answers.Validate(), localizer)
 	if len(problems) > 0 {

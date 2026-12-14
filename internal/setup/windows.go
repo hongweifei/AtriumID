@@ -117,6 +117,9 @@ func (m *WindowsManager) install(ctx context.Context, current *job, a Answers, a
 	}
 	envPath := filepath.Join(dataDir, "atrium.env")
 	existing, _ := ReadEnvFile(envPath)
+	if err := a.EnsureMatrixSecrets(existing); err != nil {
+		return nil, fmt.Errorf("生成 Matrix 令牌失败：%w", err)
+	}
 	logDir := filepath.Join(dataDir, "logs")
 	for _, dir := range []string{
 		logDir,
@@ -135,7 +138,7 @@ func (m *WindowsManager) install(ctx context.Context, current *job, a Answers, a
 	}
 
 	current.appendLine("写入站点与 Matrix 配置…")
-	updates := windowsEnvironment(a, dataDir, secrets)
+	updates := windowsEnvironment(a, dataDir, m.bundleDir, secrets, existing)
 	if err := MergeEnvFile(envPath, updates); err != nil {
 		return nil, fmt.Errorf("写入环境文件失败：%w", err)
 	}
@@ -158,6 +161,9 @@ func (m *WindowsManager) install(ctx context.Context, current *job, a Answers, a
 	document, err := m.bootstrapFn(ctx, current, identityExe, envPath, a, adminPassword)
 	if err != nil {
 		return nil, err
+	}
+	if err := writeMatrixClientSecret(matrixDeployRootFor(m.bundleDir, existing), document.ClientSecret); err != nil {
+		current.appendLine("Matrix 客户端密钥写入失败：" + err.Error())
 	}
 
 	appServicePath := ""
@@ -229,12 +235,16 @@ func (m *WindowsManager) install(ctx context.Context, current *job, a Answers, a
 	if a.Mode != ModeCore && appServicePath != "" {
 		result.NextSteps = append(result.NextSteps, "把应用服务注册文件注册到 Synapse："+appServicePath)
 	}
+	if a.Mode != ModeCore {
+		result.NextSteps = append(result.NextSteps, "原生 Matrix 管理需要把完整 deploy/matrix（含 control.sh）复制到宿主机；缺少控制脚本时管理功能自动关闭。")
+	}
 	if err := m.firewallActive(ctx); err != nil {
 		result.NextSteps = append(result.NextSteps, "在防火墙中放行 TCP 8443 端口。")
 	}
 	if runtime.GOOS != "windows" {
 		result.NextSteps = append(result.NextSteps, "当前并非 Windows 主机，服务安装仅能在目标服务器执行。")
 	}
+	result.NextSteps = append(result.NextSteps, "Windows 无法运行 POSIX 的 deploy/matrix/control.sh；Matrix 管理需配置远程 ATRIUM_MATRIX_CONTROL_URL 与令牌，否则管理保持关闭。")
 	return result, nil
 }
 
@@ -268,7 +278,7 @@ func (m *WindowsManager) prepareSecrets(current *job, a Answers, dataDir string,
 	return secrets, nil
 }
 
-func windowsEnvironment(a Answers, dataDir string, secrets windowsSecrets) map[string]string {
+func windowsEnvironment(a Answers, dataDir, bundleDir string, secrets windowsSecrets, existing map[string]string) map[string]string {
 	env := map[string]string{
 		"ATRIUM_ENV":                "production",
 		"ATRIUM_HTTP_ADDR":          ":8443",
@@ -301,6 +311,7 @@ func windowsEnvironment(a Answers, dataDir string, secrets windowsSecrets) map[s
 		env["ATRIUM_SYNC_CONSUMER"] = "matrix-sync"
 		env["ATRIUM_SYNC_LOG_FILE"] = filepath.Join(dataDir, "logs", "syncsd.log")
 	}
+	applyMatrixManagementFor(env, a, bundleDir, existing, runtime.GOOS)
 	return env
 }
 

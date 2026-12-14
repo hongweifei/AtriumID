@@ -108,6 +108,9 @@ func (m *SetupManager) install(ctx context.Context, current *job, a Answers, adm
 		}
 	}
 	existing, _ := ReadEnvFile(m.options.EnvFile)
+	if err := a.EnsureMatrixSecrets(existing); err != nil {
+		return nil, fmt.Errorf("生成 Matrix 令牌失败：%w", err)
+	}
 	secrets, err := prepareServerSecrets(existing, dataDir)
 	if err != nil {
 		return nil, err
@@ -123,9 +126,9 @@ func (m *SetupManager) install(ctx context.Context, current *job, a Answers, adm
 	current.appendLine("写入站点、Matrix 与归档配置…")
 	var updates map[string]string
 	if runtime.GOOS == "windows" {
-		updates = windowsEnvironment(a, dataDir, secrets)
+		updates = windowsEnvironment(a, dataDir, m.options.BundleDir, secrets, existing)
 	} else {
-		updates = systemdEnvironment(a, dataDir, secrets, archive)
+		updates = systemdEnvironment(a, dataDir, m.options.BundleDir, secrets, archive, existing)
 	}
 	staging := m.options.EnvFile + ".installing"
 	if err := MergeEnvFile(staging, updates); err != nil {
@@ -147,6 +150,9 @@ func (m *SetupManager) install(ctx context.Context, current *job, a Answers, adm
 	document, err := m.bootstrapFn(ctx, a, adminPassword)
 	if err != nil {
 		return nil, err
+	}
+	if err := writeMatrixClientSecret(matrixDeployRootFor(m.options.BundleDir, existing), document.ClientSecret); err != nil {
+		current.appendLine("Matrix 客户端密钥写入失败：" + err.Error())
 	}
 	if err := os.Rename(staging, m.options.EnvFile); err != nil {
 		return nil, fmt.Errorf("提交环境文件失败：%w", err)
@@ -197,6 +203,7 @@ func (m *SetupManager) install(ctx context.Context, current *job, a Answers, adm
 	}
 	if a.Mode != ModeCore {
 		result.NextSteps = append(result.NextSteps, "同步服务由安装脚本注册，检测到 matrix.enabled 后启动。")
+		result.NextSteps = append(result.NextSteps, "原生 Matrix 管理需要把完整 deploy/matrix（含 control.sh）复制到宿主机；缺少控制脚本时管理功能自动关闭。")
 	}
 	if a.Mode == ModeArchive {
 		result.NextSteps = append(result.NextSteps, "归档服务由安装脚本注册，检测到 archive.enabled 后启动。")

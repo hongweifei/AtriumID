@@ -20,4 +20,25 @@
     </form>
   </div>
 </section>
+<section class="panel">
+  <div class="panel-head"><h2>{{T "全局 Matrix 品牌"}}</h2><span class="muted">{{T "部署级"}}</span></div>
+  <div class="panel-body">
+    <p class="muted-block">{{T "该操作把当前租户的品牌名称、颜色与 Logo 写入全局 ATRIUM_BRAND_NAME、ATRIUM_BRAND_PRIMARY_COLOR 与 ATRIUM_BRAND_LOGO_URI，并调用部署控制脚本应用。保存租户品牌不会自动修改全局品牌。"}}</p>
+    <dl class="dl">
+      <dt>{{T "品牌名称"}}</dt><dd>{{if .GlobalName}}{{.GlobalName}}{{else}}{{T "未设置"}}{{end}}</dd>
+      <dt>{{T "品牌颜色"}}</dt><dd class="mono">{{if .GlobalColor}}{{.GlobalColor}}{{else}}{{T "未设置"}}{{end}}</dd>
+      <dt>{{T "保持不变"}}</dt><dd class="mono">ATRIUM_BRAND_POLICY_URI · ATRIUM_BRAND_TOS_URI</dd>
+    </dl>
+    <p class="muted-block">{{T "隐私政策与服务条款 URI 由 Matrix 页面的部署品牌表单维护，此操作不会修改它们；租户没有 Logo 时保留全局 Logo。"}}</p>
+    {{if .GlobalAvailable}}
+      {{if .Allow "deployment.settings.write"}}
+      <form method="post" action="/console/branding/global" data-confirm="{{T "确认把租户品牌同步到全局 Matrix 配置并立即应用？"}}">
+        <input type="hidden" name="csrf" value="{{.CSRF}}">
+        <label class="field"><span>{{T "输入 APPLY 确认"}}</span><input name="confirm" required placeholder="APPLY" autocomplete="off"></label>
+        <button class="btn secondary" type="submit">{{T "同步全局品牌并应用"}}</button>
+      </form>
+      {{else}}<p class="muted">{{T "当前账号没有修改权限。"}}</p>{{end}}
+    {{else}}<div class="alert">{{T .GlobalDisabledReason}}</div>{{end}}
+  </div>
+</section>
 {{template "console_end" .}}{{end}}
