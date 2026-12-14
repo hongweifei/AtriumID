@@ -1446,3 +1446,288 @@ func TestMatrixSettingsMutationGates(t *testing.T) {
 		t.Fatalf("mutation gate leaked calls: enable=%d disable=%d apply=%d", manager.enableCalls, manager.disableCalls, manager.applyCalls)
 	}
 }
+
+func installationPostForm(values url.Values) *http.Request {
+	request := httptest.NewRequest(http.MethodPost, "/console/settings", strings.NewReader(values.Encode()))
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	return request
+}
+
+func TestInstallationPageHidesTokenValues(t *testing.T) {
+	server := newMatrixTestServer(t, &fakeMatrix{})
+	issuer, err := url.Parse("https://example.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server.cfg.Issuer = issuer
+	envText := strings.Join([]string{
+		`ATRIUM_MATRIX_SERVER_NAME="matrix.example.com"`,
+		`ATRIUM_MATRIX_HOMESERVER_URL="https://matrix.example.com"`,
+		`ATRIUM_MATRIX_AS_TOKEN="as-secret-value"`,
+		`ATRIUM_MATRIX_HS_TOKEN="hs-secret-value"`,
+		`ATRIUM_MATRIX_ADMIN_TOKEN="admin-secret-value"`,
+		`ATRIUM_MATRIX_REDIRECT_URI="https://matrix.example.com/upstream/callback/01J2Z5R8Y6X4W2V0T8S6Q4P2N1"`,
+		`ATRIUM_MATRIX_ARCHIVER_MXID="@archiver:example.test"`,
+		`ATRIUM_ARCHIVER_USER_ID="archiver-user"`,
+		`ATRIUM_ARCHIVER_ACCESS_TOKEN="archive-access-secret"`,
+		`ATRIUM_ARCHIVER_API_TOKEN="archive-api-secret"`,
+		`ATRIUM_SMTP_HOST="smtp.example.test"`,
+		`ATRIUM_SMTP_PORT="587"`,
+		`ATRIUM_SMTP_TLS="starttls"`,
+		`ATRIUM_SMTP_FROM="sender@example.test"`,
+		`ATRIUM_SMTP_TO="recipient@example.test"`,
+		`ATRIUM_SMTP_PASSWORD="smtp-secret-value"`,
+		`ATRIUM_GITHUB_CLIENT_ID="github-id"`,
+		`ATRIUM_GITHUB_CLIENT_SECRET="github-secret-value"`,
+		`ATRIUM_QQ_APP_ID="qq-id"`,
+		`ATRIUM_QQ_APP_KEY="qq-secret-value"`,
+		`ATRIUM_WECHAT_APP_ID="wechat-id"`,
+		`ATRIUM_WECHAT_APP_SECRET="wechat-secret-value"`,
+	}, "\n") + "\n"
+	if err := os.WriteFile(server.cfg.EnvFile, []byte(envText), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	recorder := httptest.NewRecorder()
+	server.installationPage(recorder, matrixTestRequest(http.MethodGet, "/console/settings", matrixTestState("deployment.settings.read"), nil))
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("settings page = %d: %s", recorder.Code, recorder.Body.String())
+	}
+	body := recorder.Body.String()
+	for _, secret := range []string{
+		"as-secret-value", "hs-secret-value", "admin-secret-value",
+		"archive-access-secret", "archive-api-secret",
+		"smtp-secret-value", "github-secret-value", "qq-secret-value", "wechat-secret-value",
+	} {
+		if strings.Contains(body, secret) {
+			t.Fatalf("settings page rendered secret %q", secret)
+		}
+	}
+	for _, want := range []string{
+		`name="matrix_as_token" type="password" autocomplete="off"`,
+		`name="matrix_hs_token" type="password" autocomplete="off"`,
+		`name="matrix_admin_token" type="password" autocomplete="off"`,
+		`name="archive_access_token" type="password" autocomplete="off"`,
+		`name="archive_api_token" type="password" autocomplete="off"`,
+		`name="smtp_password" type="password" autocomplete="off"`,
+		`name="github_client_secret" type="password" autocomplete="off"`,
+		`name="qq_app_key" type="password" autocomplete="off"`,
+		`name="wechat_app_secret" type="password" autocomplete="off"`,
+		`name="clear_matrix_admin_token"`,
+		"已配置",
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("settings page missing %q", want)
+		}
+	}
+}
+
+func TestMatrixCredentialUpdatesPreserveAndReplace(t *testing.T) {
+	env := map[string]string{
+		"ATRIUM_MATRIX_AS_TOKEN":    "as-old",
+		"ATRIUM_MATRIX_HS_TOKEN":    "hs-old",
+		"ATRIUM_MATRIX_ADMIN_TOKEN": "admin-old",
+	}
+	updates, err := resolveMatrixCredentialUpdates(installationPostForm(url.Values{}), env, config.MatrixConfig{})
+	if err != nil {
+		t.Fatalf("blank form: %v", err)
+	}
+	if updates["ATRIUM_MATRIX_AS_TOKEN"] != "as-old" || updates["ATRIUM_MATRIX_HS_TOKEN"] != "hs-old" || updates["ATRIUM_MATRIX_ADMIN_TOKEN"] != "admin-old" {
+		t.Fatalf("blank form did not preserve tokens: %+v", updates)
+	}
+
+	updates, err = resolveMatrixCredentialUpdates(installationPostForm(url.Values{
+		"matrix_as_token": {"as-new"}, "matrix_hs_token": {"hs-new"}, "matrix_admin_token": {"admin-new"},
+	}), env, config.MatrixConfig{})
+	if err != nil {
+		t.Fatalf("replace form: %v", err)
+	}
+	if updates["ATRIUM_MATRIX_AS_TOKEN"] != "as-new" || updates["ATRIUM_MATRIX_HS_TOKEN"] != "hs-new" || updates["ATRIUM_MATRIX_ADMIN_TOKEN"] != "admin-new" {
+		t.Fatalf("new tokens not applied: %+v", updates)
+	}
+
+	updates, err = resolveMatrixCredentialUpdates(installationPostForm(url.Values{
+		"clear_matrix_admin_token": {"true"},
+	}), env, config.MatrixConfig{})
+	if err != nil {
+		t.Fatalf("clear admin: %v", err)
+	}
+	if updates["ATRIUM_MATRIX_ADMIN_TOKEN"] != "" || updates["ATRIUM_MATRIX_AS_TOKEN"] != "as-old" {
+		t.Fatalf("admin clear = %+v", updates)
+	}
+
+	if _, err := resolveMatrixCredentialUpdates(installationPostForm(url.Values{}), map[string]string{}, config.MatrixConfig{}); err == nil {
+		t.Fatal("missing required tokens accepted")
+	}
+	if _, err := resolveMatrixCredentialUpdates(installationPostForm(url.Values{
+		"matrix_as_token": {"same"}, "matrix_hs_token": {"same"},
+	}), env, config.MatrixConfig{}); err == nil {
+		t.Fatal("identical AS/HS tokens accepted")
+	}
+}
+
+func TestArchiveCredentialUpdatesPreserveAndReplace(t *testing.T) {
+	env := map[string]string{
+		"ATRIUM_ARCHIVER_ACCESS_TOKEN": "access-old",
+		"ATRIUM_ARCHIVER_API_TOKEN":    "api-old",
+	}
+	updates, err := resolveArchiveCredentialUpdates(installationPostForm(url.Values{}), env)
+	if err != nil || updates["ATRIUM_ARCHIVER_ACCESS_TOKEN"] != "access-old" || updates["ATRIUM_ARCHIVER_API_TOKEN"] != "api-old" {
+		t.Fatalf("blank archive form = %+v (%v)", updates, err)
+	}
+	updates, err = resolveArchiveCredentialUpdates(installationPostForm(url.Values{
+		"archive_access_token": {"access-new"}, "archive_api_token": {"api-new"},
+	}), env)
+	if err != nil || updates["ATRIUM_ARCHIVER_ACCESS_TOKEN"] != "access-new" || updates["ATRIUM_ARCHIVER_API_TOKEN"] != "api-new" {
+		t.Fatalf("archive replacement = %+v (%v)", updates, err)
+	}
+	if _, err := resolveArchiveCredentialUpdates(installationPostForm(url.Values{}), map[string]string{}); err == nil {
+		t.Fatal("missing archive tokens accepted")
+	}
+}
+
+func TestMatrixCredentialsUseConfigFallbackAndRejectClearConflict(t *testing.T) {
+	cfg := config.MatrixConfig{ASToken: "cfg-as", HSToken: "cfg-hs", AdminToken: "cfg-admin"}
+	updates, err := resolveMatrixCredentialUpdates(installationPostForm(url.Values{}), map[string]string{}, cfg)
+	if err != nil {
+		t.Fatalf("config fallback: %v", err)
+	}
+	if updates["ATRIUM_MATRIX_AS_TOKEN"] != "cfg-as" || updates["ATRIUM_MATRIX_HS_TOKEN"] != "cfg-hs" || updates["ATRIUM_MATRIX_ADMIN_TOKEN"] != "cfg-admin" {
+		t.Fatalf("config fallback = %+v", updates)
+	}
+	if _, err := resolveMatrixCredentialUpdates(installationPostForm(url.Values{
+		"matrix_admin_token": {"new-admin"}, "clear_matrix_admin_token": {"true"},
+	}), map[string]string{}, cfg); err == nil {
+		t.Fatal("admin token set and clear accepted")
+	}
+}
+
+func TestInstallationMatrixFlagsUseConfigWhenEnvEmpty(t *testing.T) {
+	server := newMatrixTestServer(t, &fakeMatrix{})
+	issuer, err := url.Parse("https://example.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server.cfg.Issuer = issuer
+	server.cfg.Matrix.ASToken = "cfg-as-secret"
+	server.cfg.Matrix.HSToken = "cfg-hs-secret"
+	server.cfg.Matrix.AdminToken = "cfg-admin-secret"
+	server.cfg.Matrix.ServerName = "matrix.example.test"
+	server.cfg.Matrix.HomeserverURL = "https://matrix.example.test"
+	envText := "ATRIUM_AUDIT_RETENTION=\"1h\"\n"
+	if err := os.WriteFile(server.cfg.EnvFile, []byte(envText), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !installationMatrixMode(map[string]string{}, server.cfg.Matrix) {
+		t.Fatal("config-only Matrix tokens were not detected as Matrix mode")
+	}
+	recorder := httptest.NewRecorder()
+	server.installationPage(recorder, matrixTestRequest(http.MethodGet, "/console/settings", matrixTestState("deployment.settings.read"), nil))
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("settings page = %d", recorder.Code)
+	}
+	body := recorder.Body.String()
+	if !strings.Contains(body, `name="matrix_server_name"`) {
+		t.Fatalf("config-only Matrix deployment did not render the Matrix section: %s", body)
+	}
+	for _, secret := range []string{"cfg-as-secret", "cfg-hs-secret", "cfg-admin-secret"} {
+		if strings.Contains(body, secret) {
+			t.Fatalf("settings page rendered config secret %q", secret)
+		}
+	}
+	if strings.Count(body, "已配置") < 3 {
+		t.Fatalf("configured badges missing for config-derived tokens: %s", body)
+	}
+	updates, err := resolveMatrixCredentialUpdates(installationPostForm(url.Values{}), map[string]string{}, server.cfg.Matrix)
+	if err != nil || updates["ATRIUM_MATRIX_AS_TOKEN"] != "cfg-as-secret" {
+		t.Fatalf("config-only token merge = %+v (%v)", updates, err)
+	}
+}
+
+func TestSocialAndSMTPSecretsPreserveAndReplace(t *testing.T) {
+	socialEnv := map[string]string{
+		"ATRIUM_GITHUB_CLIENT_SECRET": "github-old",
+		"ATRIUM_QQ_APP_KEY":           "qq-old",
+		"ATRIUM_WECHAT_APP_SECRET":    "wechat-old",
+	}
+	updates := map[string]string{}
+	if err := applySocialLoginFields(installationPostForm(url.Values{
+		"github_client_id": {"github-id"}, "qq_app_id": {"qq-id"}, "wechat_app_id": {"wechat-id"},
+	}), "https://example.test", socialEnv, updates); err != nil {
+		t.Fatalf("social preserve: %v", err)
+	}
+	if updates["ATRIUM_GITHUB_CLIENT_SECRET"] != "github-old" || updates["ATRIUM_QQ_APP_KEY"] != "qq-old" || updates["ATRIUM_WECHAT_APP_SECRET"] != "wechat-old" {
+		t.Fatalf("social blanks did not preserve: %+v", updates)
+	}
+	updates = map[string]string{}
+	if err := applySocialLoginFields(installationPostForm(url.Values{
+		"github_client_id": {"github-id"}, "github_client_secret": {"github-new"},
+		"qq_app_id": {"qq-id"}, "qq_app_key": {"qq-new"},
+		"wechat_app_id": {"wechat-id"}, "wechat_app_secret": {"wechat-new"},
+	}), "https://example.test", socialEnv, updates); err != nil {
+		t.Fatalf("social replace: %v", err)
+	}
+	if updates["ATRIUM_GITHUB_CLIENT_SECRET"] != "github-new" || updates["ATRIUM_QQ_APP_KEY"] != "qq-new" || updates["ATRIUM_WECHAT_APP_SECRET"] != "wechat-new" {
+		t.Fatalf("social replacements not applied: %+v", updates)
+	}
+
+	smtpEnv := map[string]string{"ATRIUM_SMTP_PASSWORD": "smtp-old"}
+	smtpForm := func(password string) *http.Request {
+		return installationPostForm(url.Values{
+			"smtp_host": {"smtp.example.test"}, "smtp_port": {"587"}, "smtp_mode": {"starttls"},
+			"smtp_from": {"sender@example.test"}, "smtp_to": {"recipient@example.test"},
+			"smtp_password": {password}, "smtp_timeout": {"10s"},
+		})
+	}
+	updates = map[string]string{}
+	if err := applySMTPFields(smtpForm(""), smtpEnv, config.SMTPConfig{}, updates); err != nil {
+		t.Fatalf("smtp preserve: %v", err)
+	}
+	if updates["ATRIUM_SMTP_PASSWORD"] != "smtp-old" {
+		t.Fatalf("smtp blank did not preserve: %+v", updates)
+	}
+	updates = map[string]string{}
+	if err := applySMTPFields(smtpForm("smtp-new"), smtpEnv, config.SMTPConfig{}, updates); err != nil {
+		t.Fatalf("smtp replace: %v", err)
+	}
+	if updates["ATRIUM_SMTP_PASSWORD"] != "smtp-new" {
+		t.Fatalf("smtp replacement not applied: %+v", updates)
+	}
+}
+
+func TestSMTPPasswordUsesConfigFallback(t *testing.T) {
+	server := newMatrixTestServer(t, &fakeMatrix{})
+	issuer, err := url.Parse("https://example.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server.cfg.Issuer = issuer
+	server.cfg.SMTP.Password = "cfg-smtp-secret"
+	if err := os.WriteFile(server.cfg.EnvFile, []byte("ATRIUM_AUDIT_RETENTION=\"1h\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	recorder := httptest.NewRecorder()
+	server.installationPage(recorder, matrixTestRequest(http.MethodGet, "/console/settings", matrixTestState("deployment.settings.read"), nil))
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("settings page = %d", recorder.Code)
+	}
+	body := recorder.Body.String()
+	if strings.Contains(body, "cfg-smtp-secret") {
+		t.Fatal("settings page rendered the config SMTP password")
+	}
+	if !strings.Contains(body, `name="smtp_password" type="password" autocomplete="off"`) || strings.Count(body, "已配置") < 1 {
+		t.Fatalf("config SMTP password was not shown as configured")
+	}
+
+	updates := map[string]string{}
+	form := installationPostForm(url.Values{
+		"smtp_host": {"smtp.example.test"}, "smtp_port": {"587"}, "smtp_mode": {"starttls"},
+		"smtp_from": {"sender@example.test"}, "smtp_to": {"recipient@example.test"},
+		"smtp_timeout": {"10s"},
+	})
+	if err := applySMTPFields(form, map[string]string{}, server.cfg.SMTP, updates); err != nil {
+		t.Fatalf("smtp config fallback: %v", err)
+	}
+	if updates["ATRIUM_SMTP_PASSWORD"] != "cfg-smtp-secret" {
+		t.Fatalf("blank SMTP password did not preserve the config value: %+v", updates)
+	}
+}

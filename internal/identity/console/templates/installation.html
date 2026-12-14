@@ -35,12 +35,13 @@
         <label class="field"><span>{{T "消息服务名称"}}</span><input name="matrix_server_name" value="{{.MatrixServer}}" required {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
         <label class="field"><span>{{T "消息服务地址"}}</span><input name="matrix_homeserver_url" value="{{.MatrixHomeserver}}" required {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
         <label class="field"><span>{{T "消息服务管理地址"}}</span><input name="matrix_admin_url" value="{{.MatrixAdminURL}}" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
-        <label class="field"><span>{{T "应用服务令牌"}}</span><input name="matrix_as_token" value="{{.MatrixAS}}" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
-        <label class="field"><span>{{T "消息服务令牌"}}</span><input name="matrix_hs_token" value="{{.MatrixHS}}" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
-        <label class="field"><span>{{T "消息服务管理员令牌"}}</span><input name="matrix_admin_token" value="{{.MatrixAdmin}}" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
+        <label class="field"><span>{{T "应用服务令牌"}} {{if .MatrixASConfigured}}<span class="badge success">{{T "已配置"}}</span>{{else}}<span class="badge danger">{{T "未配置"}}</span>{{end}}</span><input name="matrix_as_token" type="password" autocomplete="off" placeholder="{{T "留空保留现有令牌"}}" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
+        <label class="field"><span>{{T "消息服务令牌"}} {{if .MatrixHSConfigured}}<span class="badge success">{{T "已配置"}}</span>{{else}}<span class="badge danger">{{T "未配置"}}</span>{{end}}</span><input name="matrix_hs_token" type="password" autocomplete="off" placeholder="{{T "留空保留现有令牌"}}" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
+        <label class="field"><span>{{T "消息服务管理员令牌"}} {{if .MatrixAdminConfigured}}<span class="badge success">{{T "已配置"}}</span>{{else}}<span class="badge neutral">{{T "未配置"}}</span>{{end}}</span><input name="matrix_admin_token" type="password" autocomplete="off" placeholder="{{T "留空保留现有令牌"}}" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
         <label class="field"><span>{{T "OIDC 回调地址"}}</span><input name="matrix_redirect_uri" value="{{.MatrixRedirect}}" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
         <label class="field"><span>{{T "后通道登出地址"}}</span><input name="matrix_backchannel_uri" value="{{.MatrixBackchannel}}" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
       </div>
+      {{if .MatrixAdminConfigured}}<label class="inline"><input type="checkbox" name="clear_matrix_admin_token" value="true" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}> {{T "清除现有管理员令牌"}}</label>{{end}}
       {{if .MatrixManage}}
       <p class="muted-block">{{T "保存后会同步调用部署控制脚本应用 Matrix 配置，因此保存可能需要等待数分钟。"}}</p>
       {{else}}
@@ -57,8 +58,8 @@
       <div class="grid">
         <label class="field"><span>{{T "归档账号标识"}}</span><input name="archive_mxid" value="{{.ArchiveMXID}}" required {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
         <label class="field"><span>{{T "归档用户标识"}}</span><input name="archive_user_id" value="{{.ArchiveUserID}}" required {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
-        <label class="field"><span>{{T "归档访问令牌"}}</span><input name="archive_access_token" value="{{.ArchiveAccess}}" required {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
-        <label class="field"><span>{{T "归档检索令牌"}}</span><input name="archive_api_token" value="{{.ArchiveAPI}}" required {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
+        <label class="field"><span>{{T "归档访问令牌"}} {{if .ArchiveAccessConfigured}}<span class="badge success">{{T "已配置"}}</span>{{else}}<span class="badge danger">{{T "未配置"}}</span>{{end}}</span><input name="archive_access_token" type="password" autocomplete="off" placeholder="{{T "留空保留现有令牌"}}" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
+        <label class="field"><span>{{T "归档检索令牌"}} {{if .ArchiveAPIConfigured}}<span class="badge success">{{T "已配置"}}</span>{{else}}<span class="badge danger">{{T "未配置"}}</span>{{end}}</span><input name="archive_api_token" type="password" autocomplete="off" placeholder="{{T "留空保留现有令牌"}}" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
       </div>
     </div>
   </section>
@@ -70,11 +71,11 @@
       <p class="muted-block">{{T "在对应平台登记回调地址后填写。留空表示关闭该入口。"}}</p>
       <div class="grid">
         <label class="field"><span>GitHub Client ID</span><input name="github_client_id" value="{{.GitHubClientID}}" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
-        <label class="field"><span>GitHub Client Secret</span><input name="github_client_secret" type="password" value="{{.GitHubSecret}}" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
+        <label class="field"><span>GitHub Client Secret {{if .GitHubSecretConfigured}}<span class="badge success">{{T "已配置"}}</span>{{else}}<span class="badge neutral">{{T "未配置"}}</span>{{end}}</span><input name="github_client_secret" type="password" autocomplete="off" placeholder="{{T "留空保留现有令牌"}}" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
         <label class="field"><span>QQ App ID</span><input name="qq_app_id" value="{{.QQAppID}}" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
-        <label class="field"><span>QQ App Key</span><input name="qq_app_key" type="password" value="{{.QQAppKey}}" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
+        <label class="field"><span>QQ App Key {{if .QQAppKeyConfigured}}<span class="badge success">{{T "已配置"}}</span>{{else}}<span class="badge neutral">{{T "未配置"}}</span>{{end}}</span><input name="qq_app_key" type="password" autocomplete="off" placeholder="{{T "留空保留现有令牌"}}" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
         <label class="field"><span>{{T "微信 App ID"}}</span><input name="wechat_app_id" value="{{.WeChatAppID}}" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
-        <label class="field"><span>{{T "微信 App Secret"}}</span><input name="wechat_app_secret" type="password" value="{{.WeChatSecret}}" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
+        <label class="field"><span>{{T "微信 App Secret"}} {{if .WeChatSecretConfigured}}<span class="badge success">{{T "已配置"}}</span>{{else}}<span class="badge neutral">{{T "未配置"}}</span>{{end}}</span><input name="wechat_app_secret" type="password" autocomplete="off" placeholder="{{T "留空保留现有令牌"}}" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
       </div>
       <p class="muted-block">{{T "回调地址由站点域名自动生成："}}<code>/upstream/github/callback</code>、<code>/upstream/qq/callback</code>、<code>/upstream/wechat/callback</code>{{T "。"}}</p>
     </div>
@@ -89,7 +90,7 @@
         <label class="field"><span>{{T "SMTP 端口"}}</span><input name="smtp_port" value="{{.SMTPPort}}" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
         <label class="field"><span>{{T "SMTP 加密方式"}}</span><input name="smtp_mode" value="{{.SMTPMode}}" placeholder="{{T "starttls、tls 或 plain"}}" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
         <label class="field"><span>{{T "SMTP 用户名"}}</span><input name="smtp_username" value="{{.SMTPUsername}}" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
-        <label class="field"><span>{{T "SMTP 口令"}}</span><input name="smtp_password" type="password" value="{{.SMTPPassword}}" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
+        <label class="field"><span>{{T "SMTP 口令"}} {{if .SMTPPasswordConfigured}}<span class="badge success">{{T "已配置"}}</span>{{else}}<span class="badge neutral">{{T "未配置"}}</span>{{end}}</span><input name="smtp_password" type="password" autocomplete="off" placeholder="{{T "留空保留现有令牌"}}" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
         <label class="field"><span>{{T "SMTP 发件人"}}</span><input name="smtp_from" value="{{.SMTPFrom}}" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
         <label class="field"><span>{{T "SMTP 收件人（逗号分隔）"}}</span><input name="smtp_to" value="{{.SMTPTo}}" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
         <label class="field"><span>{{T "SMTP 超时"}}</span><input name="smtp_timeout" value="{{.SMTPTimeout}}" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>

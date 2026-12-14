@@ -1460,6 +1460,9 @@
     "删除上游提供方": "Delete upstream provider",
     "Matrix 控制面未启用，无法停用用户。": "The Matrix control plane is disabled; users cannot be deactivated.",
     "Matrix 控制面未启用，无法删除房间。": "The Matrix control plane is disabled; rooms cannot be deleted.",
-    "Matrix 控制面未启用，无法清理媒体缓存。": "The Matrix control plane is disabled; the media cache cannot be purged."
+    "Matrix 控制面未启用，无法清理媒体缓存。": "The Matrix control plane is disabled; the media cache cannot be purged.",
+    "留空保留现有令牌": "Leave blank to keep the current token",
+    "清除现有管理员令牌": "Clear the current administrator token",
+    "不能同时填写和清除管理员令牌": "The administrator token cannot be set and cleared at the same time"
   }
 }

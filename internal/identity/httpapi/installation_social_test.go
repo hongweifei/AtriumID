@@ -19,7 +19,7 @@ func TestApplySocialLoginFields(t *testing.T) {
 	request := httptest.NewRequest("POST", "/console/settings", strings.NewReader(form.Encode()))
 	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	updates := map[string]string{}
-	if err := applySocialLoginFields(request, "https://id.example.test", updates); err != nil {
+	if err := applySocialLoginFields(request, "https://id.example.test", map[string]string{}, updates); err != nil {
 		t.Fatal(err)
 	}
 	if updates["ATRIUM_GITHUB_REDIRECT_URI"] != "https://id.example.test/upstream/github/callback" {
@@ -37,7 +37,7 @@ func TestApplySocialLoginFieldsRequiresPair(t *testing.T) {
 	form := url.Values{"github_client_id": {"github-id"}}
 	request := httptest.NewRequest("POST", "/console/settings", strings.NewReader(form.Encode()))
 	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	if err := applySocialLoginFields(request, "https://id.example.test", map[string]string{}); err == nil {
+	if err := applySocialLoginFields(request, "https://id.example.test", map[string]string{}, map[string]string{}); err == nil {
 		t.Fatal("缺少密钥时应报错")
 	}
 }
