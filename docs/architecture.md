@@ -154,6 +154,7 @@ erDiagram
   platform_identity ||--o{ platform_identity_member : correlates
   app_tenant ||--o{ platform_identity_member : owns
   app_user ||--o{ platform_identity_member : links
+  app_tenant ||--o{ scim_token : issues
 ```
 
 ## 安全设计
@@ -216,6 +217,12 @@ ID 令牌与 `/userinfo` 在标准 OpenID Connect 声明之外，按 `ATRIUM_AUT
 ## 账号生命周期
 
 公开注册由 `ATRIUM_REGISTRATION_TENANT` 指定的租户承载。新账号以 `pending` 状态创建，只有在一次性邮箱验证令牌被消费后才转为 `active` 并进入 Matrix 同步流。密码重置令牌只保存哈希，单次使用，重置成功后撤销该用户的全部会话与刷新令牌。验证与重置邮件通过配置的 SMTP 通道发送。
+
+## SCIM 2.0 预配
+
+每个租户拥有独立的 SCIM 2.0 命名空间 `/scim/v2/tenants/<slug>`。`scim_token` 保存租户、名称、SHA-256 令牌摘要、创建者、撤销时间与最近使用时间；明文令牌只在创建响应中出现一次。所有 SCIM 路由由 Bearer 中间件认证：先按摘要查找令牌并做常量时间比较，再解析路径租户，令牌租户必须与路径一致，租户必须为 `active`，会话 Cookie 不参与认证。未知或撤销令牌返回 `401`，跨租户与停用租户返回 `403`。
+
+SCIM 只是租户目录的另一种写入通道：User 创建走 `Store.CreateUser`，更新走租户范围内的资料更新，`active=false` 与删除复用既有 `SetUserStatus`、`RevokeUserSessions`、`RevokeRefreshByUser` 生命周期函数；Group 直接映射 `user_group`、`group_member`。每次写入在同一事务中追加 `scim.user.*` / `scim.group.*` 审计（actor 为 `scim:<token-id>`）并发布既有领域事件。该通道不执行平台身份的邮箱归并策略，也不接受或返回口令、MFA 材料与会话。迁移 `0022_scim.sql` 只新增令牌表，发现、过滤、分页、PATCH 与限制详见 [`scim.md`](scim.md)。
 
 
 ## 外部身份提供者

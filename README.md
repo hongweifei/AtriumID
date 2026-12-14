@@ -116,7 +116,17 @@ curl -sS -X POST https://id.example.com/admin/v1/clients \
 - 契约：[`docs/platform-identity.md`](docs/platform-identity.md)；OpenAPI：[`docs/openapi/platform-identity.yaml`](docs/openapi/platform-identity.yaml)；TypeScript SDK：[`sdk/typescript`](sdk/typescript/README.md)。
 - 限制：该层只治理目录身份图，不统一或搬运租户凭证、MFA、会话；`platform_id` 仅对新签发或刷新后的令牌生效，旧令牌可继续缺少该声明直至过期；邮箱自动关联是治理链接，不等同于把多个租户账号合并成同一登录主体。
 
+## SCIM 2.0 预配
+
+- 每个租户拥有独立的 SCIM 2.0 基础地址 `/scim/v2/tenants/<slug>`，使用租户 SCIM Bearer 令牌认证，不接受浏览器会话或 Cookie。
+- 管理 API `/admin/v1/tenants/{tenantID}/scim-tokens` 创建、列出与撤销令牌；明文令牌只在创建响应中出现一次，数据库仅保存 SHA-256 摘要，创建与撤销写入审计。
+- 支持 User 与 Group 的发现、查询、创建、替换、PATCH 与删除；过滤支持 `userName`、`emails.value`、`active` 与 `displayName eq`，分页上限 100。
+- `active=false` 与用户删除会复用既有生命周期函数撤销会话与刷新令牌；删除为归档软删除，不返回口令、MFA 或会话信息。
+- 迁移 `0022_scim.sql` 只新增 `scim_token` 表；不改变平台身份或邮箱归并策略。
+- 完整地址、映射、示例与限制见 [`docs/scim.md`](docs/scim.md)。
+
 ## 文档
 
 - `docs/architecture.md`：部署拓扑、认证时序、同步链路、数据模型
 - `docs/operations.md`：密钥轮换、时钟、降级策略、数据保留
+- `docs/scim.md`：SCIM 2.0 租户预配、令牌管理与字段映射
