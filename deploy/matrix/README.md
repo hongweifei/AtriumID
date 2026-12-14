@@ -106,13 +106,31 @@ Caddy 路由：
 
 `/app/` 由仓库根目录的 `client/` 构建，使用官方 `matrix-js-sdk` 与 Rust 加密实现（WASM 随镜像发布），不是模拟或占位界面。
 
-- 登录：客户端读取 `/_matrix/client/v3/login` 的登录方式，发起 `m.login.sso` 并回到 `/app/?loginToken=…`，随后以 `m.login.token` 换取会话；支持刷新令牌、刷新页面恢复会话以及调用 MAS 兼容登出端点。
+- 登录：客户端读取 `/_matrix/client/v3/login` 的登录方式，发起 `m.login.sso` 并回到客户端入口（生产为 `/app/?loginToken=…`，其他部署前缀同理），随后以 `m.login.token` 换取会话；支持刷新令牌、刷新页面恢复会话以及调用 MAS 兼容登出端点。
 - 会话：按邀请、空间与普通会话分组并支持搜索，显示未读与邀请标记；时间线展示发送者、时间与消息，可加载更早消息，支持 Enter 发送、Shift+Enter 换行。
 - 安全：账号菜单“安全”展示设备验证状态、发起/接受 SAS emoji 与数字验证；可输入恢复密钥调用官方 key backup 恢复 API，缺少备份时可创建恢复密钥并启用备份，密钥只展示一次并支持复制/下载。加密房间会提示未验证设备与未备份状态，不会把密文当明文，也不会向未验证设备自动发送密钥。
 - 附件与邀请：支持加密/未加密的图片、文件、音频与视频附件（认证媒体下载、官方附件加解密、上传失败就地提示）；视频使用浏览器原生播放器，无法解码时明确提示不支持；邀请可接受或拒绝；“新建会话”支持名称、组织账号邀请与私密加密房间。附件上限与三层请求体限制见下节。
 - 加密：初始化 matrix-js-sdk Rust crypto 与 IndexedDB 持久化，加密房间显示明确标识；解密失败显示提示，加密未就绪时阻止发送，不会降级为明文。
-- 运行时配置：nginx 在 `http://client:8080` 提供静态资源，Caddy 以 `handle_path /app/*` 转发；`setup.sh` 将 `ATRIUM_BRAND_*` 渲染为 `data/client/config.js` 并只读挂载到 `/usr/share/nginx/html/config.js`。客户端读取 `window.ATRIUM_CLIENT_CONFIG`，支持 `brandName`、`logoUri`、`primaryColor`、`privacyUri`、`termsUri` 与可选 `homeserverUrl`；配置缺失或无效时显示可操作错误页。配置中不含任何令牌或客户端密钥。
-- 可访问性：键盘焦点样式、语义化地标与标签、状态播报；提供简体中文与英文，按浏览器语言初始化并记住手动切换。CSP 禁止内联脚本（仅允许加载 `/app/config.js`），WASM 使用 `'wasm-unsafe-eval'` 而非 JavaScript `eval`。
+- 运行时配置：nginx 在 `http://client:8080` 提供静态资源，Caddy 以 `handle_path /app/*` 剥掉前缀后转发；`setup.sh` 将 `ATRIUM_BRAND_*` 渲染为 `data/client/config.js` 并只读挂载到 `/usr/share/nginx/html/config.js`。该文件位于构建根，与部署前缀无关；镜像不内置 `config.js`，缺少挂载时客户端显示配置错误。客户端读取 `window.ATRIUM_CLIENT_CONFIG`，支持 `brandName`、`logoUri`、`primaryColor`、`privacyUri`、`termsUri` 与可选 `homeserverUrl`。配置中不含任何令牌或客户端密钥。
+- 可访问性：键盘焦点样式、语义化地标与标签、状态播报；提供简体中文与英文，按浏览器语言初始化并记住手动切换。CSP 禁止内联脚本（只允许加载同源相对路径的 `config.js`），WASM 使用 `'wasm-unsafe-eval'` 而非 JavaScript `eval`。
+
+### 构建、部署与本地开发
+
+客户端使用相对 base 构建：`dist` 中的资源、`config.js` 与 `media-worker.js` 都不绑定 `/app/`。默认生产编排仍把同一份产物发布在 `https://<matrix 域名>/app/`：Caddy 的 `handle_path /app/*` 先剥掉 `/app/`，nginx 再从站点根提供文件，因此 `index.html`、`assets/*`、`config.js` 与 `media-worker.js` 都按相对路径解析。改挂到 `/`、`/client/` 等其他前缀时，只需让前置代理剥掉该前缀并转发到 `client:8080`，不需要为前缀重新构建，也不需要 nginx 的 `/app` 重写。`media-worker.js` 的响应头为 `Service-Worker-Allowed: /`，可在任意目录前缀下按页面实际路径注册；其余静态资源缓存、JavaScript MIME、`no-cache` 与 SPA 回退保持不变。
+
+运行时配置不进入镜像：`client/Dockerfile` 在构建后删除 `dist/config.js`，Compose 始终把 `data/client/config.js` 只读挂载到 `/usr/share/nginx/html/config.js`。该文件与 `media-worker.js` 都位于构建根，与部署前缀无关。未挂载配置时客户端显示可操作的配置错误，而不是使用镜像内默认值。
+
+本地开发：
+
+```bash
+cd client
+npm ci
+ATRIUM_DEV_MATRIX_URL=https://matrix.example.com npm run dev
+```
+
+Vite 开发服务器（默认 `http://localhost:5173/`）运行同源 SPA，并把 Matrix/MAS 请求代理到 `ATRIUM_DEV_MATRIX_URL`，避免为开发来源开放 CORS。开发配置来自 `client/public/config.js`；保持 `homeserverUrl` 为空即可使用同源代理。登录经 SSO 后回到开发服务器来源（默认 `http://localhost:5173/`）；若测试实例限制回调来源，需要显式允许该开发来源。生产回调仍是 `https://<matrix 域名>/upstream/callback/<ULID>`，不要把生产配置改成开发地址。目标站点使用自签名证书时，需让开发代理信任该证书（例如通过 `NODE_EXTRA_CA_CERTS`）。
+
+以上只说明构建与开发服务器配置；仓库未提供真实浏览器或真实 MAS/Synapse 登录的端到端测试。
 
 限制：
 
