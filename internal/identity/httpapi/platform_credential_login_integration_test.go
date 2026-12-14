@@ -414,3 +414,44 @@ func TestAdminPasswordResetUpdatesCredentialOwner(t *testing.T) {
 		t.Fatalf("admin reset audit = %+v, %v", audit, err)
 	}
 }
+
+func TestPasswordlessCredentialOwnerRejectsPasswordLogin(t *testing.T) {
+	server, st, now := credentialTestServer(t)
+	ctx := context.Background()
+	tenant := &store.Tenant{
+		ID: uuid.New(), Slug: "passwordless-" + uuid.NewString()[:8], Name: "无口令测试",
+		Status: "active", CreatedAt: now, UpdatedAt: now,
+	}
+	if err := st.CreateTenant(ctx, tenant); err != nil {
+		t.Fatalf("tenant: %v", err)
+	}
+	email := "passwordless-login-" + uuid.NewString()[:8] + "@example.test"
+	user := &store.User{
+		ID: uuid.New(), TenantID: tenant.ID, Username: "passwordless-" + uuid.NewString()[:8],
+		Email: email, DisplayName: "Passwordless", Status: "active",
+		PasswordHash: "", PasswordUpdatedAt: now, CreatedAt: now, UpdatedAt: now,
+	}
+	if err := st.CreateUser(ctx, user); err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+	client := &store.Client{
+		ID: uuid.New(), TenantID: tenant.ID, ClientID: "passwordless-" + uuid.NewString()[:8],
+		Name: "Passwordless", IsPublic: true, RedirectURIs: []string{"https://client.example/cb"},
+		GrantTypes: []string{"authorization_code"}, Scopes: []string{"openid"}, CreatedAt: now,
+	}
+	if err := st.CreateClient(ctx, client); err != nil {
+		t.Fatalf("client: %v", err)
+	}
+	request := &store.AuthRequest{
+		ID: uuid.New(), TenantID: tenant.ID, ClientID: client.ClientID,
+		RedirectURI: "https://client.example/cb", Scopes: []string{"openid"},
+		CreatedAt: now, ExpiresAt: now.Add(time.Hour),
+	}
+	if err := st.CreateAuthRequest(ctx, request); err != nil {
+		t.Fatalf("auth request: %v", err)
+	}
+	response := credentialSubmitLogin(t, server, request, user.Username, "any-password", "")
+	if response.Code != http.StatusForbidden || !strings.Contains(response.Body.String(), "尚未设置口令") {
+		t.Fatalf("passwordless login status = %d: %s", response.Code, response.Body.String())
+	}
+}

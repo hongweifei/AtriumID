@@ -212,28 +212,38 @@ func (s *Store) PlatformCredentialUser(ctx context.Context, identityID uuid.UUID
 		  WHERE identity.id = $1`, identityID))
 }
 
-// oldestActivePlatformCredentialUser resolves the deterministic fallback owner: the oldest
-// active linked account by membership age, then account identifier.
+// usablePasswordHash reports whether an account can authenticate with a local password.
+// An empty or whitespace-only hash means the account is SSO/SCIM-only or has not been
+// provisioned a password yet; it must never become the credential owner while another
+// active linked account has a usable password.
+func usablePasswordHash(hash string) bool {
+	return strings.TrimSpace(hash) != ""
+}
+
+// oldestActivePlatformCredentialUser resolves the deterministic fallback owner: an active
+// linked account with a usable password first (oldest membership age, then account ID),
+// otherwise the oldest active linked account even without a password.
 func (s *Store) oldestActivePlatformCredentialUser(ctx context.Context, identityID uuid.UUID) (*User, error) {
 	return scanUser(s.q().QueryRow(ctx,
 		`SELECT `+credentialUserColumns+`
 		   FROM platform_identity_member member
 		   JOIN app_user user_row ON user_row.id = member.user_id
 		  WHERE member.platform_identity_id = $1 AND user_row.status = 'active'
-		  ORDER BY member.linked_at, member.user_id
+		  ORDER BY (btrim(user_row.password_hash) <> '') DESC, member.linked_at, member.user_id
 		  LIMIT 1`, identityID))
 }
 
-// EnsurePlatformCredentialUser returns the credential owner, choosing the oldest active
-// linked account when none is recorded or when the recorded owner is no longer active.
-// An identity whose linked accounts are all inactive keeps its recorded owner so callers
-// can report the disabled state; an identity with no eligible account returns ErrNotFound.
+// EnsurePlatformCredentialUser returns the credential owner, choosing an active linked
+// account when none is recorded, when the recorded owner is no longer active, or when the
+// recorded owner has no usable password but another active linked account does. An
+// identity whose linked accounts are all inactive keeps its recorded owner so callers can
+// report the disabled state; an identity with no eligible account returns ErrNotFound.
 func (s *Store) EnsurePlatformCredentialUser(ctx context.Context, identityID uuid.UUID) (*User, error) {
 	owner, err := s.PlatformCredentialUser(ctx, identityID)
 	if err != nil && !errors.Is(err, ErrNotFound) {
 		return nil, err
 	}
-	if owner != nil && owner.Status == "active" {
+	if owner != nil && owner.Status == "active" && usablePasswordHash(owner.PasswordHash) {
 		return owner, nil
 	}
 	candidate, candidateErr := s.oldestActivePlatformCredentialUser(ctx, identityID)

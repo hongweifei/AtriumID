@@ -388,6 +388,12 @@ func (s *Server) consoleLoginSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ownerID := credentialUserID(identity, owner)
+	if strings.TrimSpace(owner.PasswordHash) == "" {
+		s.consoleAuditLogin(ctx, r, &tenant.ID, user.ID, username, "denied", ownerID)
+		view.Error = "该账号尚未设置口令，请联系管理员设置后再登录"
+		s.renderConsoleLogin(w, r, http.StatusForbidden, view, tenantSlug)
+		return
+	}
 	if owner.LockedUntil != nil && now.Before(*owner.LockedUntil) {
 		s.consoleAuditLogin(ctx, r, &tenant.ID, user.ID, username, "denied", ownerID)
 		view.Error = "连续失败次数过多，账号已被临时锁定"

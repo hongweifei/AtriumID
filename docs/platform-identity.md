@@ -4,7 +4,7 @@
 
 > **契约状态**
 >
-> 本契约已与 `main` 上的 Go 实现和 PostgreSQL/HTTP 集成测试对齐（迁移 `0020_platform_identity.sql`、`0021_platform_enforcement.sql` 与 `0026_platform_credentials.sql`、`/platform/v1`、令牌与 `/userinfo` 的 `platform_id`）。修改字段、状态码、合并语义或 claim 时必须同步本契约、OpenAPI、SDK 与集成测试，不能由客户端静默兼容两套行为。
+> 本契约已与 `main` 上的 Go 实现和 PostgreSQL/HTTP 集成测试对齐（迁移 `0020_platform_identity.sql`、`0021_platform_enforcement.sql`、`0026_platform_credentials.sql` 与 `0027_platform_credential_repair.sql`、`/platform/v1`、令牌与 `/userinfo` 的 `platform_id`）。修改字段、状态码、合并语义或 claim 时必须同步本契约、OpenAPI、SDK 与集成测试，不能由客户端静默兼容两套行为。
 
 ## 1. 目标与边界
 
@@ -105,7 +105,8 @@ erDiagram
 ### 2.3 凭据主账号
 
 - 一个 `platform_identity` 最多记录一个 `credential_user_id`，它必须是**该身份下的 active 关联账号**；跨身份账号永远不能被设为主账号。
-- 迁移 `0026_platform_credentials.sql` 为既有身份回填最早的 active 关联账号（按 `linked_at`、`user_id` 确定性排序）。没有 active 关联账号时留空。
+- 迁移 `0026_platform_credentials.sql` 为既有身份回填最早的 active 关联账号（按 `linked_at`、`user_id` 确定性排序）；`0027_platform_credential_repair.sql` 再把空 `password_hash` 的主账号修复为最早的、具有可用本地口令的 active 关联账号，没有则清空。
+- 选择顺序优先“有可用本地口令的 active 关联账号”（同组内按 `linked_at`、`user_id` 最早），只有所有 active 关联账号都没有口令时才回退到无口令账号。无口令主账号仍可承载 TOTP/WebAuthn 等因子，但口令登录会明确失败，直到管理员设置口令。
 - 新账号加入目录、显式关联或合并后，若主账号为空则选最早的 active 关联账号；已有健康主账号不会被覆盖。
 - 解除关联或停用/归档当前主账号时，自动改选最早的 active 关联账号；没有则清空。重新激活某个关联账号后，登录解析会重新选择它，无需人工回填。
 - 认证解析失败（没有任何 active 关联账号、或目录行不可用）时登录显式失败，绝不回退到某个租户账号中已失效的旧口令哈希。
@@ -489,11 +490,12 @@ const userInfo = await fetchUserInfo(fetch, discovery.userinfo_endpoint, tokens.
 - 没有按租户过滤身份列表的查询参数；该 API 面向平台治理，不是租户目录 API。
 - 关联账号切换只复用已经认证的会话；它不会改变共享凭据、角色或租户账号状态，也不会绕过目标租户的 MFA 策略。
 - 共享凭据以凭据主账号为唯一来源。非主账号上历史上存在的口令哈希、TOTP、WebAuthn 或恢复码不会迁移、合并或删除，但在关联期间**不再用于认证**；解除关联后该账号恢复使用自己的凭据状态。
+- SSO/SCIM 等没有本地口令的关联账号不会被优先选为凭据主账号；若整个身份都没有本地口令，口令登录显式失败，需管理员先通过重置接口设置口令。
 - 同租户内同一身份关联多个账号时，WebAuthn discoverable 登录会为一次断言选择最早关联的 active 账号作为目标会话；控制台切换要求显式目标账号。
 - 同一 `platform_id` 在同一租户关联多个账号时，OIDC 链接感知 SSO 只能按用户名/用户 ID 确定性选择其中一个；控制台切换则要求明确的目标账号。
 - 成员关系集合不分页；若未来出现超大成员集合，需要新增分页契约而不是静默截断。
 - 平台状态不级联到租户账号状态或共享凭据；但 `suspended` 会撤销关联账号的会话与 refresh token，并让现有访问令牌在服务端校验中失效。
-- 停用/归档凭据主账号会自动迁移到最早的 active 关联账号；若没有 active 关联账号，认证显式失败。停用普通关联账号不会停用共享凭据，也不会影响其他关联账号。
+- 停用/归档凭据主账号会自动迁移到最早的有口令 active 关联账号，其次才是无口令 active 关联账号；若没有 active 关联账号，认证显式失败。停用普通关联账号不会停用共享凭据，也不会影响其他关联账号。
 - 邮箱自动关联受 `ATRIUM_PLATFORM_EMAIL_LINK_POLICY` 控制；非 `all` 策略会产生同邮箱的多个目录行，需要验证合并或人工合并收敛，不要假设邮箱在目录中始终唯一。
 - 自动关联只依据规范化邮箱与验证状态，且只覆盖未归档账号；没有手机号、员工号、证件等匹配。共享/回收邮箱、账号归档或邮箱变更都可能造成错链或身份拆分，必须通过解除 membership 或 merge 人工纠正。
 - 邮箱自动关联是目录治理行为，但关联后确实会统一凭据；因此必须把关联、合并与解除关联视为特权操作，不能把 `platform_id` 或相同邮箱当作跨租户访问许可。

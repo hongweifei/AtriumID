@@ -232,6 +232,12 @@ func (s *Server) loginSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ownerID := credentialUserID(identity, owner)
+	if strings.TrimSpace(owner.PasswordHash) == "" {
+		s.recordDeniedLogin(ctx, r, user, request, "账号尚未设置口令", ownerID)
+		view.Error = "该账号尚未设置口令，请联系管理员设置后再登录"
+		s.render(w, http.StatusForbidden, "login", view)
+		return
+	}
 	now := s.now().UTC()
 	if owner.LockedUntil != nil && now.Before(*owner.LockedUntil) {
 		s.recordDeniedLogin(ctx, r, user, request, "账号处于锁定状态", ownerID)
