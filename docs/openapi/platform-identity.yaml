@@ -11,8 +11,8 @@ info:
     keep their own credentials, MFA state and roles. Directory `status` controls
     authentication: suspending an identity revokes the sessions and refresh
     tokens of every linked account in the same transaction, blocks new token
-    issuance, and makes existing access tokens fail introspection, `/userinfo`
-    and session-authenticated surfaces. Reactivation does not restore revoked
+    issuance, and makes existing access tokens fail introspection and `/userinfo`,
+    while session, console and administrative requests return `403`. Reactivation does not restore revoked
     sessions; users sign in again.
 
     Authentication is a platform admin or service Bearer token, not a user

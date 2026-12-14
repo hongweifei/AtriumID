@@ -200,7 +200,7 @@ func TestPlatformIdentitySuspensionEnforcement(t *testing.T) {
 	server.adminOnly(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		t.Fatal("suspended identity reached the admin handler")
 	})).ServeHTTP(recorder, request)
-	if recorder.Code != http.StatusUnauthorized {
+	if recorder.Code != http.StatusForbidden {
 		t.Fatalf("admin status = %d: %s", recorder.Code, recorder.Body.String())
 	}
 

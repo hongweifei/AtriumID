@@ -733,3 +733,97 @@ func TestPlatformEmailVerificationRelinkCases(t *testing.T) {
 		t.Fatalf("restored identity = %+v, %v", restored, err)
 	}
 }
+
+func TestSCIMEmailUpdateClearsVerificationAndHonorsPolicy(t *testing.T) {
+	st := openStore(t)
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	tenant := platformPolicyTenant(t, st, "scim-email", now)
+	tenantB := platformPolicyTenant(t, st, "scim-email-b", now)
+	suffix := uuid.NewString()[:8]
+
+	// all: an email change follows the directory because the policy allows every account,
+	// but it only renames the existing row and never creates another membership.
+	st.SetEmailLinkPolicy(store.EmailLinkAll)
+	allOldEmail := "scim-all-old-" + suffix + "@example.test"
+	allUser := createPlatformTestUserState(t, st, tenant.ID, allOldEmail, false, now)
+	allIdentity, err := st.PlatformIdentityForUser(ctx, tenant.ID, allUser.ID)
+	if err != nil {
+		t.Fatalf("all identity: %v", err)
+	}
+	allNewEmail := "scim-all-new-" + suffix + "@example.test"
+	if err := st.UpdateUserSCIMProfile(ctx, allUser.ID, "scim-all-"+suffix, allNewEmail, "SCIM All", now.Add(time.Minute)); err != nil {
+		t.Fatalf("scim update under all: %v", err)
+	}
+	allUpdated, err := st.UserByID(ctx, allUser.ID)
+	if err != nil || allUpdated.Email != allNewEmail || allUpdated.EmailVerifiedAt != nil {
+		t.Fatalf("scim all user = %+v, %v", allUpdated, err)
+	}
+	allMoved, err := st.PlatformIdentityForUser(ctx, tenant.ID, allUser.ID)
+	if err != nil || allMoved.ID != allIdentity.ID || allMoved.PrimaryEmail != allNewEmail {
+		t.Fatalf("all identity after scim update = %+v, %v; want %s with %s", allMoved, err, allIdentity.ID, allNewEmail)
+	}
+	if count, err := st.PlatformIdentityMembershipCount(ctx, allIdentity.ID); err != nil || count != 1 {
+		t.Fatalf("all membership count = %d, %v; want 1", count, err)
+	}
+
+	// A target address already owned by another directory row is not stolen; the account
+	// keeps its own canonical email just as UpdateUserProfile does. The placeholder owner
+	// is created under manual so the same address can exist on a second row.
+	st.SetEmailLinkPolicy(store.EmailLinkManual)
+	otherOldEmail := "scim-all-other-" + suffix + "@example.test"
+	other := createPlatformTestUserState(t, st, tenantB.ID, otherOldEmail, false, now)
+	otherIdentity, err := st.PlatformIdentityForUser(ctx, tenantB.ID, other.ID)
+	if err != nil {
+		t.Fatalf("other identity: %v", err)
+	}
+	st.SetEmailLinkPolicy(store.EmailLinkAll)
+	if err := st.UpdateUserSCIMProfile(ctx, other.ID, "scim-all-other-"+suffix, allNewEmail, "SCIM Other", now.Add(2*time.Minute)); err != nil {
+		t.Fatalf("scim update to owned email: %v", err)
+	}
+	keptOther, err := st.PlatformIdentityForUser(ctx, tenantB.ID, other.ID)
+	if err != nil || keptOther.ID != otherIdentity.ID || keptOther.PrimaryEmail != otherOldEmail {
+		t.Fatalf("owned target changed canonical email = %+v, %v", keptOther, err)
+	}
+
+	// verified: a changed address is unverified, so it must not move or merge the directory.
+	st.SetEmailLinkPolicy(store.EmailLinkVerified)
+	verifiedOldEmail := "scim-verified-old-" + suffix + "@example.test"
+	verifiedUser := createPlatformTestUserState(t, st, tenant.ID, verifiedOldEmail, true, now)
+	verifiedIdentity, err := st.PlatformIdentityForUser(ctx, tenant.ID, verifiedUser.ID)
+	if err != nil {
+		t.Fatalf("verified identity: %v", err)
+	}
+	verifiedNewEmail := "scim-verified-new-" + suffix + "@example.test"
+	if err := st.UpdateUserSCIMProfile(ctx, verifiedUser.ID, "scim-verified-"+suffix, verifiedNewEmail, "SCIM Verified", now.Add(3*time.Minute)); err != nil {
+		t.Fatalf("scim update under verified: %v", err)
+	}
+	verifiedUpdated, err := st.UserByID(ctx, verifiedUser.ID)
+	if err != nil || verifiedUpdated.Email != verifiedNewEmail || verifiedUpdated.EmailVerifiedAt != nil {
+		t.Fatalf("scim verified user = %+v, %v", verifiedUpdated, err)
+	}
+	keptVerified, err := st.PlatformIdentityForUser(ctx, tenant.ID, verifiedUser.ID)
+	if err != nil || keptVerified.ID != verifiedIdentity.ID || keptVerified.PrimaryEmail != verifiedOldEmail {
+		t.Fatalf("verified identity after scim update = %+v, %v", keptVerified, err)
+	}
+	if _, err := st.PlatformIdentityByEmail(ctx, verifiedNewEmail); err == nil {
+		t.Fatal("unverified SCIM email moved the canonical directory key")
+	}
+
+	// manual: the directory never follows an automatic email change.
+	st.SetEmailLinkPolicy(store.EmailLinkManual)
+	manualOldEmail := "scim-manual-old-" + suffix + "@example.test"
+	manualUser := createPlatformTestUserState(t, st, tenant.ID, manualOldEmail, true, now)
+	manualIdentity, err := st.PlatformIdentityForUser(ctx, tenant.ID, manualUser.ID)
+	if err != nil {
+		t.Fatalf("manual identity: %v", err)
+	}
+	manualNewEmail := "scim-manual-new-" + suffix + "@example.test"
+	if err := st.UpdateUserSCIMProfile(ctx, manualUser.ID, "scim-manual-"+suffix, manualNewEmail, "SCIM Manual", now.Add(4*time.Minute)); err != nil {
+		t.Fatalf("scim update under manual: %v", err)
+	}
+	keptManual, err := st.PlatformIdentityForUser(ctx, tenant.ID, manualUser.ID)
+	if err != nil || keptManual.ID != manualIdentity.ID || keptManual.PrimaryEmail != manualOldEmail {
+		t.Fatalf("manual identity after scim update = %+v, %v", keptManual, err)
+	}
+}

@@ -83,13 +83,19 @@ func (s *Server) authenticateAdmin(r *http.Request) (adminPrincipal, error) {
 		return adminPrincipal{}, errAdminUnauthorized
 	}
 	identity, err := s.st.PlatformIdentityForUser(ctx, tenantID, userID)
-	if err != nil || identity.Status != "active" {
+	if err != nil {
 		return adminPrincipal{}, errAdminUnauthorized
+	}
+	if identity.Status != "active" {
+		return adminPrincipal{}, errAdminIdentityInactive
 	}
 	return adminPrincipal{Kind: "user", ID: claims.Subject, TenantID: &tenantID, Session: session}, nil
 }
 
-var errAdminSessionInvalid = errors.New("server: administrative token session is invalid")
+var (
+	errAdminSessionInvalid   = errors.New("server: administrative token session is invalid")
+	errAdminIdentityInactive = errors.New("server: administrative identity is not active")
+)
 
 // adminSessionID validates the sid claim without touching the store.
 func adminSessionID(claims *oidc.AccessClaims) (uuid.UUID, error) {
@@ -139,6 +145,10 @@ func (s *Server) adminOnly(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		principal, err := s.authenticateAdmin(r)
 		if err != nil {
+			if errors.Is(err, errAdminIdentityInactive) {
+				platform.WriteProblem(w, r, http.StatusForbidden, "forbidden", "平台身份已暂停，管理接口拒绝访问")
+				return
+			}
 			w.Header().Set("WWW-Authenticate", `Bearer realm="atrium-admin"`)
 			platform.WriteProblem(w, r, http.StatusUnauthorized, "unauthorized", "管理接口需要有效的服务凭据")
 			return

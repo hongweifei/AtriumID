@@ -19,6 +19,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/atrium-platform/atrium/internal/domain/events"
 	"github.com/atrium-platform/atrium/internal/identity/scim"
 	"github.com/atrium-platform/atrium/internal/identity/store"
 	"github.com/atrium-platform/atrium/internal/platform/config"
@@ -164,6 +165,10 @@ func TestSCIMProvisioning(t *testing.T) {
 
 	tokenA, tokenID := createSCIMToken(t, server, tenantA.ID)
 	tokenB, _ := createSCIMToken(t, server, tenantB.ID)
+	baseline, err := st.LatestEventSequence(ctx)
+	if err != nil {
+		t.Fatalf("event baseline: %v", err)
+	}
 
 	stored, err := st.SCIMTokenByHash(ctx, scim.HashToken(tokenA))
 	if err != nil || stored.ID != tokenID || stored.TenantID != tenantA.ID {
@@ -333,6 +338,9 @@ func TestSCIMProvisioning(t *testing.T) {
 			t.Fatalf("create refresh: %v", err)
 		}
 
+		if err := st.SetUserEmailVerified(ctx, aliceID, now); err != nil {
+			t.Fatalf("mark alice verified: %v", err)
+		}
 		patch := `{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[` +
 			`{"op":"replace","path":"active","value":false},` +
 			`{"op":"replace","path":"name.formatted","value":"Alice Updated"},` +
@@ -348,8 +356,12 @@ func TestSCIMProvisioning(t *testing.T) {
 			t.Fatalf("patched user = %+v", user)
 		}
 		storedUser, err := st.UserByID(ctx, aliceID)
-		if err != nil || storedUser.Status != "disabled" {
+		if err != nil || storedUser.Status != "disabled" || storedUser.EmailVerifiedAt != nil {
 			t.Fatalf("stored disabled = %+v, %v", storedUser, err)
+		}
+		aliceIdentity, err := st.PlatformIdentityForAccount(ctx, aliceID)
+		if err != nil || aliceIdentity.PrimaryEmail != "alice@example.test" {
+			t.Fatalf("canonical email after SCIM change = %+v, %v", aliceIdentity, err)
 		}
 		sessionAfter, err := st.SessionByID(ctx, session.ID)
 		if err != nil || sessionAfter.RevokedAt == nil || sessionAfter.RevokeReason != "scim_disabled" {
@@ -483,6 +495,25 @@ func TestSCIMProvisioning(t *testing.T) {
 		} {
 			if !actions[want] {
 				t.Fatalf("missing audit action %s in %v", want, actions)
+			}
+		}
+
+		stream, err := st.EventsAfter(ctx, baseline, 500)
+		if err != nil {
+			t.Fatalf("scim events: %v", err)
+		}
+		kinds := map[string]bool{}
+		for _, event := range stream {
+			if event.TenantID != nil && *event.TenantID == tenantA.ID {
+				kinds[event.Kind] = true
+			}
+		}
+		for _, want := range []string{
+			events.KindUserCreated, events.KindUserProfileUpdated, events.KindUserDisabled,
+			events.KindUserArchived, events.KindGroupMemberChanged,
+		} {
+			if !kinds[want] {
+				t.Fatalf("missing SCIM domain event %s in %v", want, kinds)
 			}
 		}
 	})

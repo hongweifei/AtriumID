@@ -107,12 +107,22 @@ func (s *Store) TouchSCIMToken(ctx context.Context, id uuid.UUID, at time.Time) 
 	return nil
 }
 
-// UpdateUserSCIMProfile rewrites the directory attributes SCIM owns. It deliberately does
-// not run platform-identity email reconciliation; SCIM provisioning is a tenant-scoped
-// write, matching the integration boundary of the platform directory worker.
+// UpdateUserSCIMProfile rewrites the directory attributes SCIM owns. Changing the email
+// clears verification exactly like UpdateUserProfile; the platform directory follows the
+// new address only when the active email-link policy allows it. SCIM never creates or
+// merges platform identities here — an allowed sync only renames the canonical email of
+// the account's existing directory row.
 func (s *Store) UpdateUserSCIMProfile(ctx context.Context, id uuid.UUID, username, email, displayName string, at time.Time) error {
+	var previous string
+	if err := s.q().QueryRow(ctx, `SELECT email FROM app_user WHERE id = $1`, id).Scan(&previous); err != nil {
+		return notFound(err)
+	}
 	tag, err := s.q().Exec(ctx,
-		`UPDATE app_user SET username = $2, email = $3, display_name = $4, updated_at = $5 WHERE id = $1`,
+		`UPDATE app_user SET username = $2, email = $3, display_name = $4, updated_at = $5,
+		        email_verified_at = CASE
+		            WHEN lower(btrim(email)) = lower(btrim($3)) THEN email_verified_at
+		            ELSE NULL END
+		  WHERE id = $1`,
 		id, username, email, displayName, at)
 	if err != nil {
 		return fmt.Errorf("store: update scim user profile: %w", err)
@@ -120,7 +130,13 @@ func (s *Store) UpdateUserSCIMProfile(ctx context.Context, id uuid.UUID, usernam
 	if tag.RowsAffected() == 0 {
 		return ErrNotFound
 	}
-	return nil
+	if NormalizeEmail(previous) == NormalizeEmail(email) {
+		return nil
+	}
+	if !s.platformEmailSyncAllowed(ctx, id) {
+		return nil
+	}
+	return s.syncPlatformIdentityEmail(ctx, id, email, at)
 }
 
 // SCIMUserFilter is the equality-filter subset supported by the SCIM Users endpoint.
