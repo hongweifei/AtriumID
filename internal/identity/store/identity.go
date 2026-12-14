@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -423,6 +424,19 @@ func (s *Store) SetUserStatus(ctx context.Context, id uuid.UUID, status string, 
 	}
 	if tag.RowsAffected() == 0 {
 		return ErrNotFound
+	}
+	if status != "active" {
+		var identityID uuid.UUID
+		err := s.q().QueryRow(ctx,
+			`SELECT id FROM platform_identity WHERE credential_user_id = $1 AND status <> 'merged'`, id).
+			Scan(&identityID)
+		if err == nil {
+			if err := s.reassignPlatformCredentialUser(ctx, identityID); err != nil {
+				return err
+			}
+		} else if !errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("store: resolve credential ownership: %w", err)
+		}
 	}
 	return nil
 }

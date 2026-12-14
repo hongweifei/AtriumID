@@ -141,7 +141,11 @@ func (s *Server) upstreamCallback(w http.ResponseWriter, r *http.Request) {
 		platform.InternalError(w, r, s.log, err)
 		return
 	}
-	session, err := s.completeLogin(r.Context(), r, user, client, request, []string{"fed"}, acrPassword)
+	ownerID := uuid.Nil
+	if owner, identity, ownerErr := s.credentialOwnerFor(r.Context(), user); ownerErr == nil {
+		ownerID = credentialUserID(identity, owner)
+	}
+	session, err := s.completeLogin(r.Context(), r, user, ownerID, client, request, []string{"fed"}, acrPassword)
 	if err != nil {
 		platform.InternalError(w, r, s.log, err)
 		return

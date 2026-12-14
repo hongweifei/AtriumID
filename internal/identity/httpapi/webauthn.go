@@ -133,18 +133,18 @@ func (s *Server) webauthnLoginFinish(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return auth.WebAuthnUser{}, err
 		}
-		user, err := s.st.UserByID(ctx, id)
+		owner, err := s.st.UserByID(ctx, id)
 		if err != nil {
 			return auth.WebAuthnUser{}, err
 		}
-		if user.TenantID != request.TenantID || user.Status != "active" {
-			return auth.WebAuthnUser{}, errors.New("server: user handle not eligible for this tenant")
+		if _, _, err := s.passkeyTarget(ctx, request.TenantID, owner); err != nil {
+			return auth.WebAuthnUser{}, errors.New("server: passkey owner not eligible for this tenant")
 		}
-		credentials, err := s.st.WebAuthnCredentials(ctx, user.ID)
+		credentials, err := s.st.WebAuthnCredentials(ctx, owner.ID)
 		if err != nil {
 			return auth.WebAuthnUser{}, err
 		}
-		return toWebAuthnUser(user, credentials), nil
+		return toWebAuthnUser(owner, credentials), nil
 	})
 	if err != nil {
 		s.log.WarnContext(ctx, "webauthn assertion rejected", "error", err)
@@ -156,11 +156,17 @@ func (s *Server) webauthnLoginFinish(w http.ResponseWriter, r *http.Request) {
 		platform.WriteProblem(w, r, http.StatusUnauthorized, "invalid_grant", "通行密钥不属于该账号")
 		return
 	}
-	user, err := s.st.UserByID(ctx, resolved.ID)
+	owner, err := s.st.UserByID(ctx, resolved.ID)
 	if err != nil {
-		platform.InternalError(w, r, s.log, err)
+		platform.WriteProblem(w, r, http.StatusUnauthorized, "invalid_grant", "通行密钥不属于该账号")
 		return
 	}
+	user, identity, err := s.passkeyTarget(ctx, request.TenantID, owner)
+	if err != nil {
+		platform.WriteProblem(w, r, http.StatusUnauthorized, "invalid_grant", "通行密钥不属于该账号")
+		return
+	}
+	credentialID := credentialUserID(identity, owner)
 	client, err := s.st.ClientByClientID(ctx, request.ClientID)
 	if err != nil {
 		platform.InternalError(w, r, s.log, err)
@@ -192,7 +198,7 @@ func (s *Server) webauthnLoginFinish(w http.ResponseWriter, r *http.Request) {
 			platform.InternalError(w, r, s.log, err)
 			return
 		}
-		s.recordDeniedLogin(ctx, r, user, request, "passkey does not satisfy MFA policy")
+		s.recordDeniedLogin(ctx, r, user, request, "passkey does not satisfy MFA policy", credentialID)
 		localizer := s.localizerForTenant(r, tenant.Locale)
 		platform.WriteProblem(w, r, http.StatusForbidden, "mfa_required", localizer.T("该通行密钥未完成用户验证，无法满足多因素要求，请改用密码与动态验证码登录"))
 		return
@@ -223,7 +229,7 @@ func (s *Server) webauthnLoginFinish(w http.ResponseWriter, r *http.Request) {
 			TargetType: "session",
 			TargetID:   created.ID.String(),
 			Outcome:    "success",
-			Detail:     map[string]any{"credential_id": stored.ID.String(), "clone_warning": credential.CloneWarning},
+			Detail:     loginCredentialDetail(credentialID, map[string]any{"credential_id": stored.ID.String(), "clone_warning": credential.CloneWarning}),
 		}); err != nil {
 			return err
 		}
@@ -259,17 +265,17 @@ func (s *Server) selfServiceWebAuthnBegin(w http.ResponseWriter, r *http.Request
 		return
 	}
 	ctx := r.Context()
-	user, err := s.st.UserByID(ctx, session.UserID)
+	_, owner, _, err := s.credentialOwnerForSession(ctx, session)
 	if err != nil {
 		platform.InternalError(w, r, s.log, err)
 		return
 	}
-	credentials, err := s.st.WebAuthnCredentials(ctx, user.ID)
+	credentials, err := s.st.WebAuthnCredentials(ctx, owner.ID)
 	if err != nil {
 		platform.InternalError(w, r, s.log, err)
 		return
 	}
-	options, sessionData, err := s.webauthn.BeginRegistration(toWebAuthnUser(user, credentials))
+	options, sessionData, err := s.webauthn.BeginRegistration(toWebAuthnUser(owner, credentials))
 	if err != nil {
 		platform.InternalError(w, r, s.log, err)
 		return
@@ -282,7 +288,7 @@ func (s *Server) selfServiceWebAuthnBegin(w http.ResponseWriter, r *http.Request
 	ceremony := &store.Ceremony{
 		ID:          id.New(),
 		Kind:        "webauthn_registration",
-		UserID:      &user.ID,
+		UserID:      &owner.ID,
 		SessionData: encoded,
 		CreatedAt:   s.now().UTC(),
 		ExpiresAt:   s.now().UTC().Add(5 * time.Minute),
@@ -306,7 +312,7 @@ func (s *Server) selfServiceWebAuthnFinish(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	ceremony, err := s.st.ConsumeCeremony(ctx, ceremonyID, s.now().UTC())
-	if err != nil || ceremony.Kind != "webauthn_registration" || ceremony.UserID == nil || *ceremony.UserID != session.UserID {
+	if err != nil || ceremony.Kind != "webauthn_registration" || ceremony.UserID == nil {
 		platform.WriteProblem(w, r, http.StatusGone, "invalid_request", "注册会话已失效")
 		return
 	}
@@ -315,17 +321,21 @@ func (s *Server) selfServiceWebAuthnFinish(w http.ResponseWriter, r *http.Reques
 		platform.InternalError(w, r, s.log, err)
 		return
 	}
-	user, err := s.st.UserByID(ctx, session.UserID)
+	user, owner, identity, err := s.credentialOwnerForSession(ctx, session)
 	if err != nil {
 		platform.InternalError(w, r, s.log, err)
 		return
 	}
-	credentials, err := s.st.WebAuthnCredentials(ctx, user.ID)
+	if *ceremony.UserID != owner.ID {
+		platform.WriteProblem(w, r, http.StatusGone, "invalid_request", "注册会话已失效")
+		return
+	}
+	credentials, err := s.st.WebAuthnCredentials(ctx, owner.ID)
 	if err != nil {
 		platform.InternalError(w, r, s.log, err)
 		return
 	}
-	stored, err := s.webauthn.FinishRegistration(toWebAuthnUser(user, credentials), *sessionData, r)
+	stored, err := s.webauthn.FinishRegistration(toWebAuthnUser(owner, credentials), *sessionData, r)
 	if err != nil {
 		s.log.WarnContext(ctx, "webauthn registration rejected", "error", err)
 		platform.WriteProblem(w, r, http.StatusBadRequest, "invalid_request", "通行密钥注册失败")
@@ -337,7 +347,7 @@ func (s *Server) selfServiceWebAuthnFinish(w http.ResponseWriter, r *http.Reques
 	}
 	record := &store.WebAuthnCredential{
 		ID:              id.New(),
-		UserID:          user.ID,
+		UserID:          owner.ID,
 		CredentialID:    stored.CredentialID,
 		PublicKey:       stored.PublicKey,
 		AttestationType: stored.AttestationType,
@@ -365,6 +375,7 @@ func (s *Server) selfServiceWebAuthnFinish(w http.ResponseWriter, r *http.Reques
 			TargetType: "credential",
 			TargetID:   record.ID.String(),
 			Outcome:    "success",
+			Detail:     loginCredentialDetail(credentialUserID(identity, owner), nil),
 		})
 	})
 	if err != nil {
@@ -386,7 +397,7 @@ func (s *Server) selfServiceWebAuthnDelete(w http.ResponseWriter, r *http.Reques
 		platform.WriteProblem(w, r, http.StatusBadRequest, "invalid_request", "通行密钥标识无效")
 		return
 	}
-	user, err := s.st.UserByID(ctx, session.UserID)
+	user, owner, identity, err := s.credentialOwnerForSession(ctx, session)
 	if err != nil {
 		platform.InternalError(w, r, s.log, err)
 		return
@@ -396,7 +407,7 @@ func (s *Server) selfServiceWebAuthnDelete(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	password := r.PostFormValue("password")
-	matches, err := auth.VerifyPassword(user.PasswordHash, password)
+	matches, err := auth.VerifyPassword(owner.PasswordHash, password)
 	if err != nil {
 		platform.InternalError(w, r, s.log, err)
 		return
@@ -406,7 +417,7 @@ func (s *Server) selfServiceWebAuthnDelete(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	err = s.st.InTx(ctx, func(tx *store.Store) error {
-		if err := tx.DeleteWebAuthnCredential(ctx, user.ID, credentialID); err != nil {
+		if err := tx.DeleteWebAuthnCredential(ctx, owner.ID, credentialID); err != nil {
 			return err
 		}
 		return s.appendAudit(ctx, tx, r, auditInput{
@@ -417,6 +428,7 @@ func (s *Server) selfServiceWebAuthnDelete(w http.ResponseWriter, r *http.Reques
 			TargetType: "credential",
 			TargetID:   credentialID.String(),
 			Outcome:    "success",
+			Detail:     loginCredentialDetail(credentialUserID(identity, owner), nil),
 		})
 	})
 	if err != nil {

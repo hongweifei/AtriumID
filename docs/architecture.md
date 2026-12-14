@@ -205,13 +205,13 @@ ID 令牌与 `/userinfo` 在标准 OpenID Connect 声明之外，按 `ATRIUM_AUT
 
 `platform_identity` 是跨租户的持久人员目录，`platform_identity_member` 把一个 `(tenant_id, user_id)` 账号关联到该目录。邮箱以 `lower(btrim(email))` 归一化。活跃行（`status <> 'merged'`）的归一化邮箱**不唯一**：`verified`（默认）与 `manual` 策略下未验证或未关联的账号各有占位目录行，同一邮箱可以对应多行，直到验证合并或人工合并收敛；普通查找索引仍保证按邮箱查询高效。
 
-所有创建账号的路径（平台与租户管理、自助注册、bootstrap、JML、外部身份）都在创建事务内建立目录关联，行为由 `ATRIUM_PLATFORM_EMAIL_LINK_POLICY` 决定：`all` 始终按邮箱复用或创建；`verified`（默认）仅在 `app_user.email_verified_at` 非空时按邮箱复用，否则创建 `unverified` 占位行；`manual` 始终创建独立行。任何路径都不会留下无目录身份的可用账号。自助验证邮箱会标记 `email_verified_at`，并在 `verified` 策略下把私有占位行安全合并到该邮箱的既有目录行，共享行只重指向当前账号；`platform.identity.email.confirmed` 记录审计。修改邮箱会清空验证时间：`all` 仍按“无其他占用且活跃成员一致”推进规范邮箱，`verified` 需重新验证，`manual` 不自动推进。归档账号只保留成员关系，不删除目录行。租户迁移通过 `app_user.tenant_id` 触发器同步成员关系的 `tenant_id`。
+所有创建账号的路径（平台与租户管理、自助注册、bootstrap、JML、外部身份）都在创建事务内建立目录关联，行为由 `ATRIUM_PLATFORM_EMAIL_LINK_POLICY` 决定：`all` 始终按邮箱复用或创建；`verified`（默认）仅在 `app_user.email_verified_at` 非空时按邮箱复用，否则创建 `unverified` 占位行；`manual` 始终创建独立行。任何路径都不会留下无目录身份的可用账号。关联后服务端调用 `EnsurePlatformCredentialUser`：每个平台身份只有一个凭据主账号（`platform_identity.credential_user_id`，迁移 0026），默认是最早的 active 关联账号。自助验证邮箱会标记 `email_verified_at`，并在 `verified` 策略下把私有占位行安全合并到该邮箱的既有目录行，共享行只重指向当前账号；`platform.identity.email.confirmed` 记录审计。修改邮箱会清空验证时间：`all` 仍按“无其他占用且活跃成员一致”推进规范邮箱，`verified` 需重新验证，`manual` 不自动推进。归档账号只保留成员关系，不删除目录行。租户迁移通过 `app_user.tenant_id` 触发器同步成员关系的 `tenant_id`。
 
 管理 API 位于 `/platform/v1`，要求服务管理令牌或平台权限 `platform.identity.read` / `platform.identity.manage`，租户管理员的租户权限目录不包含这两个键。单个身份端点只返回 `PlatformIdentity`，成员关系通过 `/memberships` 子资源读取。成员关系响应按平台契约联表返回 `tenant_slug`、`tenant_name`、`username`、`email` 与租户账号状态 `user_status`（不是平台状态）；POST 新建返回 `201` 与完整成员关系，重复的同一关联幂等返回 `200` 与既有成员关系，另一目录行占用该账号时返回 `409 membership_exists`；DELETE 成功返回 `204`，不存在返回 `404`。列表 `limit` 为 1..100、默认 50；游标是本服务生成的目录 UUID，不透明且不含租户，`next_cursor` 为 `null` 表示结束，非法游标返回 `400 invalid_cursor`。状态切换与合并都返回完整的 `PlatformIdentity`；同一合并重放幂等返回目标身份。合并把源成员关系迁入目标（目标优先、冲突计数回报），源行标记 `merged` 并保留 `merged_into`。
 
 停用目录行在同一事务内撤销所有关联账号的未撤销会话与 refresh token，阻塞新的令牌签发，并让既有 access token 在 `/introspect`、`/userinfo` 与所有会话认证接口上失效（按 `tenant_id` + `sub` 解析当前状态，不信任令牌中的 `platform_id` 快照）；它不会静默禁用租户账号或修改密码与 MFA，也不会删除凭证。重新激活只恢复签发，不恢复已撤销的会话，用户需重新登录。撤销计数写入审计与 `.suspended` 领域事件。所有写操作写入审计链，并以 `tenant_id = NULL` 发布 `platform.identity.linked`、`.unlinked`、`.suspended`、`.activated`、`.merged` 领域事件；同步消费者对未知平台事件按 `noop` 处理。
 
-访问令牌、ID 令牌与 `/userinfo` 携带 `platform_id`，同一自然人在不同租户下保持一致；`sub` 仍是租户账号标识。账号没有可用目录关联或目录行被停用时，签发、自省、`/userinfo` 与会话接口显式失败，而不是省略或猜测声明；旧令牌缺少 `platform_id` 仍按 `sub` 解析当前目录状态。该目录不统一口令或 MFA 因子：这些仍是租户账号的认证属性。
+访问令牌、ID 令牌与 `/userinfo` 携带 `platform_id`，同一自然人在不同租户下保持一致；`sub` 仍是租户账号标识。账号没有可用目录关联或目录行被停用时，签发、自省、`/userinfo` 与会话接口显式失败，而不是省略或猜测声明；旧令牌缺少 `platform_id` 仍按 `sub` 解析当前目录状态。同一平台身份的关联账号共用凭据主账号的口令、密码历史、TOTP、WebAuthn、恢复码与锁定状态；登录解析目标租户账号后使用主账号因子，但会话、`sub`、角色、权限与账号状态仍属于目标租户账号。解除关联或停用主账号时按 `linked_at`、`user_id` 确定性迁移到最早的 active 关联账号，没有则清空并在认证时显式失败，不会回退到无关的旧哈希。
 
 
 ## 账号生命周期

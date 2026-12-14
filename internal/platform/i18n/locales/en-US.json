@@ -308,6 +308,7 @@
     "密码已更新": "Password updated",
     "密码已更新，所有旧会话均已下线。可以返回登录。": "Password updated. All previous sessions have been signed out. You can return to sign in.",
     "密码最近更新于 %s": "Password last changed %s",
+    "密码与多因素凭据由关联主账号 %s 统一管理；修改密码、动态验证码、通行密钥或恢复码会同时影响所有关联租户账号。": "The password and multi-factor credentials are managed by the linked primary account %s; changing the password, verification code, passkeys or recovery codes affects every linked tenant account.",
     "密钥": "Secret",
     "密钥工具": "Key tool",
     "尚未创建空间": "No spaces created yet",

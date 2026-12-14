@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 
@@ -206,7 +207,7 @@ func (s *Server) loginSubmit(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.dummyVerify(password)
-		s.recordLoginFailure(ctx, r, request, username, uuid.Nil, "")
+		s.recordLoginFailure(ctx, r, request, username, uuid.Nil, "", uuid.Nil)
 		s.recordLoginOutcome("invalid_credentials")
 		view.Error = "账号或密码不正确"
 		view.PasskeyAvailable = false
@@ -214,33 +215,45 @@ func (s *Server) loginSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if user.Status != "active" {
-		s.recordDeniedLogin(ctx, r, user, request, "账号状态为 "+user.Status)
+		s.recordDeniedLogin(ctx, r, user, request, "账号状态为 "+user.Status, uuid.Nil)
 		view.Error = "账号当前不可用，请联系管理员"
 		s.render(w, http.StatusForbidden, "login", view)
 		return
 	}
+	owner, identity, err := s.credentialOwnerFor(ctx, user)
+	if err != nil {
+		if errors.Is(err, errPlatformCredentialUnavailable) {
+			s.recordDeniedLogin(ctx, r, user, request, "共享凭据主账号不可用", uuid.Nil)
+			view.Error = "账号的共享凭据不可用，请联系管理员"
+			s.render(w, http.StatusForbidden, "login", view)
+			return
+		}
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	ownerID := credentialUserID(identity, owner)
 	now := s.now().UTC()
-	if user.LockedUntil != nil && now.Before(*user.LockedUntil) {
-		s.recordDeniedLogin(ctx, r, user, request, "账号处于锁定状态")
+	if owner.LockedUntil != nil && now.Before(*owner.LockedUntil) {
+		s.recordDeniedLogin(ctx, r, user, request, "账号处于锁定状态", ownerID)
 		view.Error = "连续失败次数过多，账号已被临时锁定"
 		s.render(w, http.StatusLocked, "login", view)
 		return
 	}
-	matches, err := auth.VerifyPassword(user.PasswordHash, password)
+	matches, err := auth.VerifyPassword(owner.PasswordHash, password)
 	if err != nil {
 		platform.InternalError(w, r, s.log, err)
 		return
 	}
 	if !matches {
-		s.recordLoginFailure(ctx, r, request, username, user.ID, user.Username)
+		s.recordLoginFailure(ctx, r, request, username, user.ID, user.Username, ownerID)
 		s.recordLoginOutcome("invalid_credentials")
-		_, lockedUntil, lockErr := s.st.RecordLoginFailure(ctx, user.ID, now, s.cfg.LoginFailureThreshold, s.cfg.LoginLockDuration)
+		_, lockedUntil, lockErr := s.st.RecordLoginFailure(ctx, owner.ID, now, s.cfg.LoginFailureThreshold, s.cfg.LoginLockDuration)
 		if lockErr != nil {
 			platform.InternalError(w, r, s.log, lockErr)
 			return
 		}
 		if lockedUntil != nil && now.Before(*lockedUntil) {
-			s.recordDeniedLogin(ctx, r, user, request, "账号在连续失败后锁定")
+			s.recordDeniedLogin(ctx, r, user, request, "账号在连续失败后锁定", ownerID)
 			view.Error = "连续失败次数过多，账号已被临时锁定"
 			s.render(w, http.StatusLocked, "login", view)
 			return
@@ -249,13 +262,13 @@ func (s *Server) loginSubmit(w http.ResponseWriter, r *http.Request) {
 		s.render(w, http.StatusUnauthorized, "login", view)
 		return
 	}
-	if auth.PasswordExpired(user.PasswordUpdatedAt, now, s.cfg.Password.MaxAge) {
-		s.recordDeniedLogin(ctx, r, user, request, "密码已过期")
+	if auth.PasswordExpired(owner.PasswordUpdatedAt, now, s.cfg.Password.MaxAge) {
+		s.recordDeniedLogin(ctx, r, user, request, "密码已过期", ownerID)
 		view.Error = "密码已过期，请通过找回密码重置后再登录"
 		s.render(w, http.StatusForbidden, "login", view)
 		return
 	}
-	if err := s.st.ClearLoginFailures(ctx, user.ID); err != nil {
+	if err := s.st.ClearLoginFailures(ctx, owner.ID); err != nil {
 		platform.InternalError(w, r, s.log, err)
 		return
 	}
@@ -283,13 +296,13 @@ func (s *Server) loginSubmit(w http.ResponseWriter, r *http.Request) {
 		platform.InternalError(w, r, s.log, err)
 		return
 	}
-	factor, factorErr := s.st.TOTPFactor(ctx, user.ID)
+	factor, factorErr := s.st.TOTPFactor(ctx, owner.ID)
 	hasTOTP := factorErr == nil && factor.ConfirmedAt != nil
 	if factorErr != nil && factorErr != store.ErrNotFound {
 		platform.InternalError(w, r, s.log, factorErr)
 		return
 	}
-	credentials, err := s.st.WebAuthnCredentials(ctx, user.ID)
+	credentials, err := s.st.WebAuthnCredentials(ctx, owner.ID)
 	if err != nil {
 		platform.InternalError(w, r, s.log, err)
 		return
@@ -304,9 +317,9 @@ func (s *Server) loginSubmit(w http.ResponseWriter, r *http.Request) {
 			s.render(w, http.StatusUnauthorized, "login", view)
 			return
 		}
-		method, err := s.verifySecondFactor(ctx, user.ID, factor, otp)
+		method, err := s.verifySecondFactor(ctx, owner.ID, factor, otp)
 		if err != nil {
-			s.recordLoginFailure(ctx, r, request, username, user.ID, user.Username)
+			s.recordLoginFailure(ctx, r, request, username, user.ID, user.Username, ownerID)
 			s.recordLoginOutcome("mfa_failure")
 			view.MFAChallenge = true
 			view.Error = "动态验证码无效"
@@ -319,14 +332,14 @@ func (s *Server) loginSubmit(w http.ResponseWriter, r *http.Request) {
 		s.render(w, http.StatusUnauthorized, "login", view)
 		return
 	case decision.Required:
-		if err := s.beginTOTPEnrollment(ctx, w, request, user, client, tenant, &view); err != nil {
+		if err := s.beginTOTPEnrollment(ctx, w, request, owner, client, tenant, &view); err != nil {
 			platform.InternalError(w, r, s.log, err)
 			return
 		}
 		s.render(w, http.StatusOK, "enroll", view)
 		return
 	case hasTOTP && otp != "":
-		method, err := s.verifySecondFactor(ctx, user.ID, factor, otp)
+		method, err := s.verifySecondFactor(ctx, owner.ID, factor, otp)
 		if err != nil {
 			s.recordLoginOutcome("mfa_failure")
 			view.MFAChallenge = true
@@ -340,7 +353,7 @@ func (s *Server) loginSubmit(w http.ResponseWriter, r *http.Request) {
 	if len(amr) > 1 {
 		acr = acrMFA
 	}
-	session, err := s.completeLogin(ctx, r, user, client, request, amr, acr)
+	session, err := s.completeLogin(ctx, r, user, ownerID, client, request, amr, acr)
 	if err != nil {
 		platform.InternalError(w, r, s.log, err)
 		return
@@ -352,7 +365,7 @@ func (s *Server) loginSubmit(w http.ResponseWriter, r *http.Request) {
 }
 
 // completeLogin persists the session and attaches the subject to the authorisation request.
-func (s *Server) completeLogin(ctx context.Context, r *http.Request, user *store.User, client *store.Client, request *store.AuthRequest, amr []string, acr string) (*store.Session, error) {
+func (s *Server) completeLogin(ctx context.Context, r *http.Request, user *store.User, credentialUserID uuid.UUID, client *store.Client, request *store.AuthRequest, amr []string, acr string) (*store.Session, error) {
 	var session *store.Session
 	err := s.st.InTx(ctx, func(tx *store.Store) error {
 		created, err := s.newSession(ctx, tx, user, client.ClientID, amr, acr, r)
@@ -376,7 +389,9 @@ func (s *Server) completeLogin(ctx context.Context, r *http.Request, user *store
 			TargetType: "session",
 			TargetID:   created.ID.String(),
 			Outcome:    "success",
-			Detail:     map[string]any{"amr": amr, "acr": acr, "client_id": client.ClientID},
+			Detail: loginCredentialDetail(credentialUserID, map[string]any{
+				"amr": amr, "acr": acr, "client_id": client.ClientID,
+			}),
 		}); err != nil {
 			return err
 		}
@@ -389,7 +404,7 @@ func (s *Server) completeLogin(ctx context.Context, r *http.Request, user *store
 	return session, nil
 }
 
-func (s *Server) recordLoginFailure(ctx context.Context, r *http.Request, request *store.AuthRequest, username string, userID uuid.UUID, canonical string) {
+func (s *Server) recordLoginFailure(ctx context.Context, r *http.Request, request *store.AuthRequest, username string, userID uuid.UUID, canonical string, credentialUserID uuid.UUID) {
 	tenantID := request.TenantID
 	observation := detect.Observation{
 		TenantID: tenantID,
@@ -418,7 +433,7 @@ func (s *Server) recordLoginFailure(ctx context.Context, r *http.Request, reques
 			TargetType: "user",
 			TargetID:   username,
 			Outcome:    "failure",
-			Detail:     map[string]any{"reason": "invalid_credentials"},
+			Detail:     loginCredentialDetail(credentialUserID, map[string]any{"reason": "invalid_credentials"}),
 		})
 	})
 	if err != nil {
@@ -426,7 +441,7 @@ func (s *Server) recordLoginFailure(ctx context.Context, r *http.Request, reques
 	}
 }
 
-func (s *Server) recordDeniedLogin(ctx context.Context, r *http.Request, user *store.User, request *store.AuthRequest, reason string) {
+func (s *Server) recordDeniedLogin(ctx context.Context, r *http.Request, user *store.User, request *store.AuthRequest, reason string, credentialUserID uuid.UUID) {
 	s.recordLoginOutcome("denied")
 	err := s.st.InTx(ctx, func(tx *store.Store) error {
 		return s.appendAudit(ctx, tx, r, auditInput{
@@ -437,7 +452,7 @@ func (s *Server) recordDeniedLogin(ctx context.Context, r *http.Request, user *s
 			TargetType: "user",
 			TargetID:   user.Username,
 			Outcome:    "denied",
-			Detail:     map[string]any{"reason": reason},
+			Detail:     loginCredentialDetail(credentialUserID, map[string]any{"reason": reason}),
 		})
 	})
 	if err != nil {
@@ -471,12 +486,12 @@ func (s *Server) verifySecondFactor(ctx context.Context, userID uuid.UUID, facto
 }
 
 // beginTOTPEnrollment provisions a secret and renders the binding form.
-func (s *Server) beginTOTPEnrollment(ctx context.Context, w http.ResponseWriter, request *store.AuthRequest, user *store.User, client *store.Client, tenant *store.Tenant, view *pageData) error {
-	secret, uri, err := s.totp.NewSecret(user.Email)
+func (s *Server) beginTOTPEnrollment(ctx context.Context, w http.ResponseWriter, request *store.AuthRequest, owner *store.User, client *store.Client, tenant *store.Tenant, view *pageData) error {
+	secret, uri, err := s.totp.NewSecret(owner.Email)
 	if err != nil {
 		return err
 	}
-	sealed, err := s.fields.Seal([]byte(secret), []byte(user.ID.String()))
+	sealed, err := s.fields.Seal([]byte(secret), []byte(owner.ID.String()))
 	if err != nil {
 		return err
 	}
@@ -512,12 +527,18 @@ func (s *Server) loginEnroll(w http.ResponseWriter, r *http.Request) {
 		platform.InternalError(w, r, s.log, err)
 		return
 	}
+	owner, identity, err := s.credentialOwnerFor(ctx, user)
+	if err != nil {
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	credentialID := credentialUserID(identity, owner)
 	client, err := s.st.ClientByClientID(ctx, request.ClientID)
 	if err != nil {
 		platform.InternalError(w, r, s.log, err)
 		return
 	}
-	secret, err := s.fields.Open(request.PendingTOTPSecret, []byte(user.ID.String()))
+	secret, err := s.fields.Open(request.PendingTOTPSecret, []byte(owner.ID.String()))
 	if err != nil {
 		platform.InternalError(w, r, s.log, err)
 		return
@@ -544,13 +565,13 @@ func (s *Server) loginEnroll(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	err = s.st.InTx(ctx, func(tx *store.Store) error {
-		if err := tx.UpsertTOTP(ctx, user.ID, request.PendingTOTPSecret, s.now().UTC()); err != nil {
+		if err := tx.UpsertTOTP(ctx, owner.ID, request.PendingTOTPSecret, s.now().UTC()); err != nil {
 			return err
 		}
-		if err := tx.ConfirmTOTP(ctx, user.ID, s.now().UTC()); err != nil {
+		if err := tx.ConfirmTOTP(ctx, owner.ID, s.now().UTC()); err != nil {
 			return err
 		}
-		if err := tx.BumpTOTPStep(ctx, user.ID, step); err != nil {
+		if err := tx.BumpTOTPStep(ctx, owner.ID, step); err != nil {
 			return err
 		}
 		return s.appendAudit(ctx, tx, r, auditInput{
@@ -561,13 +582,14 @@ func (s *Server) loginEnroll(w http.ResponseWriter, r *http.Request) {
 			TargetType: "user",
 			TargetID:   user.Username,
 			Outcome:    "success",
+			Detail:     loginCredentialDetail(credentialID, nil),
 		})
 	})
 	if err != nil {
 		platform.InternalError(w, r, s.log, err)
 		return
 	}
-	session, err := s.completeLogin(ctx, r, user, client, request, []string{"pwd", "otp", "mfa"}, acrMFA)
+	session, err := s.completeLogin(ctx, r, user, credentialID, client, request, []string{"pwd", "otp", "mfa"}, acrMFA)
 	if err != nil {
 		platform.InternalError(w, r, s.log, err)
 		return

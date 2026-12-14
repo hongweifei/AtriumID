@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -363,31 +364,44 @@ func (s *Server) consoleLoginSubmit(w http.ResponseWriter, r *http.Request) {
 	user, err := s.st.UserByUsername(ctx, tenant.ID, username)
 	if err != nil {
 		s.dummyVerify(password)
-		s.consoleRecordFailure(ctx, r, tenant.ID, username, uuid.Nil)
+		s.consoleRecordFailure(ctx, r, tenant.ID, username, uuid.Nil, uuid.Nil)
 		view.Error = "租户标识或账号不正确"
 		s.renderConsoleLogin(w, r, http.StatusUnauthorized, view, tenantSlug)
 		return
 	}
 	now := s.now().UTC()
 	if user.Status != "active" {
-		s.consoleAuditLogin(ctx, r, &tenant.ID, user.ID, username, "denied")
+		s.consoleAuditLogin(ctx, r, &tenant.ID, user.ID, username, "denied", uuid.Nil)
 		view.Error = "账号当前不可用"
 		s.renderConsoleLogin(w, r, http.StatusForbidden, view, tenantSlug)
 		return
 	}
-	if user.LockedUntil != nil && now.Before(*user.LockedUntil) {
+	owner, identity, err := s.credentialOwnerFor(ctx, user)
+	if err != nil {
+		if errors.Is(err, errPlatformCredentialUnavailable) {
+			s.consoleAuditLogin(ctx, r, &tenant.ID, user.ID, username, "denied", uuid.Nil)
+			view.Error = "账号的共享凭据不可用，请联系管理员"
+			s.renderConsoleLogin(w, r, http.StatusForbidden, view, tenantSlug)
+			return
+		}
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	ownerID := credentialUserID(identity, owner)
+	if owner.LockedUntil != nil && now.Before(*owner.LockedUntil) {
+		s.consoleAuditLogin(ctx, r, &tenant.ID, user.ID, username, "denied", ownerID)
 		view.Error = "连续失败次数过多，账号已被临时锁定"
 		s.renderConsoleLogin(w, r, http.StatusLocked, view, tenantSlug)
 		return
 	}
-	matches, err := auth.VerifyPassword(user.PasswordHash, password)
+	matches, err := auth.VerifyPassword(owner.PasswordHash, password)
 	if err != nil {
 		platform.InternalError(w, r, s.log, err)
 		return
 	}
 	if !matches {
-		s.consoleRecordFailure(ctx, r, tenant.ID, username, user.ID)
-		if _, locked, lockErr := s.st.RecordLoginFailure(ctx, user.ID, now, s.cfg.LoginFailureThreshold, s.cfg.LoginLockDuration); lockErr == nil && locked != nil {
+		s.consoleRecordFailure(ctx, r, tenant.ID, username, user.ID, ownerID)
+		if _, locked, lockErr := s.st.RecordLoginFailure(ctx, owner.ID, now, s.cfg.LoginFailureThreshold, s.cfg.LoginLockDuration); lockErr == nil && locked != nil {
 			view.Error = "连续失败次数过多，账号已被临时锁定"
 			s.renderConsoleLogin(w, r, http.StatusLocked, view, tenantSlug)
 			return
@@ -396,13 +410,13 @@ func (s *Server) consoleLoginSubmit(w http.ResponseWriter, r *http.Request) {
 		s.renderConsoleLogin(w, r, http.StatusUnauthorized, view, tenantSlug)
 		return
 	}
-	if auth.PasswordExpired(user.PasswordUpdatedAt, now, s.cfg.Password.MaxAge) {
-		s.consoleAuditLogin(ctx, r, &tenant.ID, user.ID, username, "denied")
+	if auth.PasswordExpired(owner.PasswordUpdatedAt, now, s.cfg.Password.MaxAge) {
+		s.consoleAuditLogin(ctx, r, &tenant.ID, user.ID, username, "denied", ownerID)
 		view.Error = "密码已过期，请通过找回密码重置后再登录"
 		s.renderConsoleLogin(w, r, http.StatusForbidden, view, tenantSlug)
 		return
 	}
-	if err := s.st.ClearLoginFailures(ctx, user.ID); err != nil {
+	if err := s.st.ClearLoginFailures(ctx, owner.ID); err != nil {
 		platform.InternalError(w, r, s.log, err)
 		return
 	}
@@ -423,7 +437,7 @@ func (s *Server) consoleLoginSubmit(w http.ResponseWriter, r *http.Request) {
 		platform.InternalError(w, r, s.log, err)
 		return
 	}
-	factor, factorErr := s.st.TOTPFactor(ctx, user.ID)
+	factor, factorErr := s.st.TOTPFactor(ctx, owner.ID)
 	hasTOTP := factorErr == nil && factor.ConfirmedAt != nil
 	if factorErr != nil && factorErr != store.ErrNotFound {
 		platform.InternalError(w, r, s.log, factorErr)
@@ -437,9 +451,9 @@ func (s *Server) consoleLoginSubmit(w http.ResponseWriter, r *http.Request) {
 			s.renderConsoleLogin(w, r, http.StatusUnauthorized, view, tenantSlug)
 			return
 		}
-		method, err := s.verifySecondFactor(ctx, user.ID, factor, otp)
+		method, err := s.verifySecondFactor(ctx, owner.ID, factor, otp)
 		if err != nil {
-			s.consoleRecordFailure(ctx, r, tenant.ID, username, user.ID)
+			s.consoleRecordFailure(ctx, r, tenant.ID, username, user.ID, ownerID)
 			view.Error = "动态验证码无效"
 			s.renderConsoleLogin(w, r, http.StatusUnauthorized, view, tenantSlug)
 			return
@@ -448,14 +462,14 @@ func (s *Server) consoleLoginSubmit(w http.ResponseWriter, r *http.Request) {
 	case decision.Required:
 		// The console has no passkey flow, so an account without TOTP cannot satisfy
 		// the requirement here; refuse instead of minting a password-only session.
-		s.consoleAuditLogin(ctx, r, &tenant.ID, user.ID, username, "denied")
+		s.consoleAuditLogin(ctx, r, &tenant.ID, user.ID, username, "denied", ownerID)
 		view.Error = "该账号要求多因素验证，但尚未绑定动态验证码，请联系管理员完成绑定后再登录"
 		s.renderConsoleLogin(w, r, http.StatusForbidden, view, tenantSlug)
 		return
 	case hasTOTP && otp != "":
-		method, err := s.verifySecondFactor(ctx, user.ID, factor, otp)
+		method, err := s.verifySecondFactor(ctx, owner.ID, factor, otp)
 		if err != nil {
-			s.consoleRecordFailure(ctx, r, tenant.ID, username, user.ID)
+			s.consoleRecordFailure(ctx, r, tenant.ID, username, user.ID, ownerID)
 			view.Error = "动态验证码无效"
 			s.renderConsoleLogin(w, r, http.StatusUnauthorized, view, tenantSlug)
 			return
@@ -476,7 +490,7 @@ func (s *Server) consoleLoginSubmit(w http.ResponseWriter, r *http.Request) {
 		return s.appendAudit(ctx, tx, r, auditInput{
 			TenantID: &tenant.ID, ActorType: "user", ActorID: user.ID.String(),
 			Action: "console.login.success", TargetType: "session", TargetID: created.ID.String(),
-			Outcome: "success", Detail: map[string]any{"amr": amr},
+			Outcome: "success", Detail: loginCredentialDetail(ownerID, map[string]any{"amr": amr}),
 		})
 	})
 	if err != nil {
@@ -491,20 +505,21 @@ func (s *Server) consoleLoginSubmit(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, target, http.StatusFound)
 }
 
-func (s *Server) consoleRecordFailure(ctx context.Context, r *http.Request, tenantID uuid.UUID, username string, userID uuid.UUID) {
+func (s *Server) consoleRecordFailure(ctx context.Context, r *http.Request, tenantID uuid.UUID, username string, userID, credentialUserID uuid.UUID) {
 	observation := detect.Observation{TenantID: tenantID, UserID: userID, Username: username, IP: s.clientIP(r), Country: s.country(r), Locale: i18n.FromContext(ctx).Locale()}
 	if err := s.detect.RecordFailure(ctx, observation, "password"); err != nil {
 		s.log.ErrorContext(ctx, "detection record failed", "error", err)
 	}
-	s.consoleAuditLogin(ctx, r, &tenantID, userID, username, "failure")
+	s.consoleAuditLogin(ctx, r, &tenantID, userID, username, "failure", credentialUserID)
 }
 
-func (s *Server) consoleAuditLogin(ctx context.Context, r *http.Request, tenantID *uuid.UUID, userID uuid.UUID, username, outcome string) {
+func (s *Server) consoleAuditLogin(ctx context.Context, r *http.Request, tenantID *uuid.UUID, userID uuid.UUID, username, outcome string, credentialUserID uuid.UUID) {
 	action := "console.login." + outcome
 	err := s.st.InTx(ctx, func(tx *store.Store) error {
 		return s.appendAudit(ctx, tx, r, auditInput{
 			TenantID: tenantID, ActorType: "user", ActorID: userID.String(),
 			Action: action, TargetType: "user", TargetID: username, Outcome: outcome,
+			Detail: loginCredentialDetail(credentialUserID, nil),
 		})
 	})
 	if err != nil {

@@ -24,6 +24,7 @@
       <div><h1>{{.DisplayName}}</h1><p>{{.Email}} · {{Tf "密码最近更新于 %s" (timefmt .PasswordChanged)}}</p></div>
     </div>
     <div id="status" class="notice hidden" role="status"></div>
+    {{if .SharedCredential}}<div class="notice">{{Tf "密码与多因素凭据由关联主账号 %s 统一管理；修改密码、动态验证码、通行密钥或恢复码会同时影响所有关联租户账号。" .CredentialOwner}}</div>{{end}}
     {{if .Notice}}<div class="notice">{{.Notice}}</div>{{end}}
 
     <div class="overview-grid">

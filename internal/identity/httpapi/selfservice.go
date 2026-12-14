@@ -48,19 +48,23 @@ func (s *Server) selfServicePage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	user, err := s.st.UserByID(ctx, session.UserID)
+	user, owner, _, err := s.credentialOwnerForSession(ctx, session)
 	if err != nil {
 		platform.InternalError(w, r, s.log, err)
 		return
 	}
-	credentials, err := s.st.WebAuthnCredentials(ctx, user.ID)
+	credentials, err := s.st.WebAuthnCredentials(ctx, owner.ID)
 	if err != nil {
 		platform.InternalError(w, r, s.log, err)
 		return
 	}
-	factor, factorErr := s.st.TOTPFactor(ctx, user.ID)
+	factor, factorErr := s.st.TOTPFactor(ctx, owner.ID)
 	hasTOTP := factorErr == nil && factor.ConfirmedAt != nil
-	remaining, err := s.st.CountRecoveryCodes(ctx, user.ID)
+	if factorErr != nil && factorErr != store.ErrNotFound {
+		platform.InternalError(w, r, s.log, factorErr)
+		return
+	}
+	remaining, err := s.st.CountRecoveryCodes(ctx, owner.ID)
 	if err != nil {
 		platform.InternalError(w, r, s.log, err)
 		return
@@ -79,7 +83,9 @@ func (s *Server) selfServicePage(w http.ResponseWriter, r *http.Request) {
 		TOTPEnabled:      hasTOTP,
 		RecoveryCodes:    remaining,
 		Passkeys:         credentials,
-		PasswordChanged:  user.PasswordUpdatedAt,
+		PasswordChanged:  owner.PasswordUpdatedAt,
+		SharedCredential: sharedCredential(user, owner),
+		CredentialOwner:  owner.Username,
 	}
 	s.console.Render(w, http.StatusOK, "selfservice", data)
 }
@@ -98,6 +104,10 @@ type selfServiceData struct {
 	RecoveryCodes    int
 	Passkeys         []store.WebAuthnCredential
 	PasswordChanged  time.Time
+	// SharedCredential reports that this tenant account authenticates with another linked
+	// account's password and MFA factors; the page must say so before any change.
+	SharedCredential bool
+	CredentialOwner  string
 }
 
 func (d selfServiceData) LocaleCode() string { return d.Locale }
@@ -191,14 +201,14 @@ func (s *Server) selfServicePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	user, err := s.st.UserByID(ctx, session.UserID)
+	user, owner, identity, err := s.credentialOwnerForSession(ctx, session)
 	if err != nil {
 		platform.InternalError(w, r, s.log, err)
 		return
 	}
 	current := r.PostFormValue("current_password")
 	next := r.PostFormValue("new_password")
-	matches, err := auth.VerifyPassword(user.PasswordHash, current)
+	matches, err := auth.VerifyPassword(owner.PasswordHash, current)
 	if err != nil {
 		platform.InternalError(w, r, s.log, err)
 		return
@@ -207,7 +217,7 @@ func (s *Server) selfServicePassword(w http.ResponseWriter, r *http.Request) {
 		platform.WriteProblem(w, r, http.StatusForbidden, "invalid_grant", "当前密码不正确")
 		return
 	}
-	history, err := s.st.PasswordHistory(ctx, user.ID, s.cfg.Password.ReuseDepth+1)
+	history, err := s.st.PasswordHistory(ctx, owner.ID, s.cfg.Password.ReuseDepth+1)
 	if err != nil {
 		platform.InternalError(w, r, s.log, err)
 		return
@@ -215,9 +225,9 @@ func (s *Server) selfServicePassword(w http.ResponseWriter, r *http.Request) {
 	policy := s.passwordPolicy()
 	if err := policy.Validate(ctx, auth.PasswordChange{
 		New:        next,
-		Attributes: passwordAttributes(user),
+		Attributes: passwordAttributes(owner),
 		History:    history,
-		ChangedAt:  user.PasswordUpdatedAt,
+		ChangedAt:  owner.PasswordUpdatedAt,
 		Now:        s.now().UTC(),
 		Breach:     s.breach,
 	}); err != nil {
@@ -234,15 +244,33 @@ func (s *Server) selfServicePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := s.now().UTC()
+	credentialID := credentialUserID(identity, owner)
 	err = s.st.InTx(ctx, func(tx *store.Store) error {
-		if err := tx.RecordPasswordChange(ctx, user.ID, hash, now, s.cfg.Password.ReuseDepth); err != nil {
+		if err := tx.RecordPasswordChange(ctx, owner.ID, hash, now, s.cfg.Password.ReuseDepth); err != nil {
 			return err
 		}
-		revoked, err := tx.RevokeOtherSessions(ctx, user.TenantID, user.ID, session.ID, "password_changed", now)
-		if err != nil {
-			return err
+		revokedSessions := 0
+		if identity != nil {
+			revoked, err := s.revokeCredentialSessions(ctx, tx, identity, session.ID, "password_changed")
+			if err != nil {
+				return err
+			}
+			revokedSessions = len(revoked)
+		} else {
+			revoked, err := tx.RevokeOtherSessions(ctx, user.TenantID, user.ID, session.ID, "password_changed", now)
+			if err != nil {
+				return err
+			}
+			revokedSessions = len(revoked)
+			for _, id := range revoked {
+				if err := s.publish(tx, events.KindSessionRevoked, events.AggregateSession, id, &user.TenantID, events.SessionRevoked{
+					SessionID: id, UserID: user.ID, TenantID: user.TenantID, Reason: "password_changed",
+				}); err != nil {
+					return err
+				}
+			}
 		}
-		if err := s.appendAudit(ctx, tx, r, auditInput{
+		return s.appendAudit(ctx, tx, r, auditInput{
 			TenantID:   &user.TenantID,
 			ActorType:  "user",
 			ActorID:    user.ID.String(),
@@ -250,18 +278,8 @@ func (s *Server) selfServicePassword(w http.ResponseWriter, r *http.Request) {
 			TargetType: "user",
 			TargetID:   user.Username,
 			Outcome:    "success",
-			Detail:     map[string]any{"revoked_sessions": len(revoked)},
-		}); err != nil {
-			return err
-		}
-		for _, id := range revoked {
-			if err := s.publish(tx, events.KindSessionRevoked, events.AggregateSession, id, &user.TenantID, events.SessionRevoked{
-				SessionID: id, UserID: user.ID, TenantID: user.TenantID, Reason: "password_changed",
-			}); err != nil {
-				return err
-			}
-		}
-		return nil
+			Detail:     loginCredentialDetail(credentialID, map[string]any{"revoked_sessions": revokedSessions}),
+		})
 	})
 	if err != nil {
 		platform.InternalError(w, r, s.log, err)
@@ -276,18 +294,23 @@ func (s *Server) selfServiceMFAStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	factor, err := s.st.TOTPFactor(ctx, session.UserID)
+	_, owner, _, err := s.credentialOwnerForSession(ctx, session)
+	if err != nil {
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	factor, err := s.st.TOTPFactor(ctx, owner.ID)
 	hasTOTP := err == nil && factor.ConfirmedAt != nil
 	if err != nil && err != store.ErrNotFound {
 		platform.InternalError(w, r, s.log, err)
 		return
 	}
-	remaining, err := s.st.CountRecoveryCodes(ctx, session.UserID)
+	remaining, err := s.st.CountRecoveryCodes(ctx, owner.ID)
 	if err != nil {
 		platform.InternalError(w, r, s.log, err)
 		return
 	}
-	credentials, err := s.st.WebAuthnCredentials(ctx, session.UserID)
+	credentials, err := s.st.WebAuthnCredentials(ctx, owner.ID)
 	if err != nil {
 		platform.InternalError(w, r, s.log, err)
 		return
@@ -318,13 +341,13 @@ func (s *Server) selfServiceTOTPBegin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	user, err := s.st.UserByID(ctx, session.UserID)
+	_, owner, _, err := s.credentialOwnerForSession(ctx, session)
 	if err != nil {
 		platform.InternalError(w, r, s.log, err)
 		return
 	}
-	if factor, err := s.st.TOTPFactor(ctx, user.ID); err == nil && factor.ConfirmedAt != nil {
-		matches, err := auth.VerifyPassword(user.PasswordHash, r.PostFormValue("password"))
+	if factor, err := s.st.TOTPFactor(ctx, owner.ID); err == nil && factor.ConfirmedAt != nil {
+		matches, err := auth.VerifyPassword(owner.PasswordHash, r.PostFormValue("password"))
 		if err != nil {
 			platform.InternalError(w, r, s.log, err)
 			return
@@ -337,17 +360,17 @@ func (s *Server) selfServiceTOTPBegin(w http.ResponseWriter, r *http.Request) {
 		platform.InternalError(w, r, s.log, err)
 		return
 	}
-	secret, uri, err := s.totp.NewSecret(user.Email)
+	secret, uri, err := s.totp.NewSecret(owner.Email)
 	if err != nil {
 		platform.InternalError(w, r, s.log, err)
 		return
 	}
-	sealed, err := s.fields.Seal([]byte(secret), []byte(user.ID.String()))
+	sealed, err := s.fields.Seal([]byte(secret), []byte(owner.ID.String()))
 	if err != nil {
 		platform.InternalError(w, r, s.log, err)
 		return
 	}
-	if err := s.st.UpsertTOTP(ctx, user.ID, sealed, s.now().UTC()); err != nil {
+	if err := s.st.UpsertTOTP(ctx, owner.ID, sealed, s.now().UTC()); err != nil {
 		platform.InternalError(w, r, s.log, err)
 		return
 	}
@@ -364,17 +387,17 @@ func (s *Server) selfServiceTOTPConfirm(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	ctx := r.Context()
-	user, err := s.st.UserByID(ctx, session.UserID)
+	user, owner, identity, err := s.credentialOwnerForSession(ctx, session)
 	if err != nil {
 		platform.InternalError(w, r, s.log, err)
 		return
 	}
-	factor, err := s.st.TOTPFactor(ctx, user.ID)
+	factor, err := s.st.TOTPFactor(ctx, owner.ID)
 	if err != nil {
 		platform.WriteProblem(w, r, http.StatusConflict, "invalid_request", "尚未开始绑定动态验证码")
 		return
 	}
-	secret, err := s.fields.Open(factor.SecretCiphertext, []byte(user.ID.String()))
+	secret, err := s.fields.Open(factor.SecretCiphertext, []byte(owner.ID.String()))
 	if err != nil {
 		platform.InternalError(w, r, s.log, err)
 		return
@@ -385,10 +408,10 @@ func (s *Server) selfServiceTOTPConfirm(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	err = s.st.InTx(ctx, func(tx *store.Store) error {
-		if err := tx.ConfirmTOTP(ctx, user.ID, s.now().UTC()); err != nil {
+		if err := tx.ConfirmTOTP(ctx, owner.ID, s.now().UTC()); err != nil {
 			return err
 		}
-		if err := tx.BumpTOTPStep(ctx, user.ID, step); err != nil {
+		if err := tx.BumpTOTPStep(ctx, owner.ID, step); err != nil {
 			return err
 		}
 		return s.appendAudit(ctx, tx, r, auditInput{
@@ -399,6 +422,7 @@ func (s *Server) selfServiceTOTPConfirm(w http.ResponseWriter, r *http.Request) 
 			TargetType: "user",
 			TargetID:   user.Username,
 			Outcome:    "success",
+			Detail:     loginCredentialDetail(credentialUserID(identity, owner), nil),
 		})
 	})
 	if err != nil {
@@ -418,12 +442,12 @@ func (s *Server) selfServiceTOTPDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	user, err := s.st.UserByID(ctx, session.UserID)
+	user, owner, identity, err := s.credentialOwnerForSession(ctx, session)
 	if err != nil {
 		platform.InternalError(w, r, s.log, err)
 		return
 	}
-	matches, err := auth.VerifyPassword(user.PasswordHash, r.PostFormValue("password"))
+	matches, err := auth.VerifyPassword(owner.PasswordHash, r.PostFormValue("password"))
 	if err != nil {
 		platform.InternalError(w, r, s.log, err)
 		return
@@ -432,19 +456,19 @@ func (s *Server) selfServiceTOTPDelete(w http.ResponseWriter, r *http.Request) {
 		platform.WriteProblem(w, r, http.StatusForbidden, "invalid_grant", "密码不正确")
 		return
 	}
-	factor, factorErr := s.st.TOTPFactor(ctx, user.ID)
+	factor, factorErr := s.st.TOTPFactor(ctx, owner.ID)
 	if factorErr != nil && factorErr != store.ErrNotFound {
 		platform.InternalError(w, r, s.log, factorErr)
 		return
 	}
 	if factorErr == nil && factor.ConfirmedAt != nil {
-		if _, err := s.verifySecondFactor(ctx, user.ID, factor, strings.TrimSpace(r.PostFormValue("otp"))); err != nil {
+		if _, err := s.verifySecondFactor(ctx, owner.ID, factor, strings.TrimSpace(r.PostFormValue("otp"))); err != nil {
 			platform.WriteProblem(w, r, http.StatusForbidden, "invalid_grant", "动态验证码不正确")
 			return
 		}
 	}
 	err = s.st.InTx(ctx, func(tx *store.Store) error {
-		if err := tx.DeleteTOTP(ctx, user.ID); err != nil {
+		if err := tx.DeleteTOTP(ctx, owner.ID); err != nil {
 			return err
 		}
 		return s.appendAudit(ctx, tx, r, auditInput{
@@ -455,6 +479,7 @@ func (s *Server) selfServiceTOTPDelete(w http.ResponseWriter, r *http.Request) {
 			TargetType: "user",
 			TargetID:   user.Username,
 			Outcome:    "success",
+			Detail:     loginCredentialDetail(credentialUserID(identity, owner), nil),
 		})
 	})
 	if err != nil {
@@ -474,12 +499,12 @@ func (s *Server) selfServiceRecoveryCodes(w http.ResponseWriter, r *http.Request
 		return
 	}
 	ctx := r.Context()
-	user, err := s.st.UserByID(ctx, session.UserID)
+	user, owner, identity, err := s.credentialOwnerForSession(ctx, session)
 	if err != nil {
 		platform.InternalError(w, r, s.log, err)
 		return
 	}
-	matches, err := auth.VerifyPassword(user.PasswordHash, r.PostFormValue("password"))
+	matches, err := auth.VerifyPassword(owner.PasswordHash, r.PostFormValue("password"))
 	if err != nil {
 		platform.InternalError(w, r, s.log, err)
 		return
@@ -494,7 +519,7 @@ func (s *Server) selfServiceRecoveryCodes(w http.ResponseWriter, r *http.Request
 		return
 	}
 	err = s.st.InTx(ctx, func(tx *store.Store) error {
-		if _, err := tx.ReplaceRecoveryCodes(ctx, user.ID, hashes); err != nil {
+		if _, err := tx.ReplaceRecoveryCodes(ctx, owner.ID, hashes); err != nil {
 			return err
 		}
 		return s.appendAudit(ctx, tx, r, auditInput{
@@ -505,7 +530,7 @@ func (s *Server) selfServiceRecoveryCodes(w http.ResponseWriter, r *http.Request
 			TargetType: "user",
 			TargetID:   user.Username,
 			Outcome:    "success",
-			Detail:     map[string]any{"count": len(codes)},
+			Detail:     loginCredentialDetail(credentialUserID(identity, owner), map[string]any{"count": len(codes)}),
 		})
 	})
 	if err != nil {

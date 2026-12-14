@@ -909,6 +909,101 @@ func (s *Server) adminTerminateUser(w http.ResponseWriter, r *http.Request, stat
 	platform.WriteJSON(w, http.StatusOK, map[string]any{"user_id": user.ID, "status": status, "revoked_sessions": len(revoked)})
 }
 
+// adminResetUserPassword sets the shared credential's password for any linked account.
+// The tenant account id selects the person; the credential owner is the only row written.
+func (s *Server) adminResetUserPassword(w http.ResponseWriter, r *http.Request) {
+	userID, err := uuid.Parse(chi.URLParam(r, "userID"))
+	if err != nil {
+		platform.WriteProblem(w, r, http.StatusBadRequest, "invalid_request", "userID 无效")
+		return
+	}
+	var body struct {
+		Password string `json:"password"`
+	}
+	if err := decodeBody(r, &body); err != nil {
+		platform.WriteProblem(w, r, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	}
+	ctx := r.Context()
+	user, err := s.st.UserByID(ctx, userID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			platform.WriteProblem(w, r, http.StatusNotFound, "not_found", "用户不存在")
+			return
+		}
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	if !s.authorizeAdmin(w, r, user.TenantID, "identity.user.modify") {
+		return
+	}
+	if body.Password == "" {
+		platform.WriteProblem(w, r, http.StatusBadRequest, "invalid_request", "password 为必填")
+		return
+	}
+	owner, identity, err := s.credentialOwnerFor(ctx, user)
+	if err != nil {
+		if errors.Is(err, errPlatformCredentialUnavailable) {
+			platform.WriteProblem(w, r, http.StatusConflict, "invalid_state", "该身份没有可用的凭据主账号")
+			return
+		}
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	if err := s.passwordPolicy().Validate(ctx, auth.PasswordChange{
+		New: body.Password, Attributes: passwordAttributes(owner), Now: s.now().UTC(), Breach: s.breach,
+	}); err != nil {
+		platform.WriteProblem(w, r, http.StatusUnprocessableEntity, "password_policy", err.Error())
+		return
+	}
+	hash, err := auth.HashPassword(body.Password)
+	if err != nil {
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	now := s.now().UTC()
+	credentialID := credentialUserID(identity, owner)
+	var revoked []store.Session
+	revokedSessions := 0
+	err = s.st.InTx(ctx, func(tx *store.Store) error {
+		if err := tx.RecordPasswordChange(ctx, owner.ID, hash, now, s.cfg.Password.ReuseDepth); err != nil {
+			return err
+		}
+		if identity != nil {
+			sessions, err := s.revokeCredentialSessions(ctx, tx, identity, uuid.Nil, "admin_password_reset")
+			if err != nil {
+				return err
+			}
+			revoked = sessions
+			revokedSessions = len(sessions)
+		} else {
+			ids, err := tx.RevokeUserSessions(ctx, user.TenantID, user.ID, "admin_password_reset", now)
+			if err != nil {
+				return err
+			}
+			revokedSessions = len(ids)
+			if err := tx.RevokeRefreshByUser(ctx, user.TenantID, user.ID, "admin_password_reset", now); err != nil {
+				return err
+			}
+		}
+		return s.appendAudit(ctx, tx, r, auditInput{
+			TenantID: &user.TenantID, ActorType: actorType(r), ActorID: actorID(r),
+			Action: "identity.password.admin_reset", TargetType: "user", TargetID: user.ID.String(),
+			Outcome: "success", Detail: loginCredentialDetail(credentialID, map[string]any{"revoked_sessions": revokedSessions}),
+		})
+	})
+	if err != nil {
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	for _, session := range revoked {
+		s.dispatchBackchannelLogout(ctx, &session)
+	}
+	platform.WriteJSON(w, http.StatusOK, map[string]any{
+		"user_id": user.ID, "credential_user_id": owner.ID, "revoked_sessions": revokedSessions,
+	})
+}
+
 type roleAssignmentRequest struct {
 	RoleKey   string     `json:"role_key"`
 	ScopeKind string     `json:"scope_kind"`

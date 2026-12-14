@@ -334,6 +334,7 @@ func (s *Server) Handler() http.Handler {
 		r.Post("/users/{userID}/disable", s.adminDisableUser)
 		r.Post("/users/{userID}/activate", s.adminActivateUser)
 		r.Post("/users/{userID}/archive", s.adminArchiveUser)
+		r.Post("/users/{userID}/password", s.adminResetUserPassword)
 		r.Post("/users/{userID}/move", s.adminMoveUser)
 		r.Post("/users/{userID}/roles", s.adminAssignRole)
 		r.Delete("/users/{userID}/roles/{bindingID}", s.adminRemoveRole)

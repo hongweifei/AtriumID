@@ -4,6 +4,7 @@ package store_test
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -667,5 +668,93 @@ func TestSCIMEmailUpdateClearsVerificationAndHonorsPolicy(t *testing.T) {
 	keptManual, err := st.PlatformIdentityForUser(ctx, tenant.ID, manualUser.ID)
 	if err != nil || keptManual.ID != manualIdentity.ID || keptManual.PrimaryEmail != manualOldEmail {
 		t.Fatalf("manual identity after scim update = %+v, %v", keptManual, err)
+	}
+}
+
+func TestPlatformCredentialOwnerLifecycle(t *testing.T) {
+	st := openStore(t)
+	st.SetEmailLinkPolicy(store.EmailLinkAll)
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	tenantA := &store.Tenant{ID: uuid.New(), Slug: "credential-a-" + uuid.NewString()[:8], Name: "凭据 A", Status: "active", CreatedAt: now, UpdatedAt: now}
+	tenantB := &store.Tenant{ID: uuid.New(), Slug: "credential-b-" + uuid.NewString()[:8], Name: "凭据 B", Status: "active", CreatedAt: now, UpdatedAt: now}
+	for _, tenant := range []*store.Tenant{tenantA, tenantB} {
+		if err := st.CreateTenant(ctx, tenant); err != nil {
+			t.Fatalf("tenant: %v", err)
+		}
+	}
+	email := "credential-" + uuid.NewString()[:8] + "@example.test"
+	first := createPlatformTestUser(t, st, tenantA.ID, email, now)
+	second := createPlatformTestUser(t, st, tenantB.ID, email, now.Add(time.Minute))
+	identity, err := st.PlatformIdentityByEmail(ctx, email)
+	if err != nil {
+		t.Fatalf("identity: %v", err)
+	}
+
+	owner, err := st.PlatformCredentialUser(ctx, identity.ID)
+	if err != nil || owner.ID != first.ID {
+		t.Fatalf("default owner = %+v, %v; want oldest account %s", owner, err, first.ID)
+	}
+	linked, err := st.LinkedUserIDs(ctx, identity.ID)
+	if err != nil || len(linked) != 2 {
+		t.Fatalf("linked ids = %v, %v", linked, err)
+	}
+	if err := st.SetPlatformCredentialUser(ctx, identity.ID, second.ID); err != nil {
+		t.Fatalf("set owner: %v", err)
+	}
+	if owner, err = st.PlatformCredentialUser(ctx, identity.ID); err != nil || owner.ID != second.ID {
+		t.Fatalf("selected owner = %+v, %v", owner, err)
+	}
+	unlinked := createPlatformTestUser(t, st, tenantA.ID, "other-"+uuid.NewString()[:8]+"@example.test", now)
+	if err := st.SetPlatformCredentialUser(ctx, identity.ID, unlinked.ID); !errors.Is(err, store.ErrPlatformCredentialUserInvalid) {
+		t.Fatalf("unlinked owner accepted: %v", err)
+	}
+	otherIdentity, err := st.PlatformIdentityForUser(ctx, tenantA.ID, unlinked.ID)
+	if err != nil {
+		t.Fatalf("other identity: %v", err)
+	}
+	if err := st.SetPlatformCredentialUser(ctx, otherIdentity.ID, first.ID); !errors.Is(err, store.ErrPlatformCredentialUserInvalid) {
+		t.Fatalf("cross-identity owner accepted: %v", err)
+	}
+
+	// Disabling the owner hands ownership to the next deterministic active account.
+	if err := st.SetUserStatus(ctx, second.ID, "disabled", now.Add(2*time.Minute), nil); err != nil {
+		t.Fatalf("disable owner: %v", err)
+	}
+	if owner, err = st.PlatformCredentialUser(ctx, identity.ID); err != nil || owner.ID != first.ID {
+		t.Fatalf("owner after disable = %+v, %v", owner, err)
+	}
+	if err := st.SetUserStatus(ctx, first.ID, "archived", now.Add(3*time.Minute), nil); err != nil {
+		t.Fatalf("archive owner: %v", err)
+	}
+	if _, err := st.PlatformCredentialUser(ctx, identity.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("credential owner not cleared: %v", err)
+	}
+	if _, err := st.EnsurePlatformCredentialUser(ctx, identity.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("ensure returned an inactive identity owner: %v", err)
+	}
+	if err := st.SetUserStatus(ctx, first.ID, "active", now.Add(4*time.Minute), nil); err != nil {
+		t.Fatalf("reactivate: %v", err)
+	}
+	if owner, err = st.EnsurePlatformCredentialUser(ctx, identity.ID); err != nil || owner.ID != first.ID {
+		t.Fatalf("ensure after reactivation = %+v, %v", owner, err)
+	}
+
+	// Unlinking the owner picks the surviving active account, and the last unlink clears.
+	if removed, err := st.UnlinkPlatformIdentityMember(ctx, identity.ID, tenantA.ID, first.ID); err != nil || !removed {
+		t.Fatalf("unlink owner: %v, %v", removed, err)
+	}
+	if _, err := st.PlatformCredentialUser(ctx, identity.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("owner after unlink should be gone: %v", err)
+	}
+	third := createPlatformTestUser(t, st, tenantB.ID, email, now.Add(6*time.Minute))
+	if owner, err = st.PlatformCredentialUser(ctx, identity.ID); err != nil || owner.ID != third.ID {
+		t.Fatalf("relinked owner = %+v, %v", owner, err)
+	}
+	if removed, err := st.UnlinkPlatformIdentityMember(ctx, identity.ID, tenantB.ID, third.ID); err != nil || !removed {
+		t.Fatalf("unlink last member: %v, %v", removed, err)
+	}
+	if _, err := st.PlatformCredentialUser(ctx, identity.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("last unlink did not clear ownership: %v", err)
 	}
 }

@@ -4,11 +4,11 @@
 
 > **契约状态**
 >
-> 本契约已与 `main` 上的 Go 实现和 PostgreSQL/HTTP 集成测试对齐（迁移 `0020_platform_identity.sql` 与 `0021_platform_enforcement.sql`、`/platform/v1`、令牌与 `/userinfo` 的 `platform_id`）。修改字段、状态码、合并语义或 claim 时必须同步本契约、OpenAPI、SDK 与集成测试，不能由客户端静默兼容两套行为。
+> 本契约已与 `main` 上的 Go 实现和 PostgreSQL/HTTP 集成测试对齐（迁移 `0020_platform_identity.sql`、`0021_platform_enforcement.sql` 与 `0026_platform_credentials.sql`、`/platform/v1`、令牌与 `/userinfo` 的 `platform_id`）。修改字段、状态码、合并语义或 claim 时必须同步本契约、OpenAPI、SDK 与集成测试，不能由客户端静默兼容两套行为。
 
 ## 1. 目标与边界
 
-一个自然人在 Atrium 中可能拥有多个租户账号。平台身份解决的是“**这是同一个人**”和“这个人在哪些租户有账号”，不试图把租户账号本身合并掉。
+一个自然人在 Atrium 中可能拥有多个租户账号。平台身份解决“**这是同一个人**”和“这个人在哪些租户有账号”。同一平台身份下只有一个**凭据主账号**（credential owner）：所有关联租户账号共用该主账号的口令、多因素因子、恢复码与锁定状态；租户账号本身仍是会话、角色、权限与账号状态的边界。
 
 ```mermaid
 erDiagram
@@ -19,6 +19,7 @@ erDiagram
     string display_name
     string status
     uuid merged_into
+    uuid credential_user_id
     timestamptz created_at
     timestamptz updated_at
   }
@@ -35,14 +36,16 @@ erDiagram
 
 - `platform_identity` 是**全局**记录，跨租户唯一。
 - `identity_membership` 把全局身份指向某个租户的 `app_user`；唯一键是 `(tenant_id, user_id)`，一个租户账号最多绑定一个平台身份。
-- 租户账号仍是凭证、MFA、会话、角色与租户内权限的权威来源。
+- 一个平台身份只有一个**凭据主账号**（`credential_user_id`），它是口令、密码历史、TOTP、WebAuthn、恢复码与登录失败/锁定状态的唯一来源。
+- 租户账号仍是会话、角色、租户内权限与账号状态的权威来源；一次登录仍属于目标租户账号。
 
 ### 1.1 统一的内容
 
 - 跨租户稳定的个人标识 `platform_id`。
 - 全局目录状态（`active` / `suspended` / `merged`）。
 - 人员与租户账号的成员关系视图。
-- 按 `ATRIUM_PLATFORM_EMAIL_LINK_POLICY` 策略决定新账号是否按规范化邮箱自动加入已有目录行（`all` / `verified` / `manual`；治理链接，不代表凭证合并）。
+- 按 `ATRIUM_PLATFORM_EMAIL_LINK_POLICY` 策略决定新账号是否按规范化邮箱自动加入已有目录行（`all` / `verified` / `manual`）；关联建立后按凭据主账号统一认证。
+- 凭据主账号的选择与解除关联/停用后的确定性回退。
 - 显式合并（merge）与合并后的墓碑（tombstone）关联。
 - 平台目录层的 `primary_email`、`display_name`（用于检索与展示，不等同于租户账号资料）。
 
@@ -50,10 +53,12 @@ erDiagram
 
 | 能力 | 归属 |
 | --- | --- |
-| 口令、密码哈希、密码策略 | 租户账号 |
-| TOTP、WebAuthn、恢复码、MFA 策略 | 租户账号 |
-| 登录会话、access/refresh token、refresh token family | 租户账号 |
-| 账号启停、归档、锁定 | 租户账号（`user_status`） |
+| 口令、密码哈希、密码历史 | 平台身份的凭据主账号（所有关联账号共用） |
+| TOTP、WebAuthn、恢复码、MFA 因子注册 | 平台身份的凭据主账号（所有关联账号共用） |
+| 登录失败计数、锁定状态 | 平台身份的凭据主账号（阻止通过其他关联账号绕过） |
+| MFA 策略要求 | 租户/角色策略（按目标租户与目标账号角色计算） |
+| 登录会话、access/refresh token、refresh token family | 租户账号（一次登录属于目标租户账号） |
+| 账号启停、归档 | 租户账号（`user_status`） |
 | 角色、权限、组、组织单元 | 租户范围 |
 | 用户名、租户内邮箱、locale | 租户账号 |
 | 审计与登录历史 | 租户范围；平台合并操作另有平台审计 |
@@ -61,9 +66,10 @@ erDiagram
 
 因此：
 
-- 平台身份 `suspended` 不删除租户凭证、不注销 MFA，但会**撤销所有关联账号的登录会话与刷新令牌**、阻止新的令牌签发，并使已签发的访问令牌在 `/introspect`、`/userinfo` 上失效，并让会话认证与控制台返回 `403`；仍携带有效管理员令牌的请求也会被管理 API 以 `403` 拒绝。重新激活不会恢复已撤销的会话。
-- 解除一条 membership 只删除目录关联，**不会**删除或停用租户账号。
-- 合并身份不搬运凭证，也不把两个租户账号变成同一个登录主体。
+- 平台身份 `suspended` 不删除共享凭据、不注销 MFA，但会**撤销所有关联账号的登录会话与刷新令牌**、阻止新的令牌签发，并使已签发的访问令牌在 `/introspect`、`/userinfo` 上失效，并让会话认证与控制台返回 `403`；仍携带有效管理员令牌的请求也会被管理 API 以 `403` 拒绝。重新激活不会恢复已撤销的会话。
+- 解除一条 membership 只删除目录关联，**不会**删除或停用租户账号；若解除的是凭据主账号，会自动改选下一个 active 关联账号，没有则清空。
+- 合并身份会重指向 membership，并把凭据主账号收敛到目标身份下的 active 关联账号；两个租户账号仍不是同一个登录主体，会话与角色不合并。
+- 停用/归档凭据主账号时，若存在其他 active 关联账号，凭据主账号会自动迁移到最早的 active 关联账号；不会留下“凭据指向已停用账号”的关联账号。
 
 ## 2. 数据模型
 
@@ -78,6 +84,7 @@ erDiagram
 | `created_at` | RFC 3339 | 创建时间。 |
 | `updated_at` | RFC 3339 | 最后更新时间。 |
 | `merged_into` | UUID \| null | 已合并时指向目标身份。 |
+| `credential_user_id` | UUID \| null | 凭据主账号。口令、密码历史、TOTP、WebAuthn、恢复码与锁定状态以它为准；普通目录 API 不对外暴露该内部字段。 |
 
 ### 2.2 IdentityMembership
 
@@ -94,6 +101,14 @@ erDiagram
 | `linked_at` | RFC 3339 | 关联建立时间。 |
 
 字段名与 JSON 一致，均为 snake_case。ID 按不透明字符串处理，不要解析 UUID 版本或从 ID 推断租户。
+
+### 2.3 凭据主账号
+
+- 一个 `platform_identity` 最多记录一个 `credential_user_id`，它必须是**该身份下的 active 关联账号**；跨身份账号永远不能被设为主账号。
+- 迁移 `0026_platform_credentials.sql` 为既有身份回填最早的 active 关联账号（按 `linked_at`、`user_id` 确定性排序）。没有 active 关联账号时留空。
+- 新账号加入目录、显式关联或合并后，若主账号为空则选最早的 active 关联账号；已有健康主账号不会被覆盖。
+- 解除关联或停用/归档当前主账号时，自动改选最早的 active 关联账号；没有则清空。重新激活某个关联账号后，登录解析会重新选择它，无需人工回填。
+- 认证解析失败（没有任何 active 关联账号、或目录行不可用）时登录显式失败，绝不回退到某个租户账号中已失效的旧口令哈希。
 
 ## 3. 平台管理 API
 
@@ -220,7 +235,7 @@ curl -sS -i -X DELETE \
 # HTTP/1.1 204 No Content
 ```
 
-只删除目录关联；租户账号、凭证、MFA、会话均不变。
+只删除目录关联；租户账号、角色与会话不变。解除的若是凭据主账号，服务端会把主账号迁移到最早的 active 关联账号（没有则清空）。
 
 ### 3.8 暂停/恢复目录身份
 
@@ -252,7 +267,7 @@ curl -sS -X POST "$BASE/platform/v1/identities/$IDENTITY_ID/status" \
 
 不会做的事：
 
-- 不删除租户凭证，不解除 MFA，不修改租户账号 `user_status`。
+- 不删除共享凭据，不解除 MFA，不修改租户账号 `user_status`。
 - 不枚举或改写已签发的 JWT；其失效是运行时解析目录状态的结果。
 - 对已合并墓碑不能恢复为 `active`（`422 invalid_state`）。
 - 重复设置同一状态是幂等的；撤销计数（账号、会话、刷新令牌）写入平台审计与管理 API 的领域事件，控制台会显示通知。
@@ -280,7 +295,7 @@ curl -sS -X POST "$BASE/platform/v1/identities/merge" \
 - 并发状态变化：`409 conflict`。
 - 本契约**没有取消合并接口**；合并前应确认并在审计中记录。
 
-合并不涉及凭证、MFA、会话，也不会删除任何租户账号。
+合并不会删除任何租户账号，也不会复制口令或 MFA 因子；它只重指向成员关系，并在目标身份缺失/失效主账号时收敛到最早的 active 关联账号。合并后所有关联账号仍共用该主账号的凭据。
 
 ## 4. OIDC 与 `platform_id`
 
@@ -394,7 +409,7 @@ const userInfo = await fetchUserInfo(fetch, discovery.userinfo_endpoint, tokens.
 
 1. **控制台账号切换**（`/console/accounts`）
    - 已登录任一租户账号的用户可看到同一 `platform_id` 下状态为 active 的关联账号。
-   - 切换会撤销当前租户会话及其 refresh token，并为目标租户账号建立新会话；不会复制或修改目标账号的口令、MFA 因子、角色。
+   - 切换会撤销当前租户会话及其 refresh token，并为目标租户账号建立新会话；不会复制、修改或重新绑定共享口令/MFA 因子，也不改变目标账号的角色。
    - 若目标租户的 MFA 策略无法由当前会话的 `amr` 满足，切换被拒绝，用户必须退出后使用目标租户账号正常登录并完成验证。
    - 所有切换要求控制台 CSRF 校验，并写入 `session.tenant_switched` 审计。
 2. **OIDC 链接感知 SSO**
@@ -404,7 +419,16 @@ const userInfo = await fetchUserInfo(fetch, discovery.userinfo_endpoint, tokens.
    - 切换会撤销原租户 A 的会话与 refresh token，并写入 `session.tenant_sso` 审计；浏览器随后只持有 B 的会话 cookie。
    - 目标租户账号的 `sub` 改变、`tenant_id` 改变，`platform_id` 不变。应用仍必须按 `sub` + `tenant_id` 做租户内授权。
 
-**边界**：关联账号只共享“同一自然人”与“已认证会话可被复用”。口令、密码策略、MFA 因子、恢复码、角色、权限、租户账号状态和审计仍分别属于各租户账号；MFA 因子不会从 A 复制到 B。若 B 要求 MFA 而当前会话没有满足，用户必须在 B 完成验证。控制台切换与 OIDC SSO 都不是跨租户数据访问授权。
+**边界**：关联账号共享“同一自然人”、同一套口令/MFA 因子/恢复码/锁定状态，以及已认证会话复用。租户角色、权限、账号状态、会话与审计仍分别属于各租户账号；凭据不会为每个账号复制一份。若 B 要求 MFA 而当前会话没有满足，用户必须在 B 完成验证（使用共享因子）。控制台切换与 OIDC SSO 都不是跨租户数据访问授权。
+
+### 4.5 共享凭据的登录与自助服务
+
+- 口令登录先解析目标租户账号，再解析其平台身份与凭据主账号。口令校验、密码过期、密码历史、失败计数/锁定、TOTP、WebAuthn、恢复码与强制 MFA 绑定全部作用于主账号；创建的会话仍属于目标租户账号，`sub`、角色与权限不变。
+- 目标账号 disabled/archived 时拒绝登录。主账号被停用或解除关联时，服务端先尝试其他 active 关联账号；没有可用主账号则明确失败，不回退到旧哈希。
+- 失败登录与锁定记录写在主账号上，因此无法通过同身份的其他关联账号绕过锁定。
+- 自助修改密码、通过重置链接设置密码、管理 TOTP/WebAuthn/恢复码都更新主账号。修改密码与重置会撤销所有关联账号的旧会话与刷新令牌（自助修改保留当前会话）；自助服务页会提示该凭据同时作用于所有关联账号。
+- 审计 actor 仍是本次登录/操作的目标账号，detail 额外记录 `credential_user_id`。
+- 管理端停用/归档主账号会自动迁移主账号；普通账号停用不会影响共享凭据。
 
 ## 5. 分页
 
@@ -436,9 +460,9 @@ const userInfo = await fetchUserInfo(fetch, discovery.userinfo_endpoint, tokens.
    - 目录邮箱索引是普通查找索引：`verified`/`manual` 允许同一规范化邮箱存在多个目录行，直到验证合并或人工合并收敛。
    - 自助验证邮箱时，服务端标记 `email_verified_at`；在 `verified` 策略下把该账号的私有占位身份安全合并到该邮箱已有的目录行（只移动成员关系，不丢失成员，不留下空壳），并写入 `platform.identity.email.confirmed` 审计。共享身份不整体搬运：只重指向当前账号。
    - 修改邮箱会清空 `email_verified_at`。`verified` 策略下未重新验证前不会移动目录主邮箱；`all` 策略保持原有“仅当无其他身份占用且所有活跃成员一致时移动”的规则；`manual` 不自动移动。
-2. **这是治理链接，不是凭证统一**
-   - 邮箱自动关联只建立目录成员关系，**不会**合并口令、MFA、会话、角色或租户账号状态；每个租户账号仍是独立登录主体。
-   - 邮箱相同只是平台治理层的关联依据，不是自然人证明。共享邮箱、邮箱回收、改名或历史脏数据都可能造成错链。
+2. **治理链接与共享凭据**
+   - 邮箱自动关联建立目录成员关系。关联一旦成立，所有关联账号的密码登录、密码历史、TOTP、WebAuthn、恢复码与锁定状态都以该身份的凭据主账号为准；会话仍属于本次登录的目标租户账号。
+   - 邮箱相同只是平台治理层的关联依据，不是自然人证明。共享邮箱、邮箱回收、改名或历史脏数据都可能造成错链；错链意味着错误的账号被纳入共享凭据，因此关联属于高权限治理操作。
    - 自动关联**不构成授权**：应用不能因为两个账号 `platform_id` 相同就授予跨租户数据访问。
 3. **纠错与重复身份治理**
    - 错链：通过 `DELETE /platform/v1/identities/{identityID}/memberships/{tenantID}/{userID}` 解除目录关联，再挂到正确身份；解除关联不触碰租户账号。
@@ -463,13 +487,17 @@ const userInfo = await fetchUserInfo(fetch, discovery.userinfo_endpoint, tokens.
 
 - 本契约没有“取消合并”“删除平台身份”“批量合并”端点；合并是单向墓碑。
 - 没有按租户过滤身份列表的查询参数；该 API 面向平台治理，不是租户目录 API。
-- 关联账号切换只复用已经认证的会话；它不会合并口令、MFA 因子、角色或租户账号状态，也不会绕过目标租户的 MFA 策略。
+- 关联账号切换只复用已经认证的会话；它不会改变共享凭据、角色或租户账号状态，也不会绕过目标租户的 MFA 策略。
+- 共享凭据以凭据主账号为唯一来源。非主账号上历史上存在的口令哈希、TOTP、WebAuthn 或恢复码不会迁移、合并或删除，但在关联期间**不再用于认证**；解除关联后该账号恢复使用自己的凭据状态。
+- 同租户内同一身份关联多个账号时，WebAuthn discoverable 登录会为一次断言选择最早关联的 active 账号作为目标会话；控制台切换要求显式目标账号。
 - 同一 `platform_id` 在同一租户关联多个账号时，OIDC 链接感知 SSO 只能按用户名/用户 ID 确定性选择其中一个；控制台切换则要求明确的目标账号。
 - 成员关系集合不分页；若未来出现超大成员集合，需要新增分页契约而不是静默截断。
-- 平台状态不级联到租户账号状态、凭证或 MFA；但 `suspended` 会撤销关联账号的会话与 refresh token，并让现有访问令牌在服务端校验中失效。
+- 平台状态不级联到租户账号状态或共享凭据；但 `suspended` 会撤销关联账号的会话与 refresh token，并让现有访问令牌在服务端校验中失效。
+- 停用/归档凭据主账号会自动迁移到最早的 active 关联账号；若没有 active 关联账号，认证显式失败。停用普通关联账号不会停用共享凭据，也不会影响其他关联账号。
 - 邮箱自动关联受 `ATRIUM_PLATFORM_EMAIL_LINK_POLICY` 控制；非 `all` 策略会产生同邮箱的多个目录行，需要验证合并或人工合并收敛，不要假设邮箱在目录中始终唯一。
 - 自动关联只依据规范化邮箱与验证状态，且只覆盖未归档账号；没有手机号、员工号、证件等匹配。共享/回收邮箱、账号归档或邮箱变更都可能造成错链或身份拆分，必须通过解除 membership 或 merge 人工纠正。
-- 邮箱自动关联是目录治理行为，不是凭证、MFA、会话或授权的统一；不要把 `platform_id` 或相同邮箱当作跨租户访问许可。
+- 邮箱自动关联是目录治理行为，但关联后确实会统一凭据；因此必须把关联、合并与解除关联视为特权操作，不能把 `platform_id` 或相同邮箱当作跨租户访问许可。
+- 身份级 MFA 策略不存在：是否需要 MFA 仍按目标租户与目标账号角色计算，只是因子材料来自共享主账号。
 - 没有 SCIM 或批量导入接口。
 - `primary_email`/`display_name` 的更新与来源优先级尚未在本契约中定义；不要在实现前假设它们会跟随某个租户账号自动同步。
 - Go 服务端实现、迁移、审计与端到端测试已在本仓库交付；OIDC 发现文档的 `platform_id` 与 policy 已接入，变更时仍需同步契约、OpenAPI、SDK 与测试。
@@ -484,5 +512,6 @@ const userInfo = await fetchUserInfo(fetch, discovery.userinfo_endpoint, tokens.
 - [x] 控制台账号切换与 OIDC 链接感知 SSO 只在 active 平台身份、active 目标账号/租户、满足目标 MFA 策略时复用已认证会话，并分别审计 `session.tenant_switched` / `session.tenant_sso`。
 - [x] 新账号按 `ATRIUM_PLATFORM_EMAIL_LINK_POLICY` 关联，`link_source` 为 `email`/`unverified`/`manual`。
 - [x] 暂停在同一事务内撤销会话与 refresh token，现有 access token 在自省与用户信息接口失效，激活不恢复会话。
-- [x] 审计记录覆盖 add/remove/status/merge。
+- [x] 审计记录覆盖 add/remove/status/merge；登录、密码修改与重置审计同时记录目标账号与 `credential_user_id`。
+- [x] 每个平台身份有唯一凭据主账号；关联账号共享口令、MFA、恢复码与锁定状态，角色、账号状态与会话仍按租户隔离。
 - [x] TypeScript SDK 的响应类型与最终实现一致；变更时先更新契约再改 SDK。

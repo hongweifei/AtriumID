@@ -186,6 +186,156 @@ func (s *Store) PlatformIdentityForAccount(ctx context.Context, userID uuid.UUID
 		  WHERE m.user_id = $1`, userID))
 }
 
+// ErrPlatformCredentialUserInvalid reports a credential owner that is not an active
+// account linked to the same platform identity. Tenant isolation is part of the contract:
+// an account from another person can never become this identity's credential owner.
+var ErrPlatformCredentialUserInvalid = errors.New("store: credential owner must be an active linked account")
+
+// credentialUserColumns is userColumns qualified for joins against the directory tables;
+// the joined tables also carry id and tenant_id, so unqualified names are ambiguous.
+const credentialUserColumns = `user_row.id, user_row.tenant_id, user_row.username, user_row.email,
+	user_row.display_name, user_row.locale, user_row.status, user_row.password_hash,
+	user_row.password_updated_at, user_row.failed_attempts, user_row.locked_until,
+	user_row.created_at, user_row.updated_at, user_row.disabled_at, user_row.archived_at,
+	user_row.purge_after, user_row.email_verified_at`
+
+// PlatformCredentialUser resolves the account that owns the shared password and MFA
+// credential for a platform identity. It returns ErrNotFound when no owner is recorded or
+// the recorded owner is no longer linked to this identity.
+func (s *Store) PlatformCredentialUser(ctx context.Context, identityID uuid.UUID) (*User, error) {
+	return scanUser(s.q().QueryRow(ctx,
+		`SELECT `+credentialUserColumns+`
+		   FROM app_user user_row
+		   JOIN platform_identity identity ON identity.credential_user_id = user_row.id
+		   JOIN platform_identity_member member
+		     ON member.platform_identity_id = identity.id AND member.user_id = user_row.id
+		  WHERE identity.id = $1`, identityID))
+}
+
+// oldestActivePlatformCredentialUser resolves the deterministic fallback owner: the oldest
+// active linked account by membership age, then account identifier.
+func (s *Store) oldestActivePlatformCredentialUser(ctx context.Context, identityID uuid.UUID) (*User, error) {
+	return scanUser(s.q().QueryRow(ctx,
+		`SELECT `+credentialUserColumns+`
+		   FROM platform_identity_member member
+		   JOIN app_user user_row ON user_row.id = member.user_id
+		  WHERE member.platform_identity_id = $1 AND user_row.status = 'active'
+		  ORDER BY member.linked_at, member.user_id
+		  LIMIT 1`, identityID))
+}
+
+// EnsurePlatformCredentialUser returns the credential owner, choosing the oldest active
+// linked account when none is recorded or when the recorded owner is no longer active.
+// An identity whose linked accounts are all inactive keeps its recorded owner so callers
+// can report the disabled state; an identity with no eligible account returns ErrNotFound.
+func (s *Store) EnsurePlatformCredentialUser(ctx context.Context, identityID uuid.UUID) (*User, error) {
+	owner, err := s.PlatformCredentialUser(ctx, identityID)
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		return nil, err
+	}
+	if owner != nil && owner.Status == "active" {
+		return owner, nil
+	}
+	candidate, candidateErr := s.oldestActivePlatformCredentialUser(ctx, identityID)
+	if candidateErr != nil {
+		if errors.Is(candidateErr, ErrNotFound) {
+			if owner != nil {
+				return owner, nil
+			}
+			return nil, ErrNotFound
+		}
+		return nil, candidateErr
+	}
+	if owner != nil && owner.ID == candidate.ID {
+		return owner, nil
+	}
+	if _, err := s.q().Exec(ctx,
+		`UPDATE platform_identity SET credential_user_id = $2, updated_at = now()
+		  WHERE id = $1`, identityID, candidate.ID); err != nil {
+		return nil, fmt.Errorf("store: set credential owner: %w", err)
+	}
+	return candidate, nil
+}
+
+// SetPlatformCredentialUser replaces the credential owner after validating that the target
+// account exists, is active and is linked to this platform identity.
+func (s *Store) SetPlatformCredentialUser(ctx context.Context, identityID, userID uuid.UUID) error {
+	identity, err := s.PlatformIdentityByID(ctx, identityID)
+	if err != nil {
+		return err
+	}
+	if identity.Status == "merged" {
+		return ErrPlatformIdentityMerged
+	}
+	var linked bool
+	if err := s.q().QueryRow(ctx,
+		`SELECT EXISTS (
+		   SELECT 1 FROM platform_identity_member member
+		     JOIN app_user user_row ON user_row.id = member.user_id
+		    WHERE member.platform_identity_id = $1 AND member.user_id = $2
+		      AND user_row.status = 'active')`, identityID, userID).Scan(&linked); err != nil {
+		return fmt.Errorf("store: validate credential owner: %w", err)
+	}
+	if !linked {
+		return ErrPlatformCredentialUserInvalid
+	}
+	tag, err := s.q().Exec(ctx,
+		`UPDATE platform_identity SET credential_user_id = $2, updated_at = now() WHERE id = $1`,
+		identityID, userID)
+	if err != nil {
+		return fmt.Errorf("store: set credential owner: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// LinkedUserIDs lists every tenant account linked to a platform identity in stable order.
+// It is used for cross-tenant revocation and cleanup; the rows carry no credentials.
+func (s *Store) LinkedUserIDs(ctx context.Context, identityID uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := s.q().Query(ctx,
+		`SELECT user_id FROM platform_identity_member
+		  WHERE platform_identity_id = $1 ORDER BY user_id`, identityID)
+	if err != nil {
+		return nil, fmt.Errorf("store: list linked accounts: %w", err)
+	}
+	defer rows.Close()
+	var out []uuid.UUID
+	for rows.Next() {
+		var userID uuid.UUID
+		if err := rows.Scan(&userID); err != nil {
+			return nil, err
+		}
+		out = append(out, userID)
+	}
+	return out, rows.Err()
+}
+
+// reassignPlatformCredentialUser moves ownership to the oldest active linked account, or
+// clears it when no active account remains. Callers invoke it only after the current owner
+// was disabled or unlinked, so it never steals ownership from a healthy owner.
+func (s *Store) reassignPlatformCredentialUser(ctx context.Context, identityID uuid.UUID) error {
+	candidate, err := s.oldestActivePlatformCredentialUser(ctx, identityID)
+	if err != nil {
+		if !errors.Is(err, ErrNotFound) {
+			return err
+		}
+		if _, err := s.q().Exec(ctx,
+			`UPDATE platform_identity SET credential_user_id = NULL, updated_at = now() WHERE id = $1`,
+			identityID); err != nil {
+			return fmt.Errorf("store: clear credential owner: %w", err)
+		}
+		return nil
+	}
+	if _, err := s.q().Exec(ctx,
+		`UPDATE platform_identity SET credential_user_id = $2, updated_at = now() WHERE id = $1`,
+		identityID, candidate.ID); err != nil {
+		return fmt.Errorf("store: reassign credential owner: %w", err)
+	}
+	return nil
+}
+
 const platformIdentityMemberColumns = `m.platform_identity_id, m.tenant_id, t.slug, t.name,
 	m.user_id, u.username, u.email, u.status, m.link_source, m.linked_at`
 
@@ -587,6 +737,9 @@ func (s *Store) linkNewPlatformIdentityMember(ctx context.Context, identityID, t
 		identityID, tenantID, userID, source, at); err != nil {
 		return fmt.Errorf("store: ensure platform identity member: %w", err)
 	}
+	if _, err := s.EnsurePlatformCredentialUser(ctx, identityID); err != nil && !errors.Is(err, ErrNotFound) {
+		return err
+	}
 	return nil
 }
 
@@ -604,19 +757,21 @@ func (s *Store) LinkPlatformIdentityMember(ctx context.Context, identityID, tena
 	if err != nil {
 		return false, fmt.Errorf("store: link platform identity member: %w", err)
 	}
-	if tag.RowsAffected() == 1 {
-		return true, nil
+	if tag.RowsAffected() == 0 {
+		var current uuid.UUID
+		if err := s.q().QueryRow(ctx,
+			`SELECT platform_identity_id FROM platform_identity_member WHERE tenant_id = $1 AND user_id = $2`,
+			tenantID, userID).Scan(&current); err != nil {
+			return false, notFound(err)
+		}
+		if current != identityID {
+			return false, ErrPlatformIdentityMembershipConflict
+		}
 	}
-	var current uuid.UUID
-	if err := s.q().QueryRow(ctx,
-		`SELECT platform_identity_id FROM platform_identity_member WHERE tenant_id = $1 AND user_id = $2`,
-		tenantID, userID).Scan(&current); err != nil {
-		return false, notFound(err)
+	if _, err := s.EnsurePlatformCredentialUser(ctx, identityID); err != nil && !errors.Is(err, ErrNotFound) {
+		return tag.RowsAffected() == 1, err
 	}
-	if current != identityID {
-		return false, ErrPlatformIdentityMembershipConflict
-	}
-	return false, nil
+	return tag.RowsAffected() == 1, nil
 }
 
 // UnlinkPlatformIdentityMember removes one membership and reports whether it existed.
@@ -628,7 +783,22 @@ func (s *Store) UnlinkPlatformIdentityMember(ctx context.Context, identityID, te
 	if err != nil {
 		return false, fmt.Errorf("store: unlink platform identity member: %w", err)
 	}
-	return tag.RowsAffected() == 1, nil
+	removed := tag.RowsAffected() == 1
+	if !removed {
+		return false, nil
+	}
+	var credentialOwner *uuid.UUID
+	if err := s.q().QueryRow(ctx,
+		`SELECT credential_user_id FROM platform_identity WHERE id = $1`, identityID).
+		Scan(&credentialOwner); err != nil {
+		return true, notFound(err)
+	}
+	if credentialOwner != nil && *credentialOwner == userID {
+		if err := s.reassignPlatformCredentialUser(ctx, identityID); err != nil {
+			return true, err
+		}
+	}
+	return true, nil
 }
 
 // SetPlatformIdentityStatus transitions a live directory row. Merged rows are immutable.
@@ -705,6 +875,9 @@ func (s *Store) MergePlatformIdentities(ctx context.Context, sourceID, targetID 
 	result.MovedMembers = int(tag.RowsAffected())
 	result.Conflicts = sourceMembers - result.MovedMembers
 	result.CanonicalEmail = target.PrimaryEmail
+	if _, err := s.EnsurePlatformCredentialUser(ctx, targetID); err != nil && !errors.Is(err, ErrNotFound) {
+		return result, err
+	}
 	displayName := target.DisplayName
 	if displayName == "" {
 		displayName = source.DisplayName
@@ -1020,6 +1193,52 @@ func (s *Store) relinkPlatformIdentityMember(ctx context.Context, fromID, toID, 
 		return err
 	}
 	return nil
+}
+
+// RevokePlatformCredentialSessions revokes the live sessions and refresh tokens of every
+// account linked to a platform identity except the kept session. One credential controls
+// all linked accounts, so a password change or reset must cut every other session across
+// tenants. It returns the revoked sessions so callers can publish per-session events.
+func (s *Store) RevokePlatformCredentialSessions(ctx context.Context, identityID, keep uuid.UUID, reason string, at time.Time) ([]Session, error) {
+	rows, err := s.q().Query(ctx,
+		`UPDATE auth_session session SET revoked_at = $3, revoke_reason = $4
+		   FROM platform_identity_member member
+		  WHERE member.platform_identity_id = $1
+		    AND session.tenant_id = member.tenant_id AND session.user_id = member.user_id
+		    AND session.id <> $2 AND session.revoked_at IS NULL
+		  RETURNING session.id, session.tenant_id, session.user_id, session.client_id,
+		            session.auth_time, session.amr, session.acr, session.source_ip,
+		            session.user_agent, session.created_at, session.last_seen_at,
+		            session.idle_expires_at, session.absolute_expires_at,
+		            session.revoked_at, session.revoke_reason`, identityID, keep, at, reason)
+	if err != nil {
+		return nil, fmt.Errorf("store: revoke credential sessions: %w", err)
+	}
+	defer rows.Close()
+	var out []Session
+	for rows.Next() {
+		var session Session
+		if err := rows.Scan(&session.ID, &session.TenantID, &session.UserID, &session.ClientID,
+			&session.AuthTime, &session.AMR, &session.ACR, &session.SourceIP,
+			&session.UserAgent, &session.CreatedAt, &session.LastSeenAt,
+			&session.IdleExpiresAt, &session.AbsoluteExpiresAt,
+			&session.RevokedAt, &session.RevokeReason); err != nil {
+			return nil, err
+		}
+		out = append(out, session)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if _, err := s.q().Exec(ctx,
+		`UPDATE refresh_token token SET revoked_at = $3, revoked_reason = $4
+		   FROM platform_identity_member member
+		  WHERE member.platform_identity_id = $1
+		    AND token.tenant_id = member.tenant_id AND token.user_id = member.user_id
+		    AND token.session_id <> $2 AND token.revoked_at IS NULL`, identityID, keep, at, reason); err != nil {
+		return nil, fmt.Errorf("store: revoke credential refresh tokens: %w", err)
+	}
+	return out, nil
 }
 
 // PlatformIdentityRevocation reports what suspending a directory row cut off.

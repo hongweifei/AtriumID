@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/atrium-platform/atrium/internal/domain/events"
 	"github.com/atrium-platform/atrium/internal/identity/auth"
 	"github.com/atrium-platform/atrium/internal/identity/store"
@@ -304,16 +306,21 @@ func (s *Server) resetSubmit(w http.ResponseWriter, r *http.Request) {
 		platform.InternalError(w, r, s.log, err)
 		return
 	}
+	owner, identity, err := s.credentialOwnerFor(r.Context(), user)
+	if err != nil {
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
 	password := r.PostFormValue("password")
-	history, err := s.st.PasswordHistory(r.Context(), user.ID, s.cfg.Password.ReuseDepth+1)
+	history, err := s.st.PasswordHistory(r.Context(), owner.ID, s.cfg.Password.ReuseDepth+1)
 	if err != nil {
 		platform.InternalError(w, r, s.log, err)
 		return
 	}
 	policy := s.passwordPolicy()
 	if err := policy.Validate(r.Context(), auth.PasswordChange{
-		New: password, Attributes: passwordAttributes(user), History: history,
-		ChangedAt: user.PasswordUpdatedAt, Now: s.now().UTC(), Breach: s.breach,
+		New: password, Attributes: passwordAttributes(owner), History: history,
+		ChangedAt: owner.PasswordUpdatedAt, Now: s.now().UTC(), Breach: s.breach,
 	}); err != nil {
 		s.renderAccountPage(w, r, http.StatusBadRequest, "reset", accountPageData{Title: "设置新密码", Token: token, Error: i18n.FromContext(r.Context()).Tf("口令不满足策略：%s", err), CSRF: s.publicCSRF(w)})
 		return
@@ -328,18 +335,30 @@ func (s *Server) resetSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	err = s.st.InTx(r.Context(), func(tx *store.Store) error {
-		if err := tx.RecordPasswordChange(r.Context(), user.ID, hash, now, s.cfg.Password.ReuseDepth); err != nil {
+		if err := tx.RecordPasswordChange(r.Context(), owner.ID, hash, now, s.cfg.Password.ReuseDepth); err != nil {
 			return err
 		}
-		if _, err := tx.RevokeUserSessions(r.Context(), user.TenantID, user.ID, "password_reset", now); err != nil {
-			return err
-		}
-		if err := tx.RevokeRefreshByUser(r.Context(), user.TenantID, user.ID, "password_reset", now); err != nil {
-			return err
+		revokedSessions := 0
+		if identity != nil {
+			revoked, err := s.revokeCredentialSessions(r.Context(), tx, identity, uuid.Nil, "password_reset")
+			if err != nil {
+				return err
+			}
+			revokedSessions = len(revoked)
+		} else {
+			revoked, err := tx.RevokeUserSessions(r.Context(), user.TenantID, user.ID, "password_reset", now)
+			if err != nil {
+				return err
+			}
+			revokedSessions = len(revoked)
+			if err := tx.RevokeRefreshByUser(r.Context(), user.TenantID, user.ID, "password_reset", now); err != nil {
+				return err
+			}
 		}
 		return s.appendAudit(r.Context(), tx, r, auditInput{
 			TenantID: &user.TenantID, ActorType: "anonymous", ActorID: user.Username,
 			Action: "identity.password.reset", TargetType: "user", TargetID: user.ID.String(), Outcome: "success",
+			Detail: loginCredentialDetail(credentialUserID(identity, owner), map[string]any{"revoked_sessions": revokedSessions}),
 		})
 	})
 	if err != nil {
