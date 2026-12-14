@@ -90,7 +90,7 @@ erDiagram
 | `username` | string | 租户内用户名。 |
 | `email` | string | 租户账号邮箱。 |
 | `user_status` | string | 租户账号状态（例如 `active`、`disabled`、`archived`），与平台状态独立。 |
-| `link_source` | string \| null | 关联来源，例如 `backfill`（迁移回填）、`email`（新建账号按邮箱）、`manual`（管理员显式建立）；客户端应按不透明字符串处理。 |
+| `link_source` | string \| null | 关联来源，例如 `email`（新建账号按邮箱）、`manual`（管理员显式建立）；客户端应按不透明字符串处理。 |
 | `linked_at` | RFC 3339 | 关联建立时间。 |
 
 字段名与 JSON 一致，均为 snake_case。ID 按不透明字符串处理，不要解析 UUID 版本或从 ID 推断租户。
@@ -183,7 +183,7 @@ curl -sS "$BASE/platform/v1/identities/$IDENTITY_ID/memberships" \
       "username": "alice",
       "email": "alice@acme.example",
       "user_status": "active",
-      "link_source": "backfill",
+      "link_source": "email",
       "linked_at": "2026-01-06T10:00:00Z"
     }
   ]
@@ -206,7 +206,7 @@ curl -sS -X POST "$BASE/platform/v1/identities/$IDENTITY_ID/memberships" \
 ```
 
 - 账号必须已存在于指定租户；否则 `404 not_found`。
-- `link_source` 可省略；服务端可记录默认来源。迁移回填使用 `backfill`，新账号按邮箱自动关联使用 `email`。
+- `link_source` 可省略；服务端可记录默认来源。新账号按邮箱自动关联使用 `email`。
 - **新关联**返回 `201` 与创建的完整 membership。
 - **同一身份重复关联同一账号**返回 `200` 与已存在的完整 membership；请求幂等，不产生重复行。
 - 账号已关联到**另一个**平台身份时返回 `409 membership_exists`。需要先 `DELETE` 原关联，或按治理流程合并两个身份，不能静默改绑。
@@ -384,7 +384,7 @@ const userInfo = await fetchUserInfo(fetch, discovery.userinfo_endpoint, tokens.
 - 应用收到 `platform_id` 后仍以 `sub` + `tenant_id` 做租户内授权。
 - 不要把邮箱当作应用侧身份主键；邮箱可变、可重复。应用跨租户关联应使用服务端返回的 `platform_id`，而不是自行按邮箱匹配。目录的邮箱自动关联是服务端治理行为，可能被人工纠正。
 
-旧 token 可能没有 `platform_id`（平台身份回填前签发）。应用应刷新 token 或重新认证后再做跨租户关联；不要用邮箱回退猜测。服务端校验不依赖该声明：自省与会话接口按 `tenant_id` + `sub` 解析当前目录行，因此目录暂停后旧访问令牌同样失效。
+旧 token 可能没有 `platform_id`。应用应刷新 token 或重新认证后再做跨租户关联；不要用邮箱回退猜测。服务端校验不依赖该声明：自省与会话接口按 `tenant_id` + `sub` 解析当前目录行，因此目录暂停后旧访问令牌同样失效。
 
 ### 4.4 租户选择
 
@@ -414,35 +414,30 @@ const userInfo = await fetchUserInfo(fetch, discovery.userinfo_endpoint, tokens.
 - 平台 API 不应开放给浏览器跨域调用；CORS 与网络策略应限制在可信服务端。
 - 传输必须 TLS；不要记录 `Authorization`、access/refresh token、授权码或 PKCE verifier。
 
-## 7. 迁移与回填
+## 7. 迁移与邮箱关联
 
-平台当前按以下语义回填并维护成员关系；具体迁移脚本与 Go 实现仍以核心平台身份工作为准。
+平台按以下语义维护成员关系；具体迁移脚本与 Go 实现仍以核心平台身份工作为准。
 
-1. **迁移回填**
-   - 只自动处理**未归档**（non-archived）的租户账号；归档账号不参与邮箱自动关联。
-   - 对账号邮箱做规范化，并按规范化邮箱建立身份：回填阶段**一个规范化邮箱对应一个平台身份**。迁移 0021 之后新账号按策略可能产生同邮箱的多行，见下一节。
-   - 同一规范化邮箱下已存在的租户账号，跨租户挂到同一个平台身份；`link_source` 记录为 `backfill`。
-   - 回填必须可重复执行；`(tenant_id, user_id)` 唯一约束和邮箱身份复用保证幂等，不产生重复 membership。
-2. **新账号与邮箱关联策略**
+1. **新账号与邮箱关联策略**
    - `ATRIUM_PLATFORM_EMAIL_LINK_POLICY=all`：未归档的新账号始终按规范化邮箱复用或创建目录行，`link_source=email`。
    - `ATRIUM_PLATFORM_EMAIL_LINK_POLICY=verified`（默认）：仅当账号邮箱已验证（`app_user.email_verified_at` 非空）时按邮箱复用；未验证账号获得独立的占位目录行（`link_source=unverified`），仍可签发令牌，不会被留成“无身份”账号。
    - `ATRIUM_PLATFORM_EMAIL_LINK_POLICY=manual`：完全不做邮箱自动关联，每个账号获得独立目录行（`link_source=manual`），由运营人员显式关联或合并。
-   - 目录邮箱索引已从唯一索引改为普通查找索引：`verified`/`manual` 允许同一规范化邮箱存在多个目录行，直到验证合并或人工合并收敛。
+   - 目录邮箱索引是普通查找索引：`verified`/`manual` 允许同一规范化邮箱存在多个目录行，直到验证合并或人工合并收敛。
    - 自助验证邮箱时，服务端标记 `email_verified_at`；在 `verified` 策略下把该账号的私有占位身份安全合并到该邮箱已有的目录行（只移动成员关系，不丢失成员，不留下空壳），并写入 `platform.identity.email.confirmed` 审计。共享身份不整体搬运：只重指向当前账号。
    - 修改邮箱会清空 `email_verified_at`。`verified` 策略下未重新验证前不会移动目录主邮箱；`all` 策略保持原有“仅当无其他身份占用且所有活跃成员一致时移动”的规则；`manual` 不自动移动。
-3. **这是治理链接，不是凭证统一**
+2. **这是治理链接，不是凭证统一**
    - 邮箱自动关联只建立目录成员关系，**不会**合并口令、MFA、会话、角色或租户账号状态；每个租户账号仍是独立登录主体。
    - 邮箱相同只是平台治理层的关联依据，不是自然人证明。共享邮箱、邮箱回收、改名或历史脏数据都可能造成错链。
    - 自动关联**不构成授权**：应用不能因为两个账号 `platform_id` 相同就授予跨租户数据访问。
-4. **纠错与重复身份治理**
+3. **纠错与重复身份治理**
    - 错链：通过 `DELETE /platform/v1/identities/{identityID}/memberships/{tenantID}/{userID}` 解除目录关联，再挂到正确身份；解除关联不触碰租户账号。
    - 同一人因不同邮箱被拆成多个身份：由运营人员审核后执行 merge；来源变墓碑，membership 重指向目标。合并不可通过本契约撤销。
    - 账号已关联到其他身份时，新增关联返回 `409 membership_exists`；必须先解除原关联或按治理流程合并，不能静默改绑。
-5. **Claim 上线**
-   - 回填完成后新签发的 ID token / userinfo 包含 `platform_id`。
+4. **Claim 上线**
+   - 新签发的 ID token / userinfo 包含 `platform_id`。
    - 已签发的 access/ID token 不会追溯修改；应用刷新或重新认证后获得新 claim。
    - 不要把缺少 `platform_id` 的旧 token 判为失效，除非应用明确要求；需要跨租户关联时再触发刷新。
-6. **回滚**
+5. **回滚**
    - 停止写入平台身份字段，保留表与 membership 以便再次启用。
    - 关闭 `platform_id` 签发需与依赖方协调；已消费的关联数据不能假设自动消失。
    - 任何回滚都不应删除租户账号或凭证。
@@ -473,7 +468,7 @@ const userInfo = await fetchUserInfo(fetch, discovery.userinfo_endpoint, tokens.
 - [x] `sub` 仍为租户用户 ID；授权判断仍使用租户范围 roles/permissions。
 - [x] 平台权限 `platform.identity.read` / `platform.identity.manage` 与租户管理员路径隔离。
 - [x] merge 的 membership 重指向、墓碑、幂等与并发错误符合本契约。
-- [x] 回填按规范化邮箱建立 `backfill` 关联；新账号按 `ATRIUM_PLATFORM_EMAIL_LINK_POLICY` 关联，`link_source` 为 `email`/`unverified`/`manual`。
+- [x] 新账号按 `ATRIUM_PLATFORM_EMAIL_LINK_POLICY` 关联，`link_source` 为 `email`/`unverified`/`manual`。
 - [x] 暂停在同一事务内撤销会话与 refresh token，现有 access token 在自省与用户信息接口失效，激活不恢复会话。
 - [x] 审计记录覆盖 add/remove/status/merge。
 - [x] TypeScript SDK 的响应类型与最终实现一致；变更时先更新契约再改 SDK。

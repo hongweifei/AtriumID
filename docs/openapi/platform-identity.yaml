@@ -168,7 +168,7 @@ paths:
                         username: alice
                         email: alice@acme.example
                         user_status: active
-                        link_source: backfill
+                        link_source: email
                         linked_at: '2026-01-06T10:00:00Z'
                       - tenant_id: 77777777-7777-4777-8777-777777777777
                         tenant_slug: gammalab
@@ -216,7 +216,7 @@ paths:
                   tenant_id: 22222222-2222-4222-8222-222222222222
                   user_id: 33333333-3333-4333-8333-333333333333
                   link_source: manual
-              backfill:
+              defaultSource:
                 summary: Link without an explicit source
                 value:
                   tenant_id: 77777777-7777-4777-8777-777777777777
@@ -589,7 +589,7 @@ components:
         link_source:
           type: [string, 'null']
           description: |
-            Origin of the link, for example `backfill`, `manual`, or `oidc`.
+            Origin of the link, for example `email`, `manual`, or `oidc`.
             Free-form so future link producers do not break clients.
         linked_at:
           type: string

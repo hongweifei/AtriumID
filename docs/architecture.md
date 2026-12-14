@@ -203,7 +203,7 @@ ID 令牌与 `/userinfo` 在标准 OpenID Connect 声明之外，按 `ATRIUM_AUT
 
 ## 平台身份目录
 
-`platform_identity` 是跨租户的持久人员目录，`platform_identity_member` 把一个 `(tenant_id, user_id)` 账号关联到该目录。邮箱以 `lower(btrim(email))` 归一化。迁移 0021 起活跃行（`status <> 'merged'`）的归一化邮箱**不再唯一**：`verified`（默认）与 `manual` 策略下未验证或未关联的账号各有占位目录行，同一邮箱可以对应多行，直到验证合并或人工合并收敛；普通查找索引仍保证按邮箱查询高效。迁移 0020 按邮箱为已有非归档账号回填目录行，ID 由 `md5(归一化邮箱)` 稳定派生，因此重复部署得到相同标识；归档账号与 `archived-*` 占位邮箱不会自动关联。
+`platform_identity` 是跨租户的持久人员目录，`platform_identity_member` 把一个 `(tenant_id, user_id)` 账号关联到该目录。邮箱以 `lower(btrim(email))` 归一化。活跃行（`status <> 'merged'`）的归一化邮箱**不唯一**：`verified`（默认）与 `manual` 策略下未验证或未关联的账号各有占位目录行，同一邮箱可以对应多行，直到验证合并或人工合并收敛；普通查找索引仍保证按邮箱查询高效。
 
 所有创建账号的路径（平台与租户管理、自助注册、bootstrap、JML、外部身份）都在创建事务内建立目录关联，行为由 `ATRIUM_PLATFORM_EMAIL_LINK_POLICY` 决定：`all` 始终按邮箱复用或创建；`verified`（默认）仅在 `app_user.email_verified_at` 非空时按邮箱复用，否则创建 `unverified` 占位行；`manual` 始终创建独立行。任何路径都不会留下无目录身份的可用账号。自助验证邮箱会标记 `email_verified_at`，并在 `verified` 策略下把私有占位行安全合并到该邮箱的既有目录行，共享行只重指向当前账号；`platform.identity.email.confirmed` 记录审计。修改邮箱会清空验证时间：`all` 仍按“无其他占用且活跃成员一致”推进规范邮箱，`verified` 需重新验证，`manual` 不自动推进。归档账号只保留成员关系，不删除目录行。租户迁移通过 `app_user.tenant_id` 触发器同步成员关系的 `tenant_id`。
 

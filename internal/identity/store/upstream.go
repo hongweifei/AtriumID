@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -47,61 +46,4 @@ func (s *Store) LinkUpstreamIdentity(ctx context.Context, identity *UpstreamIden
 		return fmt.Errorf("store: link upstream identity: %w", err)
 	}
 	return nil
-}
-
-// UpstreamIdentityOrphan is an external binding that cannot be mapped to a tenant.
-type UpstreamIdentityOrphan struct {
-	Provider string
-	Subject  string
-	UserID   uuid.UUID
-}
-
-// UpstreamIdentityPreflight lists bindings whose user or tenant no longer exists.
-// Migration 0019 must not guess a tenant for these rows.
-func (s *Store) UpstreamIdentityPreflight(ctx context.Context) ([]UpstreamIdentityOrphan, error) {
-	return upstreamIdentityPreflight(ctx, s.q())
-}
-
-func upstreamIdentityPreflight(ctx context.Context, q DBTX) ([]UpstreamIdentityOrphan, error) {
-	var exists bool
-	if err := q.QueryRow(ctx, `SELECT to_regclass('public.upstream_identity') IS NOT NULL`).Scan(&exists); err != nil {
-		return nil, fmt.Errorf("store: upstream identity preflight: %w", err)
-	}
-	if !exists {
-		return nil, nil
-	}
-	rows, err := q.Query(ctx, `
-		SELECT identity.provider, identity.subject, identity.user_id
-		FROM upstream_identity AS identity
-		LEFT JOIN app_user AS user_row ON user_row.id = identity.user_id
-		LEFT JOIN app_tenant AS tenant ON tenant.id = user_row.tenant_id
-		WHERE user_row.id IS NULL OR tenant.id IS NULL
-		ORDER BY identity.provider, identity.subject, identity.user_id`)
-	if err != nil {
-		return nil, fmt.Errorf("store: upstream identity preflight: %w", err)
-	}
-	defer rows.Close()
-	var out []UpstreamIdentityOrphan
-	for rows.Next() {
-		var item UpstreamIdentityOrphan
-		if err := rows.Scan(&item.Provider, &item.Subject, &item.UserID); err != nil {
-			return nil, fmt.Errorf("store: upstream identity preflight: %w", err)
-		}
-		out = append(out, item)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("store: upstream identity preflight: %w", err)
-	}
-	return out, nil
-}
-
-// UpstreamIdentityOrphanError renders the exact blocked bindings and repair guidance.
-func UpstreamIdentityOrphanError(orphans []UpstreamIdentityOrphan) error {
-	var report strings.Builder
-	fmt.Fprintf(&report, "发现 %d 条 upstream_identity 记录无法映射到有效租户：\n", len(orphans))
-	for _, orphan := range orphans {
-		fmt.Fprintf(&report, "  provider=%s subject=%s user_id=%s\n", orphan.Provider, orphan.Subject, orphan.UserID)
-	}
-	report.WriteString("请先恢复 user_id 指向的账号/租户，或删除这些无效绑定，再重试；迁移 0019 不会擅自推测租户。")
-	return fmt.Errorf("%s", report.String())
 }
