@@ -22,3 +22,5 @@ deploy/backups-native/
 
 __pycache__/
 *.pyc
+
+/data/
