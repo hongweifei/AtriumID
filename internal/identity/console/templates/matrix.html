@@ -460,11 +460,11 @@
     <form method="post" action="/console/matrix/upstreams/save" data-dirty-guard>
       <input type="hidden" name="csrf" value="{{.CSRF}}">
       <div class="form-grid two">
-        <label class="field required"><span>{{T "提供方标识（26 位大写 ULID）"}}</span><input name="id" required maxlength="26" autocomplete="off"></label>
-        <label class="field required"><span>{{T "签发者（https）"}}</span><input name="issuer" type="url" required placeholder="https://id.example.com"></label>
+        <label class="field"><span>{{T "提供方标识（26 位大写 ULID）"}}</span><input name="id" maxlength="26" autocomplete="off"><small class="field-hint">{{T "留空自动生成"}}</small></label>
+        <label class="field required"><span>{{T "签发者（https）"}}</span><input name="issuer" type="url" required placeholder="https://id.example.com"><small class="field-hint">{{T "上游 OIDC 发现文档中的签发者地址。"}}</small></label>
         <label class="field required"><span>{{T "显示名称"}}</span><input name="human_name" required autocomplete="off"></label>
-        <label class="field required"><span>{{T "客户端 ID"}}</span><input name="client_id" required autocomplete="off"></label>
-        <label class="field required"><span>{{T "客户端密钥"}}</span><input name="client_secret" type="password" required autocomplete="new-password"></label>
+        <label class="field required"><span>{{T "客户端 ID"}}</span><input name="client_id" required autocomplete="off"><small class="field-hint">{{T "上游应用注册的客户端 ID。"}}</small></label>
+        <label class="field required"><span>{{T "客户端密钥"}}</span><input name="client_secret" type="password" required autocomplete="new-password"><small class="field-hint">{{T "上游应用注册的客户端密钥。"}}</small></label>
         <label class="field"><span>{{T "范围"}}</span><input name="scope" value="openid profile email offline_access" autocomplete="off"></label>
         <label class="field"><span>{{T "发现模式"}}</span><select name="discovery_mode"><option value="">{{T "默认"}}</option><option value="oidc">oidc</option><option value="insecure">insecure</option></select></label>
       </div>
@@ -480,10 +480,10 @@
       <input type="hidden" name="csrf" value="{{$.CSRF}}">
       <div class="form-grid two">
         <label class="field"><span>{{T "提供方标识"}}</span><input name="id" value="{{.ID}}" readonly></label>
-        <label class="field required"><span>{{T "签发者（https）"}}</span><input name="issuer" type="url" value="{{.Issuer}}" required></label>
+        <label class="field required"><span>{{T "签发者（https）"}}</span><input name="issuer" type="url" value="{{.Issuer}}" required><small class="field-hint">{{T "上游 OIDC 发现文档中的签发者地址。"}}</small></label>
         <label class="field required"><span>{{T "显示名称"}}</span><input name="human_name" value="{{.HumanName}}" required></label>
-        <label class="field required"><span>{{T "客户端 ID"}}</span><input name="client_id" value="{{.ClientID}}" required></label>
-        <label class="field"><span>{{T "客户端密钥（留空保留现有密钥）"}}</span><input name="client_secret" type="password" autocomplete="new-password"></label>
+        <label class="field required"><span>{{T "客户端 ID"}}</span><input name="client_id" value="{{.ClientID}}" required><small class="field-hint">{{T "上游应用注册的客户端 ID。"}}</small></label>
+        <label class="field"><span>{{T "客户端密钥（留空保留现有密钥）"}}</span><input name="client_secret" type="password" autocomplete="new-password"><small class="field-hint">{{T "上游应用注册的客户端密钥；留空表示保持当前值。"}}</small></label>
         <label class="field"><span>{{T "范围"}}</span><input name="scope" value="{{.Scope}}"></label>
         <label class="field"><span>{{T "发现模式"}}</span><select name="discovery_mode"><option value="" {{if not .DiscoveryMode}}selected{{end}}>{{T "默认"}}</option><option value="oidc" {{if eq .DiscoveryMode "oidc"}}selected{{end}}>oidc</option><option value="insecure" {{if eq .DiscoveryMode "insecure"}}selected{{end}}>insecure</option></select></label>
       </div>

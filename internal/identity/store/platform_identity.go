@@ -533,6 +533,40 @@ func (s *Store) ListPlatformIdentities(ctx context.Context, query, status string
 	return out, rows.Err()
 }
 
+// PlatformIdentityMergeTargets lists active identities that a source identity can merge
+// into, sorted by primary email. The source itself is excluded.
+func (s *Store) PlatformIdentityMergeTargets(ctx context.Context, excludeID uuid.UUID, limit int) ([]PlatformIdentity, error) {
+	limit = platformIdentityMergeTargetLimit(limit)
+	rows, err := s.q().Query(ctx,
+		`SELECT `+platformIdentityColumns+` FROM platform_identity
+		  WHERE status = 'active' AND id <> $1
+		  ORDER BY primary_email, id
+		  LIMIT $2`, excludeID, limit)
+	if err != nil {
+		return nil, fmt.Errorf("store: platform identity merge targets: %w", err)
+	}
+	defer rows.Close()
+	out := make([]PlatformIdentity, 0)
+	for rows.Next() {
+		identity, err := scanPlatformIdentity(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *identity)
+	}
+	return out, rows.Err()
+}
+
+func platformIdentityMergeTargetLimit(limit int) int {
+	if limit <= 0 {
+		return 200
+	}
+	if limit > 500 {
+		return 500
+	}
+	return limit
+}
+
 // ListPlatformIdentitiesBefore pages backwards from a directory identifier. The rows
 // immediately before the cursor are selected newest-first to keep the primary-key order,
 // then reversed so the page still renders ascending. The cursor is exclusive.

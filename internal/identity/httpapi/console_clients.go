@@ -139,8 +139,8 @@ func (s *Server) consoleUpdateClient(w http.ResponseWriter, r *http.Request) {
 	updated.Name = strings.TrimSpace(r.PostFormValue("name"))
 	updated.RedirectURIs = splitLines(r.PostFormValue("redirect_uris"))
 	updated.PostLogoutRedirectURIs = splitLines(r.PostFormValue("post_logout_redirect_uris"))
-	updated.GrantTypes = strings.Fields(r.PostFormValue("grant_types"))
-	updated.Scopes = strings.Fields(r.PostFormValue("scopes"))
+	updated.GrantTypes = formListValues(r, "grant_types")
+	updated.Scopes = formListValues(r, "scopes")
 	updated.BackchannelLogoutURI = strings.TrimSpace(r.PostFormValue("backchannel_logout_uri"))
 	updated.IsPublic = r.PostFormValue("public") == "true"
 	newSecret := ""

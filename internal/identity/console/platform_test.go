@@ -58,21 +58,22 @@ type platformPreflight struct {
 }
 
 type platformDetailPage struct {
-	Locale      string
-	Title       string
-	Active      string
-	CSRF        string
-	Notice      string
-	Error       string
-	Nav         []platformNavItem
-	NavGroups   []platformNavGroup
-	User        *store.User
-	Tenant      *store.Tenant
-	Identity    *store.PlatformIdentity
-	MergedInto  *store.PlatformIdentity
-	Memberships []store.PlatformIdentityMember
-	Tenants     []store.Tenant
-	Preflight   *platformPreflight
+	Locale       string
+	Title        string
+	Active       string
+	CSRF         string
+	Notice       string
+	Error        string
+	Nav          []platformNavItem
+	NavGroups    []platformNavGroup
+	User         *store.User
+	Tenant       *store.Tenant
+	Identity     *store.PlatformIdentity
+	MergedInto   *store.PlatformIdentity
+	Memberships  []store.PlatformIdentityMember
+	Tenants      []store.Tenant
+	Preflight    *platformPreflight
+	MergeTargets []store.PlatformIdentity
 }
 
 func (p platformDetailPage) LocaleCode() string           { return p.Locale }
@@ -154,6 +155,9 @@ func TestRenderPlatformIdentityDetail(t *testing.T) {
 			Target:        &store.PlatformIdentity{ID: targetID, PrimaryEmail: "target@example.test"},
 			SourceMembers: 3, Movable: 3, Conflicts: 0,
 		},
+		MergeTargets: []store.PlatformIdentity{{
+			ID: targetID, PrimaryEmail: "target@example.test", DisplayName: "Target", Status: "active",
+		}},
 	})
 	body := recorder.Body.String()
 	for _, want := range []string{

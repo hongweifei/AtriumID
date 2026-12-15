@@ -55,11 +55,12 @@ type consolePlatformMergePreviewData struct {
 
 type consolePlatformIdentityData struct {
 	consoleView
-	Identity    *store.PlatformIdentity
-	MergedInto  *store.PlatformIdentity
-	Memberships []store.PlatformIdentityMember
-	Tenants     []store.Tenant
-	Preflight   *consolePlatformMergePreviewData
+	Identity     *store.PlatformIdentity
+	MergedInto   *store.PlatformIdentity
+	Memberships  []store.PlatformIdentityMember
+	Tenants      []store.Tenant
+	Preflight    *consolePlatformMergePreviewData
+	MergeTargets []store.PlatformIdentity
 }
 
 // consolePlatformProblemf renders the console's message page with a localized error.
@@ -456,6 +457,14 @@ func (s *Server) consolePlatformIdentityPage(w http.ResponseWriter, r *http.Requ
 		}
 		mergedInto = target
 	}
+	var mergeTargets []store.PlatformIdentity
+	if state := consoleFrom(ctx); state != nil && state.Permissions.Has(platformIdentityManagePermission) {
+		mergeTargets, err = s.st.PlatformIdentityMergeTargets(ctx, identity.ID, 0)
+		if err != nil {
+			platform.InternalError(w, r, s.log, err)
+			return
+		}
+	}
 	view := s.newConsoleView(ctx, "平台身份", "platform")
 	view.Notice = i18n.FromContext(ctx).T(r.URL.Query().Get("notice"))
 	if message != "" {
@@ -464,6 +473,7 @@ func (s *Server) consolePlatformIdentityPage(w http.ResponseWriter, r *http.Requ
 	s.renderConsole(w, status, "console_platform_identity", consolePlatformIdentityData{
 		consoleView: view, Identity: identity, MergedInto: mergedInto,
 		Memberships: memberships, Tenants: tenants, Preflight: preflight,
+		MergeTargets: mergeTargets,
 	})
 }
 

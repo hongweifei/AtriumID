@@ -11,6 +11,7 @@ import (
 
 	"github.com/atrium-platform/atrium/internal/platform/envfile"
 	"github.com/atrium-platform/atrium/internal/platform/i18n"
+	"github.com/atrium-platform/atrium/internal/platform/id"
 )
 
 const defaultUpstreamScope = "openid profile email offline_access"
@@ -266,7 +267,11 @@ func (s *Server) consoleMatrixUpstreamSave(w http.ResponseWriter, r *http.Reques
 		s.renderMatrixMessage(w, r, http.StatusInternalServerError, "读取环境文件失败："+err.Error())
 		return
 	}
-	if submitted := strings.TrimSpace(r.PostFormValue("id")); submitted != "" && submitted == accountServerProviderID(env) {
+	submittedID := strings.TrimSpace(r.PostFormValue("id"))
+	if submittedID == "" {
+		submittedID = id.NewULID()
+	}
+	if submittedID == accountServerProviderID(env) {
 		s.renderMatrixMessage(w, r, http.StatusBadRequest, "提供方标识不能与默认账号服务器 provider 相同。")
 		return
 	}
@@ -276,7 +281,7 @@ func (s *Server) consoleMatrixUpstreamSave(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	updated, err := mergeUpstreamProvider(existing, masUpstreamProvider{
-		ID:            r.PostFormValue("id"),
+		ID:            submittedID,
 		Issuer:        r.PostFormValue("issuer"),
 		HumanName:     r.PostFormValue("human_name"),
 		ClientID:      r.PostFormValue("client_id"),
@@ -300,7 +305,7 @@ func (s *Server) consoleMatrixUpstreamSave(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	result, applyErr := s.applyMatrix(ctx)
-	detail := map[string]any{"id": strings.TrimSpace(r.PostFormValue("id")), "count": len(updated)}
+	detail := map[string]any{"id": submittedID, "count": len(updated)}
 	if applyErr != nil {
 		detail["error"] = applyErr.Error()
 		s.auditMatrix(ctx, r, state, "matrix.upstreams.save", "deployment", "matrix-upstreams", "failure", detail)

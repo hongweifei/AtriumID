@@ -165,6 +165,79 @@ func samlForm(values map[string]string) *http.Request {
 	return request
 }
 
+func TestSAMLProviderFormMappingPresets(t *testing.T) {
+	server := consoleSAMLTestServer(t)
+	tenantID := uuid.New()
+	formValues := func(extra map[string]string) map[string]string {
+		values := map[string]string{
+			"entity_id": "urn:example:preset", "display_name": "Preset SP",
+			"acs_url": "https://sp.example.test/acs", "name_id_format": "email", "enabled": "true",
+		}
+		for key, value := range extra {
+			values[key] = value
+		}
+		return values
+	}
+	provider, err := server.samlProviderFromForm(samlForm(formValues(map[string]string{
+		"attribute_mapping_preset": "standard",
+		"attribute_mapping":        `not valid json`,
+	})), tenantID, nil)
+	if err != nil {
+		t.Fatalf("standard preset: %v", err)
+	}
+	if !sameStringMap(provider.AttributeMapping, samlStandardMappingPreset) {
+		t.Fatalf("standard mapping = %#v", provider.AttributeMapping)
+	}
+	if got := samlMappingPresetName(provider.AttributeMapping); got != "standard" {
+		t.Fatalf("standard preset detected as %q", got)
+	}
+
+	provider, err = server.samlProviderFromForm(samlForm(formValues(map[string]string{
+		"attribute_mapping_preset": "email_only",
+		"attribute_mapping":        `not valid json`,
+	})), tenantID, nil)
+	if err != nil {
+		t.Fatalf("email_only preset: %v", err)
+	}
+	if !sameStringMap(provider.AttributeMapping, samlEmailOnlyMappingPreset) {
+		t.Fatalf("email_only mapping = %#v", provider.AttributeMapping)
+	}
+	if got := samlMappingPresetName(provider.AttributeMapping); got != "email_only" {
+		t.Fatalf("email_only preset detected as %q", got)
+	}
+
+	provider, err = server.samlProviderFromForm(samlForm(formValues(map[string]string{
+		"attribute_mapping_preset": "custom",
+		"attribute_mapping":        `{"email":"mail","roles":"groups"}`,
+	})), tenantID, nil)
+	if err != nil {
+		t.Fatalf("custom preset: %v", err)
+	}
+	if provider.AttributeMapping["email"] != "mail" || provider.AttributeMapping["roles"] != "groups" ||
+		provider.AttributeMapping["display_name"] != "displayName" {
+		t.Fatalf("custom mapping = %#v", provider.AttributeMapping)
+	}
+}
+
+func TestSAMLMappingPresetName(t *testing.T) {
+	cases := []struct {
+		name    string
+		mapping map[string]string
+		want    string
+	}{
+		{"standard", map[string]string{"user_id": "uid", "username": "username", "email": "mail", "display_name": "displayName", "roles": "roles", "org_units": "orgUnits"}, "standard"},
+		{"email only", map[string]string{"user_id": "uid", "username": "username", "email": "mail", "display_name": "", "roles": "", "org_units": ""}, "email_only"},
+		{"partial", map[string]string{"email": "mail"}, "custom"},
+		{"custom", map[string]string{"email": "mail", "roles": "groups"}, "custom"},
+		{"empty", nil, "custom"},
+	}
+	for _, tc := range cases {
+		if got := samlMappingPresetName(tc.mapping); got != tc.want {
+			t.Fatalf("%s: preset = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
 func TestSAMLProviderFormValidation(t *testing.T) {
 	server := consoleSAMLTestServer(t)
 	tenantID := uuid.New()

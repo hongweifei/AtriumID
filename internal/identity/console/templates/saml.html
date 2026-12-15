@@ -87,7 +87,18 @@
           <label class="field"><span>{{T "状态"}}</span><select name="enabled"><option value="true">{{T "启用"}}</option><option value="false">{{T "停用"}}</option></select></label>
         </div>
         <label class="field"><span>{{T "SP 签名证书 PEM（配置后强制校验 AuthnRequest 签名）"}}</span><textarea name="sp_certificate_pem" class="mono" placeholder="-----BEGIN CERTIFICATE-----"></textarea></label>
-        <label class="field"><span>{{T "属性映射 JSON"}}</span><textarea name="attribute_mapping" class="mono" data-validate-json placeholder='{"email":"mail","display_name":"displayName","roles":"roles","org_units":"orgUnits"}'></textarea></label>
+        <label class="field"><span>{{T "属性映射预设"}}</span>
+          <select name="attribute_mapping_preset">
+            <option value="standard" selected>{{T "标准映射（推荐）"}}</option>
+            <option value="email_only">{{T "仅邮箱"}}</option>
+            <option value="custom">{{T "自定义映射"}}</option>
+          </select>
+          <small class="field-hint">{{T "标准映射会填充邮箱、显示名称、角色与组织单元。"}}</small>
+        </label>
+        <div class="field" data-show-when="attribute_mapping_preset=custom" hidden>
+          <span>{{T "属性映射 JSON"}}</span>
+          <textarea name="attribute_mapping" class="mono" data-validate-json placeholder='{"email":"mail","display_name":"displayName","roles":"roles","org_units":"orgUnits"}'></textarea>
+        </div>
       </section>
       <div class="form-actions sticky"><button class="btn primary" type="submit">{{T "登记应用"}}</button></div>
     </form>

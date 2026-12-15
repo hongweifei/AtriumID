@@ -820,3 +820,56 @@ func TestPlatformCredentialOwnerPrefersPasswordCapableAccount(t *testing.T) {
 		t.Fatalf("disabled passwordless owner not cleared: %v", err)
 	}
 }
+
+func TestPlatformIdentityMergeTargets(t *testing.T) {
+	st := openStore(t)
+	st.SetEmailLinkPolicy(store.EmailLinkAll)
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	tenant := &store.Tenant{
+		ID: uuid.New(), Slug: "merge-targets-" + uuid.NewString()[:8], Name: "合并目标",
+		Status: "active", CreatedAt: now, UpdatedAt: now,
+	}
+	if err := st.CreateTenant(ctx, tenant); err != nil {
+		t.Fatalf("tenant: %v", err)
+	}
+	prefix := "mergetarget-" + uuid.NewString()[:8] + "-"
+	create := func(suffix string) *store.PlatformIdentity {
+		createPlatformTestUser(t, st, tenant.ID, prefix+suffix+"@example.test", now)
+		identity, err := st.PlatformIdentityByEmail(ctx, prefix+suffix+"@example.test")
+		if err != nil {
+			t.Fatalf("identity %s: %v", suffix, err)
+		}
+		return identity
+	}
+	source := create("a")
+	suspended := create("b")
+	target := create("c")
+	if err := st.SetPlatformIdentityStatus(ctx, suspended.ID, "suspended", now); err != nil {
+		t.Fatalf("suspend: %v", err)
+	}
+	targets, err := st.PlatformIdentityMergeTargets(ctx, source.ID, 500)
+	if err != nil {
+		t.Fatalf("merge targets: %v", err)
+	}
+	found := map[uuid.UUID]bool{}
+	for index, identity := range targets {
+		if identity.Status != "active" {
+			t.Fatalf("inactive merge target: %+v", identity)
+		}
+		if index > 0 && targets[index-1].PrimaryEmail > identity.PrimaryEmail {
+			t.Fatalf("merge targets not sorted: %q then %q", targets[index-1].PrimaryEmail, identity.PrimaryEmail)
+		}
+		found[identity.ID] = true
+	}
+	if found[source.ID] || found[suspended.ID] {
+		t.Fatalf("excluded identities present: %+v", found)
+	}
+	if !found[target.ID] {
+		t.Fatalf("active target %s missing from %d merge targets", target.ID, len(targets))
+	}
+	limited, err := st.PlatformIdentityMergeTargets(ctx, source.ID, 1)
+	if err != nil || len(limited) != 1 {
+		t.Fatalf("limit one = %d rows, %v", len(limited), err)
+	}
+}

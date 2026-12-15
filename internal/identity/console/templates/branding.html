@@ -13,7 +13,7 @@
     <input type="hidden" name="csrf" value="{{.CSRF}}">
     <div class="form-grid two">
       <label class="field required"><span>{{T "品牌名称"}}</span><input name="brand_name" value="{{.BrandName}}" required maxlength="80" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
-      <label class="field"><span>{{T "品牌颜色（#rrggbb）"}}</span><input name="brand_color" value="{{.BrandColor}}" placeholder="#1f5eff" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}><small class="field-hint">#rrggbb</small></label>
+      <label class="field"><span>{{T "品牌颜色（#rrggbb）"}}</span><input type="color" name="brand_color" value="{{if .BrandColor}}{{.BrandColor}}{{else}}#1f5eff{{end}}" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
     </div>
     {{if .LogoData}}<div class="mt-sm"><span class="muted">{{T "当前 Logo"}}</span><div><img src="{{.LogoData}}" alt="{{T "当前 Logo"}}" width="180" height="56" loading="lazy"></div></div>{{end}}
     <label class="field"><span>{{T "上传 Logo（支持 PNG、JPEG、WebP、GIF，自动缩放压缩）"}}</span><input type="file" name="logo" accept="image/png,image/jpeg,image/webp,image/gif" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}><small class="field-hint">PNG · JPEG · WebP · GIF</small></label>

@@ -392,6 +392,31 @@ func splitLines(raw string) []string {
 	return out
 }
 
+// formListValues flattens every submitted value of a field with strings.Fields,
+// trimming and deduplicating while preserving first-seen order. It handles both
+// repeated checkbox values and whitespace-separated text inputs.
+func formListValues(r *http.Request, field string) []string {
+	if r.PostForm == nil {
+		_ = r.ParseForm()
+	}
+	seen := make(map[string]struct{})
+	out := make([]string, 0)
+	for _, raw := range r.PostForm[field] {
+		for _, value := range strings.Fields(raw) {
+			value = strings.TrimSpace(value)
+			if value == "" {
+				continue
+			}
+			if _, ok := seen[value]; ok {
+				continue
+			}
+			seen[value] = struct{}{}
+			out = append(out, value)
+		}
+	}
+	return out
+}
+
 func (s *Server) consoleCreateClient(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	state := consoleFrom(ctx)
@@ -408,11 +433,11 @@ func (s *Server) consoleCreateClient(w http.ResponseWriter, r *http.Request) {
 	if name == "" {
 		name = clientID
 	}
-	grantTypes := strings.Fields(r.PostFormValue("grant_types"))
+	grantTypes := formListValues(r, "grant_types")
 	if len(grantTypes) == 0 {
 		grantTypes = []string{"authorization_code", "refresh_token"}
 	}
-	scopes := strings.Fields(r.PostFormValue("scopes"))
+	scopes := formListValues(r, "scopes")
 	if len(scopes) == 0 {
 		scopes = []string{"openid", "profile", "email", "offline_access"}
 	}

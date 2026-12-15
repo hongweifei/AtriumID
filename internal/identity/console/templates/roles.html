@@ -16,7 +16,7 @@
       <div class="form-section">
         <h2>{{T "创建角色"}}</h2>
         <div class="form-grid three">
-          <label class="field required"><span>{{T "角色标识"}}</span><input name="key" required autocomplete="off"><p class="field-hint">{{T "例如 billing.viewer"}}</p></label>
+          <label class="field required"><span>{{T "角色标识"}}</span><input name="key" required autocomplete="off"><p class="field-hint">{{T "角色标识"}} · {{T "标识不可修改"}} · {{T "角色标识只能包含小写字母、数字、点、下划线和连字符"}} · {{T "例如 billing.viewer"}}</p></label>
           <label class="field required"><span>{{T "角色名称"}}</span><input name="name" required autocomplete="off"></label>
           <label class="field"><span>{{T "描述（可选）"}}</span><input name="description" autocomplete="off"></label>
         </div>
@@ -24,7 +24,7 @@
       <div class="form-section">
         <h2>{{T "可授予权限"}}</h2>
         <input type="search" data-filter-list="#rolePermissionPicker" placeholder="{{T "过滤"}}" aria-label="{{T "过滤"}}" autocomplete="off">
-        <div class="check-list" id="rolePermissionPicker">{{range .Permissions}}<label><input type="checkbox" name="permissions" value="{{.Key}}"> <code>{{.Key}}</code></label>{{else}}<span class="muted">{{T "没有可授予的权限"}}</span>{{end}}</div>
+        <div class="check-list" id="rolePermissionPicker">{{range .Permissions}}<label><input type="checkbox" name="permissions" value="{{.Key}}"> <span><code>{{.Key}}</code> {{if .Description}}<small class="muted">{{.Description}}</small>{{end}}</span></label>{{else}}<span class="muted">{{T "没有可授予的权限"}}</span>{{end}}</div>
       </div>
       <div class="form-actions sticky"><button class="btn primary" type="submit">{{T "创建角色"}}</button></div>
     </form>
@@ -72,7 +72,7 @@
             <form method="post" action="/console/roles/{{$role.Role.ID}}/permissions" class="mt-sm" data-dirty-guard>
               <input type="hidden" name="csrf" value="{{$.CSRF}}">
               <input type="search" data-filter-list="#rolePermissionEditor-{{$role.Role.ID}}" placeholder="{{T "过滤"}}" aria-label="{{T "过滤"}}" autocomplete="off">
-              <div class="check-list" id="rolePermissionEditor-{{$role.Role.ID}}">{{range $.Permissions}}<label><input type="checkbox" name="permissions" value="{{.Key}}" {{if has $role.Perms .Key}}checked{{end}}> <code>{{.Key}}</code></label>{{end}}</div>
+              <div class="check-list" id="rolePermissionEditor-{{$role.Role.ID}}">{{range $.Permissions}}<label><input type="checkbox" name="permissions" value="{{.Key}}" {{if has $role.Perms .Key}}checked{{end}}> <span><code>{{.Key}}</code> {{if .Description}}<small class="muted">{{.Description}}</small>{{end}}</span></label>{{end}}</div>
               <div class="form-actions"><button class="btn" type="submit">{{T "保存权限"}}</button></div>
             </form>
           </details>

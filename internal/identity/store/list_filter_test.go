@@ -22,6 +22,20 @@ func TestEscapeLike(t *testing.T) {
 	}
 }
 
+func TestPlatformIdentityMergeTargetLimit(t *testing.T) {
+	cases := []struct {
+		in   int
+		want int
+	}{
+		{0, 200}, {-1, 200}, {1, 1}, {200, 200}, {500, 500}, {501, 500}, {10000, 500},
+	}
+	for _, tc := range cases {
+		if got := platformIdentityMergeTargetLimit(tc.in); got != tc.want {
+			t.Fatalf("platformIdentityMergeTargetLimit(%d) = %d, want %d", tc.in, got, tc.want)
+		}
+	}
+}
+
 func TestNormalizeListStatus(t *testing.T) {
 	allowed := []string{"active", "disabled"}
 	cases := []struct {

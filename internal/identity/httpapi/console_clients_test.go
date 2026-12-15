@@ -68,6 +68,25 @@ func TestConsoleClientMutationRequiresCSRF(t *testing.T) {
 	}
 }
 
+func TestFormListValues(t *testing.T) {
+	request := httptest.NewRequest(http.MethodPost, "/console/clients", strings.NewReader(
+		"grant_types=authorization_code+refresh_token&grant_types=authorization_code&grant_types=+%09refresh_token+"))
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	got := formListValues(request, "grant_types")
+	want := []string{"authorization_code", "refresh_token"}
+	if len(got) != len(want) {
+		t.Fatalf("values = %#v, want %#v", got, want)
+	}
+	for index := range want {
+		if got[index] != want[index] {
+			t.Fatalf("values = %#v, want %#v", got, want)
+		}
+	}
+	if values := formListValues(request, "missing"); len(values) != 0 {
+		t.Fatalf("missing field = %#v", values)
+	}
+}
+
 func TestConsoleTemplatesRenderClients(t *testing.T) {
 	bundle, err := i18n.New()
 	if err != nil {

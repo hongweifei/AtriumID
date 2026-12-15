@@ -25,25 +25,26 @@ type consoleSAMLRow struct {
 
 type consoleSAMLData struct {
 	consoleView
-	Providers   []consoleSAMLRow
-	Query       string
-	Status      string
-	Page        int
-	PageSize    int
-	Total       int
-	PageCount   int
-	PrevURL     string
-	NextURL     string
-	MetadataURL string
-	SSOURL      string
-	SLOURL      string
-	SigningCert string
-	IdPEnabled  bool
-	NewEntityID string
-	ReturnTo    string
-	Editing     *store.SAMLServiceProvider
-	EditingMeta string
-	MappingJSON string
+	Providers     []consoleSAMLRow
+	Query         string
+	Status        string
+	Page          int
+	PageSize      int
+	Total         int
+	PageCount     int
+	PrevURL       string
+	NextURL       string
+	MetadataURL   string
+	SSOURL        string
+	SLOURL        string
+	SigningCert   string
+	IdPEnabled    bool
+	NewEntityID   string
+	ReturnTo      string
+	Editing       *store.SAMLServiceProvider
+	EditingMeta   string
+	MappingJSON   string
+	MappingPreset string
 }
 
 func (s *Server) samlURLs(tenant *store.Tenant) (metadata, sso, slo string) {
@@ -98,7 +99,8 @@ func (s *Server) samlPageDataFor(ctx context.Context, state *consoleContext, que
 		Providers:   rows, Query: query, Status: status,
 		Page: pager.Page, PageSize: pager.PageSize, Total: pager.Total, PageCount: pager.PageCount,
 		PrevURL: pager.PrevURL, NextURL: pager.NextURL,
-		MetadataURL: metadataURL, SSOURL: ssoURL, SLOURL: sloURL,
+		MappingPreset: "standard",
+		MetadataURL:   metadataURL, SSOURL: ssoURL, SLOURL: sloURL,
 		SigningCert: s.samlSigningCertificatePEM(), IdPEnabled: s.samlSigning != nil,
 	}, nil
 }
@@ -144,6 +146,7 @@ func (s *Server) consoleSAMLProvider(w http.ResponseWriter, r *http.Request) {
 	}
 	data.Title = i18n.FromContext(ctx).T("编辑 SAML 应用")
 	data.Editing = provider
+	data.MappingPreset = samlMappingPresetName(provider.AttributeMapping)
 	if encoded, err := json.Marshal(provider.AttributeMapping); err == nil {
 		data.MappingJSON = string(encoded)
 	}
@@ -165,16 +168,77 @@ func parseAttributeMapping(raw string) (map[string]string, error) {
 	return mapping, nil
 }
 
+// The presets are complete maps after samlidp.NormalizeAttributeMapping fills the
+// attributes a partial map leaves out, so they must list every key to stay
+// distinguishable when a stored mapping is matched back to its preset.
+var (
+	samlStandardMappingPreset = map[string]string{
+		"user_id": "uid", "username": "username", "email": "mail",
+		"display_name": "displayName", "roles": "roles", "org_units": "orgUnits",
+	}
+	samlEmailOnlyMappingPreset = map[string]string{
+		"user_id": "uid", "username": "username", "email": "mail",
+		"display_name": "", "roles": "", "org_units": "",
+	}
+)
+
+func samlMappingPresetMap(preset string) (map[string]string, bool) {
+	var source map[string]string
+	switch strings.TrimSpace(preset) {
+	case "standard":
+		source = samlStandardMappingPreset
+	case "email_only":
+		source = samlEmailOnlyMappingPreset
+	default:
+		return nil, false
+	}
+	mapping := make(map[string]string, len(source))
+	for key, value := range source {
+		mapping[key] = value
+	}
+	return mapping, true
+}
+
+func samlMappingPresetName(mapping map[string]string) string {
+	if sameStringMap(mapping, samlStandardMappingPreset) {
+		return "standard"
+	}
+	if sameStringMap(mapping, samlEmailOnlyMappingPreset) {
+		return "email_only"
+	}
+	return "custom"
+}
+
+func sameStringMap(left, right map[string]string) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	for key, value := range left {
+		if other, ok := right[key]; !ok || other != value {
+			return false
+		}
+	}
+	return true
+}
+
 // samlProviderFromForm builds and validates one relying party from a console
 // submission. The tenant and row identity are supplied by the caller.
 func (s *Server) samlProviderFromForm(r *http.Request, tenantID uuid.UUID, existing *store.SAMLServiceProvider) (*store.SAMLServiceProvider, error) {
-	mapping, err := parseAttributeMapping(r.PostFormValue("attribute_mapping"))
-	if err != nil {
-		return nil, err
-	}
-	mapping, err = samlidp.NormalizeAttributeMapping(mapping)
-	if err != nil {
-		return nil, err
+	var mapping map[string]string
+	if preset, ok := samlMappingPresetMap(r.PostFormValue("attribute_mapping_preset")); ok {
+		mapping = preset
+		if _, err := samlidp.NormalizeAttributeMapping(mapping); err != nil {
+			return nil, err
+		}
+	} else {
+		parsed, err := parseAttributeMapping(r.PostFormValue("attribute_mapping"))
+		if err != nil {
+			return nil, err
+		}
+		mapping, err = samlidp.NormalizeAttributeMapping(parsed)
+		if err != nil {
+			return nil, err
+		}
 	}
 	sp := &store.SAMLServiceProvider{
 		ID:               uuid.New(),
@@ -338,6 +402,7 @@ func (s *Server) renderSAMLDetailError(w http.ResponseWriter, r *http.Request, s
 	}
 	data.Title = i18n.FromContext(r.Context()).T("编辑 SAML 应用")
 	data.Editing = provider
+	data.MappingPreset = samlMappingPresetName(provider.AttributeMapping)
 	if encoded, err := json.Marshal(provider.AttributeMapping); err == nil {
 		data.MappingJSON = string(encoded)
 	}

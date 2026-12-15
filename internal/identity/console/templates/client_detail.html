@@ -31,19 +31,24 @@
         <div class="form-grid two">
           <div class="field"><span>{{T "授权类型"}}</span>
             <div class="check-list">
-              <label><input type="checkbox" name="grant_types" value="authorization_code" {{if has .Client.GrantTypes "authorization_code"}}checked{{end}}> authorization_code</label>
-              <label><input type="checkbox" name="grant_types" value="refresh_token" {{if has .Client.GrantTypes "refresh_token"}}checked{{end}}> refresh_token</label>
+              <label><input type="checkbox" name="grant_types" value="authorization_code" {{if has .Client.GrantTypes "authorization_code"}}checked{{end}}> {{T "授权码登录"}}</label>
+              <label><input type="checkbox" name="grant_types" value="refresh_token" {{if has .Client.GrantTypes "refresh_token"}}checked{{end}}> {{T "刷新令牌授权"}}</label>
             </div>
           </div>
           <div class="field"><span>{{T "范围"}}</span>
             <div class="check-list">
-              {{range (listScopes)}}<label><input type="checkbox" name="scopes" value="{{.}}" {{if has $.Client.Scopes .}}checked{{end}}> {{.}}</label>{{end}}
+              {{range (listScopes)}}<label><input type="checkbox" name="scopes" value="{{.}}" {{if has $.Client.Scopes .}}checked{{end}}> {{scopeName .}}</label>{{end}}
             </div>
           </div>
         </div>
-        <div class="form-grid two">
+        <div class="form-grid">
           <label class="field"><span>{{T "后通道登出地址"}}</span><input name="backchannel_logout_uri" type="url" value="{{.Client.BackchannelLogoutURI}}"></label>
-          <label class="field"><span>{{T "公共客户端"}}</span><select name="public"><option value="false" {{if not .Client.IsPublic}}selected{{end}}>{{T "否"}}</option><option value="true" {{if .Client.IsPublic}}selected{{end}}>{{T "是"}}</option></select></label>
+        </div>
+        <div class="field"><span>{{T "类型"}}</span>
+          <div class="choice-grid">
+            <label class="choice"><input type="radio" name="public" value="false" {{if not .Client.IsPublic}}checked{{end}}> <span>{{T "机密客户端（推荐，服务端应用，有客户端密钥）"}}</span></label>
+            <label class="choice"><input type="radio" name="public" value="true" {{if .Client.IsPublic}}checked{{end}}> <span>{{T "公共客户端（单页或移动应用，无密钥，必须 PKCE）"}}</span></label>
+          </div>
         </div>
         <div class="form-actions sticky"><button class="btn primary" type="submit">{{T "保存配置"}}</button></div>
       </form>
