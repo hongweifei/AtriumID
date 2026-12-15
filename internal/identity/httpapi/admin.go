@@ -1362,18 +1362,23 @@ func (s *Server) adminCreateClient(w http.ResponseWriter, r *http.Request) {
 	if !s.requireTenant(w, r, request.TenantID) {
 		return
 	}
-	if request.ClientID == "" || len(request.RedirectURIs) == 0 {
-		platform.WriteProblem(w, r, http.StatusBadRequest, "invalid_request", "client_id 与 redirect_uris 必填")
+	if request.ClientID == "" {
+		platform.WriteProblem(w, r, http.StatusBadRequest, "invalid_request", "client_id 必填")
 		return
 	}
 	if request.Name == "" {
 		request.Name = request.ClientID
 	}
+	request.GrantTypes = normalizeClientValues(request.GrantTypes)
 	if len(request.GrantTypes) == 0 {
 		request.GrantTypes = []string{"authorization_code"}
 	}
+	if clientGrantsRequireRedirects(request.GrantTypes) && len(request.RedirectURIs) == 0 {
+		platform.WriteProblem(w, r, http.StatusBadRequest, "invalid_request", "authorization_code 客户端需要 redirect_uris")
+		return
+	}
 	if len(request.Scopes) == 0 {
-		request.Scopes = []string{"openid", "profile", "email"}
+		request.Scopes = defaultClientScopes(request.GrantTypes)
 	}
 	if request.PostLogoutRedirectURIs == nil {
 		request.PostLogoutRedirectURIs = []string{}

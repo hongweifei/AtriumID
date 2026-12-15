@@ -48,6 +48,9 @@ func TestLabels(t *testing.T) {
 	if got := scopeName(localizer, "authorization"); got != "Access role and permission claims" {
 		t.Fatalf("authorization scope label = %q", got)
 	}
+	if got := scopeName(localizer, "atrium.service"); got != "Service-to-service access" {
+		t.Fatalf("atrium.service scope label = %q", got)
+	}
 }
 
 func TestEveryTemplateMessageHasEnglishTranslation(t *testing.T) {

@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/atrium-platform/atrium/internal/identity/oidc"
 	"github.com/atrium-platform/atrium/internal/platform"
 )
 
@@ -21,6 +22,10 @@ func (s *Server) userinfo(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		w.Header().Set("WWW-Authenticate", `Bearer realm="atrium", error="invalid_token"`)
 		platform.WriteProblem(w, r, http.StatusUnauthorized, "invalid_token", "访问令牌无效")
+		return
+	}
+	if claims.SubjectType == oidc.SubjectTypeClient {
+		platform.WriteProblem(w, r, http.StatusForbidden, "insufficient_scope", "客户端凭证令牌不能访问用户信息")
 		return
 	}
 	if !hasScope(strings.Fields(claims.Scope), "openid") {

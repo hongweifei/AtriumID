@@ -84,7 +84,7 @@ func TestValidateClientSettings(t *testing.T) {
 		{"empty name", func(c *store.Client) { c.Name = " " }, "名称"},
 		{"empty redirects", func(c *store.Client) { c.RedirectURIs = nil }, "回调地址"},
 		{"insecure redirect", func(c *store.Client) { c.RedirectURIs = []string{"http://app.example.com/cb"} }, "http"},
-		{"grant not allowed", func(c *store.Client) { c.GrantTypes = []string{"client_credentials"} }, "授权类型"},
+		{"grant not allowed", func(c *store.Client) { c.GrantTypes = []string{"implicit"} }, "授权类型"},
 		{"scope not allowed", func(c *store.Client) { c.Scopes = []string{"openid", "unknown"} }, "范围"},
 		{"missing openid", func(c *store.Client) { c.Scopes = []string{"profile"} }, "openid"},
 		{"offline without refresh", func(c *store.Client) {
@@ -116,6 +116,106 @@ func TestValidateClientSettingsNormalizes(t *testing.T) {
 	}
 	if client.Name != "App" || len(client.RedirectURIs) != 1 || len(client.GrantTypes) != 2 || len(client.Scopes) != 2 {
 		t.Fatalf("not normalized: %+v", client)
+	}
+}
+
+func TestValidateClientSettingsServiceOnly(t *testing.T) {
+	client := &store.Client{
+		ClientID: "worker", Name: "Worker",
+		GrantTypes: []string{"client_credentials"}, Scopes: []string{"atrium.service", "atrium.admin"},
+		SecretHash: []byte("hash"),
+	}
+	if err := validateClientSettings(client); err != nil {
+		t.Fatalf("service-only client rejected: %v", err)
+	}
+	if len(client.RedirectURIs) != 0 {
+		t.Fatalf("service-only redirects = %v", client.RedirectURIs)
+	}
+
+	client.IsPublic = true
+	client.SecretHash = nil
+	if err := validateClientSettings(client); err == nil || !strings.Contains(err.Error(), "client_credentials") {
+		t.Fatalf("public client_credentials error = %v", err)
+	}
+}
+
+func TestValidateClientSettingsClientCredentialsScopes(t *testing.T) {
+	client := &store.Client{
+		ClientID: "worker", Name: "Worker", SecretHash: []byte("hash"),
+		GrantTypes: []string{"client_credentials"}, Scopes: []string{"offline_access"},
+	}
+	if err := validateClientSettings(client); err == nil || !strings.Contains(err.Error(), "offline_access") {
+		t.Fatalf("offline_access without refresh error = %v", err)
+	}
+	client.Scopes = []string{"profile"}
+	if err := validateClientSettings(client); err != nil {
+		t.Fatalf("service client without openid rejected: %v", err)
+	}
+}
+
+func TestValidateClientSettingsRequiresRedirectsForAuthorizationCode(t *testing.T) {
+	client := &store.Client{
+		ClientID: "app", Name: "App", SecretHash: []byte("hash"),
+		GrantTypes: []string{"authorization_code"}, Scopes: []string{"openid"},
+	}
+	if err := validateClientSettings(client); err == nil || !strings.Contains(err.Error(), "回调地址") {
+		t.Fatalf("authorization_code without redirects error = %v", err)
+	}
+}
+
+func TestBuildRegisteredClientServiceOnly(t *testing.T) {
+	server := &Server{}
+	token := &store.ClientRegistrationToken{ID: uuid.New(), TenantID: uuid.New()}
+	client, secret, responseTypes, err := server.buildRegisteredClient(&registrationRequest{
+		ClientName: "Worker", GrantTypes: []string{"client_credentials"}, Scope: "atrium.service",
+	}, token, time.Now())
+	if err != nil {
+		t.Fatalf("service-only build: %v", err)
+	}
+	if client.IsPublic || secret == "" || len(client.SecretHash) == 0 {
+		t.Fatalf("service client = %+v, secret = %q", client, secret)
+	}
+	if len(client.RedirectURIs) != 0 || len(responseTypes) != 0 {
+		t.Fatalf("service client redirects = %v, response types = %v", client.RedirectURIs, responseTypes)
+	}
+	if len(client.GrantTypes) != 1 || client.GrantTypes[0] != "client_credentials" {
+		t.Fatalf("grant types = %v", client.GrantTypes)
+	}
+	if len(client.Scopes) != 1 || client.Scopes[0] != "atrium.service" {
+		t.Fatalf("scopes = %v", client.Scopes)
+	}
+
+	defaulted, _, _, err := server.buildRegisteredClient(&registrationRequest{
+		ClientName: "Worker", GrantTypes: []string{"client_credentials"},
+	}, token, time.Now())
+	if err != nil {
+		t.Fatalf("default scope build: %v", err)
+	}
+	if len(defaulted.Scopes) != 1 || defaulted.Scopes[0] != "atrium.service" {
+		t.Fatalf("default scopes = %v", defaulted.Scopes)
+	}
+}
+
+func TestBuildRegisteredClientRejectsPublicClientCredentials(t *testing.T) {
+	server := &Server{}
+	token := &store.ClientRegistrationToken{ID: uuid.New(), TenantID: uuid.New()}
+	_, _, _, err := server.buildRegisteredClient(&registrationRequest{
+		ClientName: "Worker", GrantTypes: []string{"client_credentials"}, Scope: "atrium.service",
+		TokenEndpointAuthMethod: "none",
+	}, token, time.Now())
+	if err == nil || !strings.Contains(err.Error(), "client_credentials") {
+		t.Fatalf("public client_credentials error = %v", err)
+	}
+}
+
+func TestBuildRegisteredClientRequiresRedirectsForAuthorizationCode(t *testing.T) {
+	server := &Server{}
+	token := &store.ClientRegistrationToken{ID: uuid.New(), TenantID: uuid.New()}
+	_, _, _, err := server.buildRegisteredClient(&registrationRequest{
+		ClientName: "App", GrantTypes: []string{"authorization_code"},
+	}, token, time.Now())
+	if !errors.Is(err, errRegistrationRedirect) {
+		t.Fatalf("authorization_code without redirects error = %v", err)
 	}
 }
 
@@ -185,7 +285,7 @@ func TestBuildRegisteredClientPublicAndValidation(t *testing.T) {
 			RedirectURIs: []string{"https://app.example.com/cb"}, ResponseTypes: []string{"token"},
 		}, nil},
 		{"unsupported grant", registrationRequest{
-			RedirectURIs: []string{"https://app.example.com/cb"}, GrantTypes: []string{"client_credentials"},
+			RedirectURIs: []string{"https://app.example.com/cb"}, GrantTypes: []string{"implicit"},
 		}, nil},
 		{"unsupported scope", registrationRequest{
 			RedirectURIs: []string{"https://app.example.com/cb"}, Scope: "openid admin",

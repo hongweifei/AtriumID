@@ -425,8 +425,8 @@ func (s *Server) consoleCreateClient(w http.ResponseWriter, r *http.Request) {
 	}
 	clientID := strings.TrimSpace(r.PostFormValue("client_id"))
 	redirects := splitLines(r.PostFormValue("redirect_uris"))
-	if clientID == "" || len(redirects) == 0 {
-		s.consoleForbidden(w, r, "客户端标识与至少一个回调地址为必填")
+	if clientID == "" {
+		s.consoleForbidden(w, r, "客户端标识为必填")
 		return
 	}
 	name := strings.TrimSpace(r.PostFormValue("name"))
@@ -439,7 +439,7 @@ func (s *Server) consoleCreateClient(w http.ResponseWriter, r *http.Request) {
 	}
 	scopes := formListValues(r, "scopes")
 	if len(scopes) == 0 {
-		scopes = []string{"openid", "profile", "email", "offline_access"}
+		scopes = defaultClientScopes(grantTypes)
 	}
 	isPublic := r.PostFormValue("public") == "true"
 	client := &store.Client{

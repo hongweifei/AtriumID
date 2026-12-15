@@ -9,22 +9,29 @@ import (
 	"github.com/atrium-platform/atrium/internal/identity/store"
 )
 
-// clientGrantTypes is the allowlist of grant types the account server implements.
-var clientGrantTypes = map[string]struct{}{
-	"authorization_code": {},
-	"refresh_token":      {},
-}
+// clientGrantList is the ordered allowlist of grant types the account server
+// implements. Discovery publishes the same order.
+var clientGrantList = []string{"authorization_code", "refresh_token", "client_credentials"}
 
-// clientScopeAllowlist is the allowlist advertised by discovery. A registration cannot
-// introduce a scope that the authorisation and token endpoints do not understand.
-var clientScopeAllowlist = map[string]struct{}{
-	"openid":         {},
-	"profile":        {},
-	"email":          {},
-	"offline_access": {},
-	"atrium.admin":   {},
-	"authorization":  {},
-}
+var clientGrantTypes = func() map[string]struct{} {
+	out := make(map[string]struct{}, len(clientGrantList))
+	for _, grant := range clientGrantList {
+		out[grant] = struct{}{}
+	}
+	return out
+}()
+
+// clientScopeList is the ordered allowlist advertised by discovery. A registration
+// cannot introduce a scope that the authorisation and token endpoints do not understand.
+var clientScopeList = []string{"openid", "profile", "email", "offline_access", "atrium.admin", "authorization", "atrium.service"}
+
+var clientScopeAllowlist = func() map[string]struct{} {
+	out := make(map[string]struct{}, len(clientScopeList))
+	for _, scope := range clientScopeList {
+		out[scope] = struct{}{}
+	}
+	return out
+}()
 
 // validateClientURI accepts an absolute URI. HTTPS is required except for loopback hosts,
 // which native and command-line clients use during development.
@@ -82,6 +89,26 @@ func normalizeClientValues(values []string) []string {
 	return out
 }
 
+// clientGrantsAuthorizeUsers reports whether the grant set can obtain a token on
+// behalf of a user. Only those clients require the openid scope.
+func clientGrantsAuthorizeUsers(grants []string) bool {
+	return hasScope(grants, "authorization_code") || hasScope(grants, "refresh_token")
+}
+
+// clientGrantsRequireRedirects reports whether the grant set needs a registered
+// redirect URI. A client that only uses client_credentials has no browser flow.
+func clientGrantsRequireRedirects(grants []string) bool {
+	return hasScope(grants, "authorization_code")
+}
+
+// defaultClientScopes derives sensible registration defaults for a grant set.
+func defaultClientScopes(grants []string) []string {
+	if clientGrantsAuthorizeUsers(grants) {
+		return []string{"openid", "profile", "email"}
+	}
+	return []string{"atrium.service"}
+}
+
 // validateClientSettings enforces the shared OIDC client contract used by the console,
 // the administrative API and dynamic registration.
 func validateClientSettings(c *store.Client) error {
@@ -94,9 +121,6 @@ func validateClientSettings(c *store.Client) error {
 	c.GrantTypes = normalizeClientValues(c.GrantTypes)
 	c.Scopes = normalizeClientValues(c.Scopes)
 	c.BackchannelLogoutURI = strings.TrimSpace(c.BackchannelLogoutURI)
-	if len(c.RedirectURIs) == 0 {
-		return fmt.Errorf("至少需要一个回调地址")
-	}
 	for _, uri := range c.RedirectURIs {
 		if err := validateClientURI(uri); err != nil {
 			return err
@@ -128,10 +152,16 @@ func validateClientSettings(c *store.Client) error {
 			return fmt.Errorf("不支持的范围：%s", scope)
 		}
 	}
+	if hasScope(c.GrantTypes, "client_credentials") && c.IsPublic {
+		return fmt.Errorf("client_credentials 仅支持机密客户端")
+	}
+	if clientGrantsRequireRedirects(c.GrantTypes) && len(c.RedirectURIs) == 0 {
+		return fmt.Errorf("授权码客户端至少需要一个回调地址")
+	}
 	if hasScope(c.Scopes, "offline_access") && !hasScope(c.GrantTypes, "refresh_token") {
 		return fmt.Errorf("offline_access 需要 refresh_token 授权类型")
 	}
-	if !hasScope(c.Scopes, "openid") {
+	if clientGrantsAuthorizeUsers(c.GrantTypes) && !hasScope(c.Scopes, "openid") {
 		return fmt.Errorf("客户端必须注册 openid 范围")
 	}
 	if c.IsPublic {

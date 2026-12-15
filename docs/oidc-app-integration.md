@@ -37,7 +37,9 @@ GET https://id.example.com/.well-known/openid-configuration
 - 不接受 URI 片段（`#`）。
 - 自定义 scheme（例如 `myapp://callback`）当前不受支持，移动应用应使用回环重定向或已声明的 https 回调。
 
-授权类型允许值为 `authorization_code` 和 `refresh_token`。范围允许值为 `openid`、`profile`、`email`、`offline_access`、`atrium.admin` 和 `authorization`；所有客户端都必须注册 `openid`。`offline_access` 需要同时注册 `refresh_token`。
+授权类型允许值为 `authorization_code`、`refresh_token` 和 `client_credentials`。范围允许值为 `openid`、`profile`、`email`、`offline_access`、`atrium.admin`、`authorization` 和 `atrium.service`。可代表用户授权的客户端（注册了 `authorization_code` 或 `refresh_token`）必须注册 `openid`；仅使用 `client_credentials` 的机器客户端不需要 `openid`。`offline_access` 需要同时注册 `refresh_token`。
+
+`client_credentials` 仅限机密客户端。仅使用 `client_credentials` 的客户端不需要回调地址；只要注册了 `authorization_code`，仍至少需要一个回调地址。
 
 ## 2. 后端服务（机密客户端）
 
@@ -118,6 +120,66 @@ curl -sS https://id.example.com/token \
 - 令牌保存在系统钥匙串，不写入普通文件或日志。
 - 登出时同时清理本地令牌并调用 RP 主动登出。
 
+## 4.1 机器对机器（客户端凭证）
+
+后台服务、定时任务或服务网格中的调用方可以用 `client_credentials` 获取只代表服务自身的访问令牌。该流程没有用户参与：
+
+- 客户端必须是机密客户端，并注册 `client_credentials`；公共客户端不能使用该授权类型。
+- 只使用该授权的客户端不需要回调地址，也不需要 `response_types`。
+- 服务端不会签发 ID Token 或刷新令牌，也不会返回 `sid`、`platform_id`、用户资料、角色或 `app_roles`。
+- `openid` 不是必需范围；建议注册 `atrium.service`，用它标识服务对服务访问。该范围本身不授予管理 API 权限。
+- 请求 `offline_access` 会返回 `invalid_scope`，因为该授权不产生刷新令牌。
+
+令牌请求：
+
+```bash
+curl -sS https://id.example.com/token \
+  -u "$CLIENT_ID:$CLIENT_SECRET" \
+  -d grant_type=client_credentials \
+  -d scope="atrium.service"
+```
+
+`scope` 可省略，此时使用客户端注册的全部范围；显式请求的范围必须是注册范围的子集。响应示例：
+
+```json
+{
+  "access_token": "...",
+  "token_type": "Bearer",
+  "expires_in": 900,
+  "scope": "atrium.service"
+}
+```
+
+访问令牌的 `sub` 是 `client_id`，并包含 `client_id`、`tenant_id`、`scope`、`iss`、`aud`、`exp`、`iat` 和 `jti`。额外的 `subject_type` 为 `client`，用于区分机器令牌与用户令牌。不要把这些令牌当作某个用户身份使用，也不要访问 `/userinfo`：该端点会以 `403 insufficient_scope` 拒绝客户端凭证令牌。
+
+服务端应把 `client_secret` 放在密钥管理系统中，不要写入镜像、命令行历史或仓库。客户端被删除或移除 `client_credentials` 授权后，已签发的令牌在内省时不再为 active；也可以调用 `/revoke` 主动撤销，客户端必须与该令牌的 `client_id` 一致。
+
+服务端自检示例：
+
+```bash
+curl -sS https://id.example.com/introspect \
+  -u "$CLIENT_ID:$CLIENT_SECRET" \
+  -d token="$ACCESS_TOKEN"
+```
+
+活跃的机器令牌返回 `active: true`、`client_id`、`tenant_id`、`scope`、`sub` 和 `subject_type: "client"`，不包含会话或平台身份检查。令牌被撤销、客户端被删除或授权被移除后返回 `active: false`。
+
+动态注册服务专用客户端（无需回调地址）：
+
+```bash
+curl -sS https://id.example.com/register \
+  -H "Authorization: Bearer $REGISTRATION_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "client_name": "报表同步服务",
+    "grant_types": ["client_credentials"],
+    "token_endpoint_auth_method": "client_secret_basic",
+    "scope": "atrium.service"
+  }'
+```
+
+`token_endpoint_auth_method=none` 不能与 `client_credentials` 一起使用。
+
 ## 5. 登出
 
 RP 主动登出：
@@ -159,14 +221,17 @@ OIDC SSO 仅在以下条件全部满足时发生：
 | `email` | 邮箱与 `email_verified` |
 | `offline_access` | 允许签发刷新令牌（需 `refresh_token` 授权类型） |
 | `atrium.admin` | 访问管理 API 的管理范围；仍需用户自身权限 |
+| `atrium.service` | 标识服务对服务访问；本身不授予管理 API 权限，也不是用户身份 |
 | `authorization` | 当部署以 scope 模式控制授权视图时，请求角色/组/组织/权限声明 |
 
-ID Token 与访问令牌包含：
+用户授权流程（授权码与刷新令牌）的 ID Token 与访问令牌包含：
 
 - 标准声明：`iss`、`sub`、`aud`、`exp`、`iat`、`nonce`、`auth_time`、`amr`、`acr`、`sid`。
 - 租户与平台身份：`tenant_id`、`platform_id`。
 - 授权视图（按部署策略）：`roles`、`groups`、`org_units`、`permissions`。
 - 客户端应用角色：`app_roles`，仅包含当前请求客户端授予该用户的角色键。
+
+`client_credentials` 令牌只包含 `sub`（客户端标识）、`client_id`、`tenant_id`、`scope`、`iss`、`aud`、`exp`、`iat`、`jti` 和 `subject_type: "client"`，不包含上述用户声明或 `app_roles`。
 
 `/userinfo` 返回同样的身份声明，并同样包含 `app_roles`。
 

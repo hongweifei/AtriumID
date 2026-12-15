@@ -150,4 +150,36 @@ func TestDynamicRegistrationEndToEnd(t *testing.T) {
 	if err != nil || !publicClient.IsPublic || publicClient.SecretHash != nil {
 		t.Fatalf("public client = %+v, %v", publicClient, err)
 	}
+
+	service := request("Bearer "+value, `{
+		"client_name":"Worker",
+		"grant_types":["client_credentials"],
+		"token_endpoint_auth_method":"client_secret_basic",
+		"scope":"atrium.service"
+	}`)
+	if service.Code != http.StatusCreated {
+		t.Fatalf("service registration = %d %s", service.Code, service.Body.String())
+	}
+	var serviceResponse registrationResponse
+	if err := json.Unmarshal(service.Body.Bytes(), &serviceResponse); err != nil {
+		t.Fatalf("decode service response: %v", err)
+	}
+	if serviceResponse.ClientSecret == "" || len(serviceResponse.RedirectURIs) != 0 ||
+		len(serviceResponse.ResponseTypes) != 0 || serviceResponse.Scope != "atrium.service" {
+		t.Fatalf("service response = %+v", serviceResponse)
+	}
+	serviceClient, err := st.ClientByClientID(context.Background(), serviceResponse.ClientID)
+	if err != nil || serviceClient.IsPublic || !hasScope(serviceClient.GrantTypes, "client_credentials") {
+		t.Fatalf("service client = %+v, %v", serviceClient, err)
+	}
+
+	publicService := request("Bearer "+value, `{
+		"client_name":"PublicWorker",
+		"grant_types":["client_credentials"],
+		"token_endpoint_auth_method":"none",
+		"scope":"atrium.service"
+	}`)
+	if publicService.Code != http.StatusBadRequest || !strings.Contains(publicService.Body.String(), "invalid_client_metadata") {
+		t.Fatalf("public client_credentials registration = %d %s", publicService.Code, publicService.Body.String())
+	}
 }

@@ -9,9 +9,13 @@ import (
 
 func (s *Server) discovery(w http.ResponseWriter, r *http.Request) {
 	base := s.issuer.IssuerURL()
-	scopes := []string{"openid", "profile", "email", "offline_access", "atrium.admin"}
-	if s.authorizationClaimsMode() == config.AuthorizationClaimsScope {
-		scopes = append(scopes, AuthorizationScope)
+	scopeMode := s.authorizationClaimsMode() == config.AuthorizationClaimsScope
+	scopes := make([]string, 0, len(clientScopeList))
+	for _, scope := range clientScopeList {
+		if scope == AuthorizationScope && !scopeMode {
+			continue
+		}
+		scopes = append(scopes, scope)
 	}
 	document := map[string]any{
 		"issuer":                                        base,
@@ -25,7 +29,7 @@ func (s *Server) discovery(w http.ResponseWriter, r *http.Request) {
 		"registration_endpoint":                         base + "/register",
 		"response_types_supported":                      []string{"code"},
 		"response_modes_supported":                      []string{"query"},
-		"grant_types_supported":                         []string{"authorization_code", "refresh_token"},
+		"grant_types_supported":                         clientGrantList,
 		"subject_types_supported":                       []string{"public"},
 		"id_token_signing_alg_values_supported":         s.issuer.Keyring().Algorithms(),
 		"token_endpoint_auth_methods_supported":         []string{"client_secret_basic", "client_secret_post", "none"},

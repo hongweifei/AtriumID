@@ -73,6 +73,7 @@
             <div class="check-list">
               <label><input type="checkbox" name="grant_types" value="authorization_code" checked> {{T "授权码登录"}}</label>
               <label><input type="checkbox" name="grant_types" value="refresh_token" checked> {{T "刷新令牌授权"}}</label>
+              <label><input type="checkbox" name="grant_types" value="client_credentials"> {{T "客户端凭证（机器对机器）"}}</label>
             </div>
           </div>
           <div class="field"><span>{{T "范围"}}</span>
@@ -90,7 +91,8 @@
             <label class="choice"><input type="radio" name="public" value="true"> <span>{{T "公共客户端（单页或移动应用，无密钥，必须 PKCE）"}}</span></label>
           </div>
         </div>
-        <label class="field required"><span>{{T "回调地址，每行一个"}}</span><textarea name="redirect_uris" required placeholder="https://app.example.com/oidc/callback"></textarea></label>
+        <label class="field"><span>{{T "回调地址，每行一个"}}</span><textarea name="redirect_uris" placeholder="https://app.example.com/oidc/callback"></textarea></label>
+        <p class="field-hint">{{T "仅授权码客户端需要回调地址；仅使用客户端凭证的机器客户端可留空。"}}</p>
         <label class="field"><span>{{T "登出后回调地址，每行一个"}}</span><textarea name="post_logout_redirect_uris" placeholder="https://app.example.com/"></textarea></label>
         <div class="form-actions sticky"><button class="btn primary" type="submit">{{T "创建客户端"}}</button></div>
       </form>

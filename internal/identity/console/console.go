@@ -61,7 +61,7 @@ func New(bundle *i18n.Bundle) (*Renderer, error) {
 			},
 			"has": contains,
 			"listScopes": func() []string {
-				return []string{"openid", "profile", "email", "offline_access", "atrium.admin", "authorization"}
+				return []string{"openid", "profile", "email", "offline_access", "atrium.admin", "authorization", "atrium.service"}
 			},
 			"uuidstring":    uuidString,
 			"statusTone":    statusTone,
@@ -359,6 +359,8 @@ func scopeName(localizer *i18n.Localizer, value string) string {
 		return localizer.T("管理接口访问")
 	case "authorization":
 		return localizer.T("访问角色与权限声明")
+	case "atrium.service":
+		return localizer.T("服务对服务访问")
 	default:
 		return value
 	}

@@ -166,21 +166,6 @@ var errRegistrationRedirect = errors.New("registration: unsafe redirect")
 // buildRegisteredClient validates the metadata and derives the persisted client. It
 // shares the console validation so both paths enforce one contract.
 func (s *Server) buildRegisteredClient(request *registrationRequest, token *store.ClientRegistrationToken, now time.Time) (*store.Client, string, []string, error) {
-	redirects := normalizeClientValues(request.RedirectURIs)
-	if len(redirects) == 0 {
-		return nil, "", nil, fmt.Errorf("%w: redirect_uris 必填", errRegistrationRedirect)
-	}
-	for _, uri := range redirects {
-		if err := validateClientURI(uri); err != nil {
-			return nil, "", nil, fmt.Errorf("%w: %s", errRegistrationRedirect, err)
-		}
-	}
-	postLogout := normalizeClientValues(request.PostLogoutRedirectURIs)
-	for _, uri := range postLogout {
-		if err := validateClientURI(uri); err != nil {
-			return nil, "", nil, fmt.Errorf("%w: %s", errRegistrationRedirect, err)
-		}
-	}
 	method := strings.TrimSpace(request.TokenEndpointAuthMethod)
 	if method == "" {
 		method = "client_secret_basic"
@@ -193,6 +178,21 @@ func (s *Server) buildRegisteredClient(request *registrationRequest, token *stor
 	grants := normalizeClientValues(request.GrantTypes)
 	if len(grants) == 0 {
 		grants = []string{"authorization_code"}
+	}
+	redirects := normalizeClientValues(request.RedirectURIs)
+	if clientGrantsRequireRedirects(grants) && len(redirects) == 0 {
+		return nil, "", nil, fmt.Errorf("%w: redirect_uris 必填", errRegistrationRedirect)
+	}
+	for _, uri := range redirects {
+		if err := validateClientURI(uri); err != nil {
+			return nil, "", nil, fmt.Errorf("%w: %s", errRegistrationRedirect, err)
+		}
+	}
+	postLogout := normalizeClientValues(request.PostLogoutRedirectURIs)
+	for _, uri := range postLogout {
+		if err := validateClientURI(uri); err != nil {
+			return nil, "", nil, fmt.Errorf("%w: %s", errRegistrationRedirect, err)
+		}
 	}
 	responseTypes := normalizeClientValues(request.ResponseTypes)
 	if len(responseTypes) == 0 && hasScope(grants, "authorization_code") {
@@ -211,7 +211,7 @@ func (s *Server) buildRegisteredClient(request *registrationRequest, token *stor
 	}
 	scopes := strings.Fields(request.Scope)
 	if len(scopes) == 0 {
-		scopes = []string{"openid", "profile", "email"}
+		scopes = defaultClientScopes(grants)
 	}
 	clientID, err := randomToken()
 	if err != nil {

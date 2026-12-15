@@ -24,22 +24,43 @@ var (
 
 // AccessClaims is the access token payload.
 type AccessClaims struct {
-	Issuer     string   `json:"iss"`
-	Subject    string   `json:"sub"`
-	Audience   []string `json:"aud"`
-	Expiry     int64    `json:"exp"`
-	IssuedAt   int64    `json:"iat"`
-	NotBefore  int64    `json:"nbf,omitempty"`
-	JTI        string   `json:"jti"`
-	SessionID  string   `json:"sid,omitempty"`
-	TenantID   string   `json:"tenant_id"`
-	PlatformID string   `json:"platform_id"`
-	ClientID   string   `json:"client_id"`
-	Scope      string   `json:"scope"`
-	AMR        []string `json:"amr,omitempty"`
-	ACR        string   `json:"acr,omitempty"`
-	E2EE       string   `json:"e2ee,omitempty"`
-	AppRoles   []string `json:"app_roles"`
+	Issuer      string   `json:"iss"`
+	Subject     string   `json:"sub"`
+	Audience    []string `json:"aud"`
+	Expiry      int64    `json:"exp"`
+	IssuedAt    int64    `json:"iat"`
+	NotBefore   int64    `json:"nbf,omitempty"`
+	JTI         string   `json:"jti"`
+	SessionID   string   `json:"sid,omitempty"`
+	TenantID    string   `json:"tenant_id"`
+	PlatformID  string   `json:"platform_id"`
+	ClientID    string   `json:"client_id"`
+	Scope       string   `json:"scope"`
+	AMR         []string `json:"amr,omitempty"`
+	ACR         string   `json:"acr,omitempty"`
+	E2EE        string   `json:"e2ee,omitempty"`
+	AppRoles    []string `json:"app_roles"`
+	SubjectType string   `json:"subject_type,omitempty"`
+}
+
+// SubjectTypeClient marks access tokens issued by the client_credentials grant.
+const SubjectTypeClient = "client"
+
+// ClientAccessClaims is the access token payload of the client_credentials grant.
+// The subject is the client itself; the payload carries no user identity, session,
+// platform identity or application-role claims.
+type ClientAccessClaims struct {
+	Issuer      string   `json:"iss"`
+	Subject     string   `json:"sub"`
+	Audience    []string `json:"aud"`
+	Expiry      int64    `json:"exp"`
+	IssuedAt    int64    `json:"iat"`
+	NotBefore   int64    `json:"nbf,omitempty"`
+	JTI         string   `json:"jti"`
+	TenantID    string   `json:"tenant_id"`
+	ClientID    string   `json:"client_id"`
+	Scope       string   `json:"scope"`
+	SubjectType string   `json:"subject_type"`
 }
 
 // AuthorizationClaims is the downstream authorisation view of an authenticated
@@ -202,6 +223,15 @@ func (i *Issuer) SignAccess(claims AccessClaims) (string, error) {
 	if claims.AppRoles == nil {
 		claims.AppRoles = []string{}
 	}
+	return i.sign(claims)
+}
+
+// SignClientAccess issues a machine-to-machine access token. The caller supplies the
+// client as the subject; the explicit subject_type claim distinguishes the token from
+// user access tokens during introspection and at /userinfo.
+func (i *Issuer) SignClientAccess(claims ClientAccessClaims) (string, error) {
+	claims.Issuer = i.issuer
+	claims.SubjectType = SubjectTypeClient
 	return i.sign(claims)
 }
 

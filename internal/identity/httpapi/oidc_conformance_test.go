@@ -62,6 +62,8 @@ func TestStandardRelyingPartyInterop(t *testing.T) {
 		Registration      string   `json:"registration_endpoint"`
 		BackchannelLogout bool     `json:"backchannel_logout_supported"`
 		ClaimsSupported   []string `json:"claims_supported"`
+		GrantTypes        []string `json:"grant_types_supported"`
+		Scopes            []string `json:"scopes_supported"`
 	}
 	if err := provider.Claims(&metadata); err != nil {
 		t.Fatalf("metadata: %v", err)
@@ -82,6 +84,12 @@ func TestStandardRelyingPartyInterop(t *testing.T) {
 	}
 	if metadata.Introspection == "" || metadata.Revocation == "" || !metadata.BackchannelLogout {
 		t.Fatalf("discovery is missing downstream capabilities: %+v", metadata)
+	}
+	if !hasScope(metadata.GrantTypes, "client_credentials") {
+		t.Fatalf("grant_types_supported omits client_credentials: %v", metadata.GrantTypes)
+	}
+	if !hasScope(metadata.Scopes, "atrium.service") {
+		t.Fatalf("scopes_supported omits atrium.service: %v", metadata.Scopes)
 	}
 	foundPlatform := false
 	for _, claim := range metadata.ClaimsSupported {

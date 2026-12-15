@@ -1,11 +1,13 @@
 package httpapi
 
 import (
+	"errors"
 	"net/http"
 	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/atrium-platform/atrium/internal/identity/oidc"
 	"github.com/atrium-platform/atrium/internal/identity/store"
 	"github.com/atrium-platform/atrium/internal/platform"
 )
@@ -40,6 +42,38 @@ func (s *Server) introspect(w http.ResponseWriter, r *http.Request) {
 		}
 		if revoked {
 			active = false
+		}
+		if active && claims.SubjectType == oidc.SubjectTypeClient {
+			client, err := s.st.ClientByClientID(ctx, claims.ClientID)
+			switch {
+			case errors.Is(err, store.ErrNotFound):
+				active = false
+			case err != nil:
+				platform.InternalError(w, r, s.log, err)
+				return
+			default:
+				active = !client.IsPublic && s.hasGrantType(client, "client_credentials") &&
+					client.TenantID.String() == claims.TenantID
+			}
+			if !active {
+				platform.WriteJSON(w, http.StatusOK, map[string]any{"active": false})
+				return
+			}
+			platform.WriteJSON(w, http.StatusOK, map[string]any{
+				"active":       true,
+				"scope":        claims.Scope,
+				"client_id":    claims.ClientID,
+				"token_type":   "Bearer",
+				"exp":          claims.Expiry,
+				"iat":          claims.IssuedAt,
+				"sub":          claims.Subject,
+				"aud":          claims.Audience,
+				"iss":          claims.Issuer,
+				"jti":          claims.JTI,
+				"tenant_id":    claims.TenantID,
+				"subject_type": oidc.SubjectTypeClient,
+			})
+			return
 		}
 		if active && claims.SessionID != "" {
 			sessionID, err := uuid.Parse(claims.SessionID)

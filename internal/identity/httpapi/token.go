@@ -82,6 +82,8 @@ func (s *Server) token(w http.ResponseWriter, r *http.Request) {
 		s.exchangeCode(w, r, client)
 	case "refresh_token":
 		s.exchangeRefresh(w, r, client)
+	case "client_credentials":
+		s.exchangeClientCredentials(w, r, client)
 	case "":
 		oauthError(w, http.StatusBadRequest, "invalid_request", "缺少 grant_type")
 	default:
