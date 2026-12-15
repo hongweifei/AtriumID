@@ -63,6 +63,108 @@ func TestValidateClientURI(t *testing.T) {
 	}
 }
 
+func TestValidateClientRedirectURI(t *testing.T) {
+	cases := []struct {
+		name   string
+		uri    string
+		public bool
+		ok     bool
+	}{
+		{"public https", "https://app.example.com/cb", true, true},
+		{"public loopback", "http://localhost:3000/cb", true, true},
+		{"public custom host", "myapp://callback", true, true},
+		{"public custom path", "com.example.app:/oauth2redirect", true, true},
+		{"public custom opaque", "myapp:oauth2redirect", true, true},
+		{"public custom query", "myapp://callback/path?state=1", true, true},
+		{"confidential https", "https://app.example.com/cb", false, true},
+		{"confidential loopback", "http://127.0.0.1:3000/cb", false, true},
+		{"confidential custom host", "myapp://callback", false, false},
+		{"confidential custom path", "com.example.app:/oauth2redirect", false, false},
+		{"javascript", "javascript:alert(1)", true, false},
+		{"data", "data:text/plain,hello", true, false},
+		{"file", "file:///etc/passwd", true, false},
+		{"vbscript", "vbscript:msgbox(1)", true, false},
+		{"about", "about:blank", true, false},
+		{"blob", "blob:https://example.com/id", true, false},
+		{"filesystem", "filesystem:https://example.com/temp", true, false},
+		{"urn", "urn:example:callback", true, false},
+		{"mailto", "mailto:a@example.com", true, false},
+		{"tel", "tel:+15555550100", true, false},
+		{"sms", "sms:+15555550100", true, false},
+		{"uppercase scheme", "MyApp://callback", true, false},
+		{"fragment", "myapp://callback#frag", true, false},
+		{"userinfo", "myapp://user@callback", true, false},
+		{"wildcard", "myapp://*.example.com/cb", true, false},
+		{"empty target", "myapp://", true, false},
+		{"root target only", "myapp:/", true, false},
+		{"missing scheme", "callback", true, false},
+		{"invalid scheme", "my_app://callback", true, false},
+		{"digit-leading scheme", "1myapp://callback", true, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := validateClientRedirectURI(tc.uri, tc.public)
+			if tc.ok && err != nil {
+				t.Fatalf("%s rejected: %v", tc.uri, err)
+			}
+			if !tc.ok && err == nil {
+				t.Fatalf("%s accepted", tc.uri)
+			}
+		})
+	}
+}
+
+func TestValidateClientSettingsCustomSchemes(t *testing.T) {
+	public := func(redirects, postLogout []string) *store.Client {
+		return &store.Client{
+			ClientID: "native", Name: "Native", IsPublic: true,
+			RedirectURIs: redirects, PostLogoutRedirectURIs: postLogout,
+			GrantTypes: []string{"authorization_code"}, Scopes: []string{"openid"},
+		}
+	}
+
+	for _, uri := range []string{"myapp://callback", "com.example.app:/oauth2redirect"} {
+		client := public([]string{uri}, nil)
+		if err := validateClientSettings(client); err != nil {
+			t.Fatalf("public custom %s rejected: %v", uri, err)
+		}
+		if !client.RequirePKCE {
+			t.Fatalf("public custom %s did not require PKCE", uri)
+		}
+	}
+
+	mixed := public([]string{"https://app.example.com/cb", "myapp://callback"}, nil)
+	if err := validateClientSettings(mixed); err != nil {
+		t.Fatalf("mixed redirects rejected: %v", err)
+	}
+
+	if err := validateClientSettings(public([]string{"myapp://callback"}, []string{"myapp://logout"})); err != nil {
+		t.Fatalf("public custom post-logout rejected: %v", err)
+	}
+
+	confidential := validClient()
+	confidential.RedirectURIs = []string{"myapp://callback"}
+	if err := validateClientSettings(confidential); err == nil || !strings.Contains(err.Error(), "https") {
+		t.Fatalf("confidential custom redirect error = %v", err)
+	}
+
+	confidential = validClient()
+	confidential.PostLogoutRedirectURIs = []string{"myapp://logout"}
+	if err := validateClientSettings(confidential); err == nil || !strings.Contains(err.Error(), "https") {
+		t.Fatalf("confidential custom post-logout error = %v", err)
+	}
+
+	for _, client := range []*store.Client{
+		public([]string{"https://app.example.com/cb"}, nil),
+		validClient(),
+	} {
+		client.BackchannelLogoutURI = "myapp://backchannel"
+		if err := validateClientSettings(client); err == nil || !strings.Contains(err.Error(), "https") {
+			t.Fatalf("custom backchannel error = %v", err)
+		}
+	}
+}
+
 func validClient() *store.Client {
 	return &store.Client{
 		ClientID: "app", Name: "App", RedirectURIs: []string{"https://app.example.com/cb"},
@@ -205,6 +307,38 @@ func TestBuildRegisteredClientRejectsPublicClientCredentials(t *testing.T) {
 	}, token, time.Now())
 	if err == nil || !strings.Contains(err.Error(), "client_credentials") {
 		t.Fatalf("public client_credentials error = %v", err)
+	}
+}
+
+func TestBuildRegisteredClientCustomSchemes(t *testing.T) {
+	server := &Server{}
+	token := &store.ClientRegistrationToken{ID: uuid.New(), TenantID: uuid.New()}
+	public, secret, _, err := server.buildRegisteredClient(&registrationRequest{
+		ClientName: "Native", RedirectURIs: []string{"myapp://callback"},
+		PostLogoutRedirectURIs:  []string{"myapp://logout"},
+		TokenEndpointAuthMethod: "none", Scope: "openid",
+	}, token, time.Now())
+	if err != nil {
+		t.Fatalf("public custom build: %v", err)
+	}
+	if !public.IsPublic || !public.RequirePKCE || secret != "" {
+		t.Fatalf("public custom client = %+v, secret = %q", public, secret)
+	}
+	if len(public.RedirectURIs) != 1 || public.RedirectURIs[0] != "myapp://callback" {
+		t.Fatalf("redirects = %v", public.RedirectURIs)
+	}
+
+	cases := []registrationRequest{
+		{RedirectURIs: []string{"myapp://callback"}, TokenEndpointAuthMethod: "client_secret_basic", Scope: "openid"},
+		{RedirectURIs: []string{"com.example.app:/oauth2redirect"}, Scope: "openid"},
+		{RedirectURIs: []string{"https://app.example.com/cb"}, PostLogoutRedirectURIs: []string{"myapp://logout"}, Scope: "openid"},
+		{RedirectURIs: []string{"MyApp://callback"}, TokenEndpointAuthMethod: "none", Scope: "openid"},
+	}
+	for index, request := range cases {
+		_, _, _, err := server.buildRegisteredClient(&request, token, time.Now())
+		if !errors.Is(err, errRegistrationRedirect) {
+			t.Fatalf("case %d error = %v, want invalid_redirect_uri", index, err)
+		}
 	}
 }
 

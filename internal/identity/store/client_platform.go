@@ -258,11 +258,12 @@ func (s *Store) UpdateClient(ctx context.Context, tenantID uuid.UUID, c *Client)
 		`UPDATE oidc_client
 		    SET name = $3, secret_hash = $4, is_public = $5, redirect_uris = $6,
 		        post_logout_redirect_uris = $7, grant_types = $8, scopes = $9,
-		        backchannel_logout_uri = $10, backchannel_logout_session_required = $11
+		        backchannel_logout_uri = $10, backchannel_logout_session_required = $11,
+		        require_pkce = $12
 		  WHERE tenant_id = $1 AND client_id = $2`,
 		tenantID, c.ClientID, c.Name, c.SecretHash, c.IsPublic, c.RedirectURIs,
 		c.PostLogoutRedirectURIs, c.GrantTypes, c.Scopes, c.BackchannelLogoutURI,
-		c.BackchannelLogoutSessionRequired)
+		c.BackchannelLogoutSessionRequired, c.RequirePKCE)
 	if err != nil {
 		return fmt.Errorf("store: update client: %w", err)
 	}

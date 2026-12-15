@@ -1668,7 +1668,7 @@
     "%d / %d 个活跃账号已覆盖多因素认证": "%d / %d active accounts covered by MFA",
     "授权码登录": "Authorization code",
     "客户端凭证（机器对机器）": "Client credentials (machine-to-machine)",
-    "仅授权码客户端需要回调地址；仅使用客户端凭证的机器客户端可留空。": "Redirect URIs are required only for authorization-code clients; machine clients that use only client credentials may leave this blank.",
+    "授权码客户端需要回调地址；公共客户端可使用 https、回环 http 或自定义 scheme（例如 myapp://callback），机密客户端仅支持 https 或回环 http；仅使用客户端凭证的机器客户端可留空。": "Authorization-code clients need a redirect URI. Public clients may use https, loopback http, or a custom scheme (for example myapp://callback); confidential clients may use only https or loopback http. Machine clients that use only client credentials may leave this blank.",
     "刷新令牌授权": "Refresh token",
     "机密客户端（推荐，服务端应用，有客户端密钥）": "Confidential client (recommended; server-side app with a client secret)",
     "公共客户端（单页或移动应用，无密钥，必须 PKCE）": "Public client (single-page or mobile app; no secret, PKCE required)",

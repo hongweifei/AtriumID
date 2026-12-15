@@ -179,18 +179,19 @@ func (s *Server) buildRegisteredClient(request *registrationRequest, token *stor
 	if len(grants) == 0 {
 		grants = []string{"authorization_code"}
 	}
+	public := method == "none"
 	redirects := normalizeClientValues(request.RedirectURIs)
 	if clientGrantsRequireRedirects(grants) && len(redirects) == 0 {
 		return nil, "", nil, fmt.Errorf("%w: redirect_uris 必填", errRegistrationRedirect)
 	}
 	for _, uri := range redirects {
-		if err := validateClientURI(uri); err != nil {
+		if err := validateClientRedirectURI(uri, public); err != nil {
 			return nil, "", nil, fmt.Errorf("%w: %s", errRegistrationRedirect, err)
 		}
 	}
 	postLogout := normalizeClientValues(request.PostLogoutRedirectURIs)
 	for _, uri := range postLogout {
-		if err := validateClientURI(uri); err != nil {
+		if err := validateClientRedirectURI(uri, public); err != nil {
 			return nil, "", nil, fmt.Errorf("%w: %s", errRegistrationRedirect, err)
 		}
 	}

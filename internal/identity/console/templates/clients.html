@@ -92,7 +92,7 @@
           </div>
         </div>
         <label class="field"><span>{{T "回调地址，每行一个"}}</span><textarea name="redirect_uris" placeholder="https://app.example.com/oidc/callback"></textarea></label>
-        <p class="field-hint">{{T "仅授权码客户端需要回调地址；仅使用客户端凭证的机器客户端可留空。"}}</p>
+        <p class="field-hint">{{T "授权码客户端需要回调地址；公共客户端可使用 https、回环 http 或自定义 scheme（例如 myapp://callback），机密客户端仅支持 https 或回环 http；仅使用客户端凭证的机器客户端可留空。"}}</p>
         <label class="field"><span>{{T "登出后回调地址，每行一个"}}</span><textarea name="post_logout_redirect_uris" placeholder="https://app.example.com/"></textarea></label>
         <div class="form-actions sticky"><button class="btn primary" type="submit">{{T "创建客户端"}}</button></div>
       </form>

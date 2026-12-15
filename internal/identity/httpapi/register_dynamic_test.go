@@ -182,4 +182,37 @@ func TestDynamicRegistrationEndToEnd(t *testing.T) {
 	if publicService.Code != http.StatusBadRequest || !strings.Contains(publicService.Body.String(), "invalid_client_metadata") {
 		t.Fatalf("public client_credentials registration = %d %s", publicService.Code, publicService.Body.String())
 	}
+
+	customPublic := request("Bearer "+value, `{
+		"client_name":"Native",
+		"redirect_uris":["myapp://callback"],
+		"post_logout_redirect_uris":["myapp://logout"],
+		"token_endpoint_auth_method":"none",
+		"scope":"openid"
+	}`)
+	if customPublic.Code != http.StatusCreated {
+		t.Fatalf("public custom registration = %d %s", customPublic.Code, customPublic.Body.String())
+	}
+	var customPublicResponse registrationResponse
+	if err := json.Unmarshal(customPublic.Body.Bytes(), &customPublicResponse); err != nil {
+		t.Fatalf("decode custom public response: %v", err)
+	}
+	if len(customPublicResponse.RedirectURIs) != 1 || customPublicResponse.RedirectURIs[0] != "myapp://callback" ||
+		len(customPublicResponse.PostLogoutRedirectURIs) != 1 {
+		t.Fatalf("custom public response = %+v", customPublicResponse)
+	}
+	customPublicClient, err := st.ClientByClientID(context.Background(), customPublicResponse.ClientID)
+	if err != nil || !customPublicClient.IsPublic || !customPublicClient.RequirePKCE {
+		t.Fatalf("custom public client = %+v, %v", customPublicClient, err)
+	}
+
+	customConfidential := request("Bearer "+value, `{
+		"client_name":"ConfidentialNative",
+		"redirect_uris":["myapp://callback"],
+		"token_endpoint_auth_method":"client_secret_basic",
+		"scope":"openid"
+	}`)
+	if customConfidential.Code != http.StatusBadRequest || !strings.Contains(customConfidential.Body.String(), "invalid_redirect_uri") {
+		t.Fatalf("confidential custom registration = %d %s", customConfidential.Code, customConfidential.Body.String())
+	}
 }

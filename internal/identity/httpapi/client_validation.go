@@ -70,6 +70,102 @@ func loopbackHost(host string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
+// reservedRedirectSchemes are standard or dangerous schemes that must never be
+// treated as a native application callback. HTTPS and loopback HTTP are handled
+// by validateClientURI.
+var reservedRedirectSchemes = map[string]struct{}{
+	"http":       {},
+	"https":      {},
+	"javascript": {},
+	"data":       {},
+	"file":       {},
+	"vbscript":   {},
+	"about":      {},
+	"blob":       {},
+	"filesystem": {},
+	"urn":        {},
+	"mailto":     {},
+	"tel":        {},
+	"sms":        {},
+}
+
+// validateClientRedirectURI validates a browser redirect target for a client.
+// Confidential clients accept only HTTPS and loopback HTTP. Public clients may
+// additionally register an exact custom-scheme URI; the stored value is matched
+// verbatim, so the scheme must already be lowercase.
+func validateClientRedirectURI(raw string, public bool) error {
+	trimmed := strings.TrimSpace(raw)
+	u, err := url.Parse(trimmed)
+	if err != nil {
+		return fmt.Errorf("地址无法解析：%s", raw)
+	}
+	if u.Scheme == "" || u.Scheme == "http" || u.Scheme == "https" {
+		return validateClientURI(trimmed)
+	}
+	if !public {
+		return fmt.Errorf("机密客户端回调地址必须使用 https：%s", raw)
+	}
+	return validateCustomSchemeURI(trimmed)
+}
+
+// validateCustomSchemeURI accepts RFC 3986 absolute URIs with an application
+// scheme, such as myapp://callback or com.example.app:/oauth2redirect.
+func validateCustomSchemeURI(raw string) error {
+	if strings.Contains(raw, "*") {
+		return fmt.Errorf("自定义 scheme 地址不能包含通配符：%s", raw)
+	}
+	if strings.Contains(raw, "#") {
+		return fmt.Errorf("地址不能包含片段：%s", raw)
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return fmt.Errorf("地址无法解析：%s", raw)
+	}
+	colon := strings.IndexByte(raw, ':')
+	if colon <= 0 {
+		return fmt.Errorf("自定义 scheme 地址必须包含有效的 scheme：%s", raw)
+	}
+	scheme := raw[:colon]
+	if scheme != strings.ToLower(scheme) {
+		return fmt.Errorf("自定义 scheme 必须使用小写：%s", raw)
+	}
+	if !validScheme(scheme) {
+		return fmt.Errorf("自定义 scheme 格式无效：%s", raw)
+	}
+	if _, reserved := reservedRedirectSchemes[scheme]; reserved {
+		return fmt.Errorf("不允许使用保留 scheme：%s", scheme)
+	}
+	if u.User != nil {
+		return fmt.Errorf("地址不能包含用户信息：%s", raw)
+	}
+	target := u.Host + u.Path
+	if target == "" {
+		target = u.Opaque
+	}
+	if strings.Trim(target, "/") == "" {
+		return fmt.Errorf("自定义 scheme 地址必须包含回调目标：%s", raw)
+	}
+	return nil
+}
+
+// validScheme reports whether value follows the RFC 3986 scheme grammar:
+// ALPHA *( ALPHA / DIGIT / "+" / "-" / "." ).
+func validScheme(value string) bool {
+	if value == "" {
+		return false
+	}
+	for index := range len(value) {
+		ch := value[index]
+		switch {
+		case 'a' <= ch && ch <= 'z', 'A' <= ch && ch <= 'Z':
+		case index > 0 && ('0' <= ch && ch <= '9' || ch == '+' || ch == '-' || ch == '.'):
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 // normalizeClientValues trims, drops empty entries and removes duplicates while keeping
 // the caller's order.
 func normalizeClientValues(values []string) []string {
@@ -122,12 +218,12 @@ func validateClientSettings(c *store.Client) error {
 	c.Scopes = normalizeClientValues(c.Scopes)
 	c.BackchannelLogoutURI = strings.TrimSpace(c.BackchannelLogoutURI)
 	for _, uri := range c.RedirectURIs {
-		if err := validateClientURI(uri); err != nil {
+		if err := validateClientRedirectURI(uri, c.IsPublic); err != nil {
 			return err
 		}
 	}
 	for _, uri := range c.PostLogoutRedirectURIs {
-		if err := validateClientURI(uri); err != nil {
+		if err := validateClientRedirectURI(uri, c.IsPublic); err != nil {
 			return err
 		}
 	}
@@ -165,6 +261,7 @@ func validateClientSettings(c *store.Client) error {
 		return fmt.Errorf("客户端必须注册 openid 范围")
 	}
 	if c.IsPublic {
+		c.RequirePKCE = true
 		if len(c.SecretHash) != 0 {
 			return fmt.Errorf("公共客户端不能持有密钥")
 		}

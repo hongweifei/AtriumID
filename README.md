@@ -115,7 +115,7 @@ curl -sS -X POST https://id.example.com/admin/v1/clients \
   -d '{"tenant_id":"<tenant-id>","client_id":"matrix","name":"Matrix","redirect_uris":["https://matrix.example.com/oidc/callback"],"grant_types":["authorization_code","refresh_token"],"scopes":["openid","profile","email","offline_access"],"backchannel_logout_uri":"https://matrix.example.com/oidc/backchannel-logout"}'
 ```
 
-客户端密钥只在创建响应中出现一次。
+客户端密钥只在创建响应中出现一次。公共客户端（例如移动应用）可以注册自定义 scheme 回调（如 `myapp://callback`），必须精确匹配、使用小写 scheme，且不能包含通配符或片段；机密客户端只能使用 `https` 或回环 `http` 回调。
 
 ## 关键不变量
 

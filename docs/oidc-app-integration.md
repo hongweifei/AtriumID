@@ -32,10 +32,11 @@ GET https://id.example.com/.well-known/openid-configuration
 
 回调地址规则：
 
-- 必须是绝对地址，且使用 `https`。
-- 仅回环地址允许使用 `http`：`localhost`、`127.0.0.1`、`[::1]`。
-- 不接受 URI 片段（`#`）。
-- 自定义 scheme（例如 `myapp://callback`）当前不受支持，移动应用应使用回环重定向或已声明的 https 回调。
+- 必须是绝对地址。机密客户端只接受 `https`；仅回环地址允许使用 `http`：`localhost`、`127.0.0.1`、`[::1]`。
+- 公共客户端还可以注册自定义 scheme 回调（例如 `myapp://callback`、`com.example.app:/oauth2redirect`）：scheme 必须小写，必须包含非空回调目标，不能包含片段（`#`）、用户信息或通配符。
+- 保留或危险 scheme（`http`、`https`、`javascript`、`data`、`file`、`vbscript`、`about`、`blob`、`filesystem`、`urn`、`mailto`、`tel`、`sms`）不能作为自定义 scheme。
+- 回调地址按注册字符串精确匹配，不做通配符或前缀匹配。
+- `post_logout_redirect_uris` 对公共客户端遵循相同的自定义 scheme 规则；`backchannel_logout_uri` 始终只能使用 `https` 或回环 `http`。
 
 授权类型允许值为 `authorization_code`、`refresh_token` 和 `client_credentials`。范围允许值为 `openid`、`profile`、`email`、`offline_access`、`atrium.admin`、`authorization` 和 `atrium.service`。可代表用户授权的客户端（注册了 `authorization_code` 或 `refresh_token`）必须注册 `openid`；仅使用 `client_credentials` 的机器客户端不需要 `openid`。`offline_access` 需要同时注册 `refresh_token`。
 
@@ -115,10 +116,18 @@ curl -sS https://id.example.com/token \
 移动应用视为公共客户端：
 
 - 使用系统浏览器（ASWebAuthenticationSession / Custom Tabs），不要使用内嵌 WebView。
-- 使用 PKCE S256。
-- 使用回环地址或受控 https 回调；当前不接受自定义 scheme。
+- 使用 PKCE S256；公共客户端始终强制 PKCE。
+- 优先使用 Universal Links / App Links（https）回调；公共客户端也可以注册自定义 scheme 回调（如 `myapp://callback`），按注册字符串精确匹配。
 - 令牌保存在系统钥匙串，不写入普通文件或日志。
 - 登出时同时清理本地令牌并调用 RP 主动登出。
+
+### 自定义 scheme 回调
+
+- 自定义 scheme 仅对公共客户端开放，机密客户端只能使用 `https` 或回环 `http`。
+- scheme 必须使用小写字母，并符合 RFC 3986；例如 `myapp://callback`、`com.example.app:/oauth2redirect`。
+- 不支持通配符、前缀匹配、片段（`#`）或用户信息；配置必须与注册字符串完全一致。
+- 自定义 scheme 可能被同设备上的其他应用劫持。不要在回调 URL 中传递敏感数据，必须校验 `state`，敏感操作要求重新认证，并尽量缩短授权码和访问令牌的有效期。
+- `post_logout_redirect_uris` 同样支持公共客户端的自定义 scheme；`backchannel_logout_uri` 仍必须是 `https` 或回环 `http`。
 
 ## 4.1 机器对机器（客户端凭证）
 
