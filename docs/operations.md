@@ -220,7 +220,7 @@ curl -H "Authorization: Bearer $ATRIUM_METRICS_TOKEN" https://id.example.com/met
 
 经过 PgBouncer 事务池连接 PostgreSQL 时，必须追加 `default_query_exec_mode=simple_protocol`（或为连接设置 `statement_cache_capacity=0`），否则预处理语句名在共用后端时冲突，表现为 `prepared statement ... already exists`。
 
-数据库结构以 `schema/` 下每个方言唯一的当前 schema 为准：程序在空数据库首次启动时创建该结构；已有非空数据库若缺少新标记会被拒绝启动，不会自动补建或兼容旧结构。schema 变更需要全新数据库，部署脚本不执行结构变更或回滚；升级前应确认目标后端具备对应的备份能力。两种后端的完整语义差异见 [`database.md`](database.md)。
+数据库结构以 `schema/postgres.sql` 与 `schema/libsql.sql` 的最新结构为唯一事实来源。`identityd serve`、`identityd bootstrap`、`syncsd` 与安装流程会自动调用结构对账：空数据库应用完整结构；已有数据库按实际状态自动补齐缺失表、可空或带默认值的列、索引、触发器、PostgreSQL 函数与幂等种子行，并保留现有数据；定义变化的触发器与 PostgreSQL 函数会自动重建。破坏性差异包括多余列、类型或可空性/默认值/生成列变化、约束差异、索引定义变化或多余索引、多余或已移除触发器；这些情况会返回 `store.ErrSchemaConflict` 与具体人工操作清单，不修改数据库对象或结构指纹。系统不提供破坏性自动执行开关；`identityd schema plan` 用于只读诊断并在存在人工操作项时返回非零，`identityd schema apply` 仅执行安全增量。两种后端的完整语义差异见 [`database.md`](database.md)。
 
 ## 备份与恢复
 
@@ -246,27 +246,27 @@ curl -H "Authorization: Bearer $ATRIUM_METRICS_TOKEN" https://id.example.com/met
 
 ## 升级与回滚
 
-账号服务器只在空数据库首次启动时按方言创建 `schema/` 下的当前结构；已有非空数据库若缺少新标记会被拒绝启动。schema 变更需要全新数据库，不执行自动结构升级，也不提供 schema 回滚。
+最新结构以 `schema/postgres.sql` 与 `schema/libsql.sql` 为准。启动路径和安装流程会自动执行安全增量对账；`identityd schema plan` 可只读诊断当前差异与人工操作项，`identityd schema apply` 仅执行安全增量。破坏性差异不会被自动应用，也不存在破坏性自动执行开关。
 
 Docker Compose 的安全路径：
 
 ```bash
 cd deploy
 ./upgrade.sh snapshot          # 导出数据库/密钥/归档，记录镜像与 git 版本，生成 SHA256SUMS
-./upgrade.sh apply --yes       # 生成快照、构建镜像并重启服务
+./upgrade.sh apply --yes       # 快照、构建镜像、schema plan、停止服务、schema apply、启动
 ./upgrade.sh rollback <目录>   # 校验快照，恢复数据库/密钥/归档并保持服务停止
 ```
 
-`apply` 不执行任何 schema 工作；新版本启动时只对空数据库创建当前结构，遇到已有非空数据库且缺少新标记时会快速失败。`apply` 在任何步骤失败都会保留快照路径。`rollback` 只恢复升级前的数据、配置与密钥，不会把新二进制重新指向恢复前的数据库；恢复后必须部署快照 `revision.txt` 对应的二进制或镜像，再启动服务并核对启动日志与健康检查。若本次升级包含 schema 变更，应按全新数据库重新部署，不能依赖 `apply` 或 `rollback` 完成结构转换。
+`upgrade.sh apply` 在构建镜像后先运行 `identityd schema plan`；计划要求人工操作时立即失败，不停止现有服务，也不修改数据库。计划通过后停止 `identityd` 与 `syncsd`，使用新镜像执行 `identityd schema apply`，成功后才启动新服务；启动路径还会再次自动对账。若 `schema apply` 或启动失败，服务保持停止，数据库不会执行破坏性修改，安全增量在事务内整体回滚；请按错误清单在维护窗口显式处理，或使用 `./upgrade.sh rollback <目录>` 恢复快照。`apply` 在任何步骤失败都会保留快照路径。`rollback` 只恢复升级前的数据、配置与密钥，不会把新二进制重新指向恢复前的数据库；恢复后必须部署快照 `revision.txt` 对应的二进制或镜像，再启动服务并核对启动日志与健康检查。
 
 `upgrade.sh` 根据 `ATRIUM_DATABASE_URL` 决定是否启动 `compose.postgres.yaml` 的 `postgres` 服务与服务等待。PostgreSQL 内置部署由脚本直接快照；外部托管 PostgreSQL 与远程 Turso 不由脚本创建数据库服务：外部 PostgreSQL 的数据库快照应由云厂商或 `pg_dump` 完成，远程 Turso 由 Turso 托管备份，`upgrade.sh snapshot`/`apply` 会明确拒绝并停止，需要先在 Turso 侧完成快照与恢复准备。本地 libSQL 部署的快照包含数据库文件与 WAL/SHM（Docker）或 sqlite3 在线备份（原生），完成同样的“先验证、再恢复”流程，并把快照时间与镜像版本一起记录；恢复后同样先部署与快照匹配的二进制。`deploy/distributed.md` 的多节点部署不会自动执行本脚本。
 
-原生部署对等流程：`backup-native.sh` → 停止服务 → 部署与快照匹配的二进制 → `restore-native.sh <目录> --yes` → 启动 → 核对启动日志与健康检查。Windows 使用 `backup-native.ps1`/`restore-native.ps1 -Backup <目录>`。Linux 备份脚本会校验 gzip/tar 并生成 `SHA256SUMS`，恢复脚本在删除 schema 或覆盖本地数据库文件前再次校验；Windows 脚本校验归档可读性与数据库产物非空，恢复前同样完成校验。
+原生部署升级流程：`backup-native.sh` → 部署新二进制 → 启动服务（自动执行安全对账）；对账提示人工操作时按清单在维护窗口处理。恢复流程：停止服务 → 部署与快照匹配的二进制 → `restore-native.sh <目录> --yes` → 启动 → 核对启动日志与健康检查。Windows 升级与恢复使用 `backup-native.ps1`/`restore-native.ps1 -Backup <目录>`。Linux 备份脚本会校验 gzip/tar 并生成 `SHA256SUMS`，恢复脚本在删除 schema 或覆盖本地数据库文件前再次校验；Windows 脚本校验归档可读性与数据库产物非空，恢复前同样完成校验。
 
 能回滚与不能回滚的边界：
 
 - 能回滚：整个数据库、密钥目录与归档参与者在快照时刻的一致状态；应用二进制与配置版本（配置另有 `.bak` 回滚）。
-- 不能回滚：schema 变更（需要全新数据库，不提供结构回滚）、快照之后新写入的数据（恢复会丢失）、已轮换并移除的字段密钥（旧 TOTP 材料仍不可解密）、Matrix/MAS 层数据（由 `deploy/matrix` 独立编排与备份）。
+- 不能回滚：快照之后新写入的数据（恢复会丢失）、已轮换并移除的字段密钥（旧 TOTP 材料仍不可解密）、Matrix/MAS 层数据（由 `deploy/matrix` 独立编排与备份）。破坏性结构变更不在自动对账范围内；如已在维护窗口人工执行，只能通过快照恢复整个数据库，不能单独回滚某条结构语句。
 - 回滚后不要保留新版本写入的数据副本，也不要让新二进制连接恢复前的数据库；数据库与二进制必须成对恢复。
 
 ## 配置回滚与日志

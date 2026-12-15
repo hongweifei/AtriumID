@@ -49,7 +49,7 @@ http://127.0.0.1:8090/
 
 1. 环境检查：配置目录、数据目录、端口与安装状态。
 2. 安装选项：站点域名、数据库连接（PostgreSQL 简单模式自动创建数据库、高级模式使用完整连接串；也可填写 `libsql://` 远程地址与访问令牌，或 `file:/var/lib/atrium/atrium.db` 本地路径）、证书（自签名或 PEM）、管理员、Matrix 与归档参数。
-3. 执行：生成字段密钥、管理令牌、RSA 签名密钥与证书；空数据库首次启动时按方言创建 `schema/` 下的当前结构，并完成租户初始化。
+3. 执行：生成字段密钥、管理令牌、RSA 签名密钥与证书；服务启动时自动对最新结构执行数据库对账，并完成租户初始化。
 4. 完成：同一进程转入账号服务器，关闭安装端口，提供控制台地址与一次性凭据。
 
 选择 Matrix 后写入 `matrix.enabled`，`atrium-syncsd.path` 触发同步服务；选择归档后写入 `archive.enabled`，`atrium-archiver.path` 触发归档参与者。未选择的组件不会启动。
@@ -72,7 +72,7 @@ ssh -L 8090:127.0.0.1:8090 root@server
 
 本地 libSQL 为单写者模型，事务开始即获取写锁，长事务会阻塞其他写操作，应用层应保持事务短小。本地文件只适合单节点部署；多节点共享同一数据库时应选择 PostgreSQL 或远程 Turso/libSQL。
 
-数据库结构以 `schema/` 下每个方言唯一的当前 schema 为准：程序在空数据库首次启动时创建该结构；已有非空数据库若缺少新标记会被拒绝启动。schema 变更需要全新数据库，服务不会自动升级或回滚既有结构，备份与恢复仍按后端的独立流程执行。
+数据库结构以 `schema/postgres.sql` 与 `schema/libsql.sql` 的最新结构为唯一事实来源。服务启动时自动执行结构对账：空数据库应用完整结构；已有数据库按实际状态自动补齐安全增量并保留数据；删除列或表、类型与约束变更等破坏性差异会快速失败并给出具体人工操作清单，不提供破坏性自动执行开关。运维可使用 `identityd schema plan` 只读诊断，或使用 `identityd schema apply` 仅执行安全增量；备份与恢复仍按后端的独立流程执行。
 
 ## 安装后调整
 
@@ -97,7 +97,7 @@ systemctl restart atrium-identityd.service
 
 - 配置：`/etc/atrium/atrium.env`，首次安装成功后写入。
 - 数据：`/var/lib/atrium`，包含证书、签名密钥、`bootstrap.json` 与归档数据。
-- 升级：替换 `/opt/atrium` 下的可执行文件，重启对应服务；不需要重新安装。
+- 升级：替换 `/opt/atrium` 下的可执行文件，重启对应服务；启动时自动执行结构对账，安全增量自动应用，破坏性差异会返回错误与人工操作清单。升级前先运行 `backup-native.sh`，对账失败时按清单处理并使用备份恢复。
 - 重新安装：停止服务，删除 `/etc/atrium/atrium.env`（保留数据目录或一并清理），重启账号服务器进入安装向导。
 - 备份：`./backup-native.sh`；恢复：`./restore-native.sh <备份目录> [--yes]`。PostgreSQL 产物为 `database.sql.gz`；本地 libSQL 在存在 `sqlite3` 时使用 `.backup` 生成 `database.db.gz`，否则停止服务后生成 `database.db.tar.gz`；远程 `libsql://` 由 Turso 托管备份与恢复，脚本会明确拒绝并返回非零。
 - 卸载：`./uninstall-service.sh`，默认保留数据；`--purge` 一并删除。

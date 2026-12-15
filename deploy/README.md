@@ -63,7 +63,7 @@ ATRIUM_ARCHIVER_DATABASE_AUTH_TOKEN=<访问令牌>
 
 备份、恢复与升级按后端区分：PostgreSQL 继续使用 `pg_dump`/`psql`，产物为 `database.sql.gz`；本地 libSQL 在停止写入服务后打包数据库与 WAL/SHM（Docker 产物 `database.db.tar.gz`），原生部署优先使用 `sqlite3 .backup`（`database.db.gz`）；远程 `libsql://` 由 Turso 托管备份与恢复，本地脚本会明确拒绝。
 
-数据库结构以 `schema/` 下每个方言唯一的当前 schema 为准：程序在空数据库首次启动时创建该结构；已有非空数据库若缺少新标记会被拒绝启动，不会自动补建或兼容旧结构。schema 变更需要全新数据库，部署脚本不执行结构变更或回滚，备份与恢复仍按后端产物进行。完整差异见 [`docs/database.md`](../docs/database.md)。
+数据库结构以 `schema/postgres.sql` 与 `schema/libsql.sql` 的最新结构为唯一事实来源。`identityd serve`、`identityd bootstrap`、`syncsd` 与安装流程会自动执行结构对账：空数据库应用完整结构；已有数据库按实际状态自动补齐安全增量，包括缺失表、可空或带默认值的列、索引、触发器、PostgreSQL 函数与幂等种子行，并保留现有数据。删除列或表、类型与约束变更等破坏性差异会快速失败并给出具体人工操作清单，不提供破坏性自动执行开关。可使用 `identityd schema plan` 只读诊断，`identityd schema apply` 仅执行安全增量；完整差异见 [`docs/database.md`](../docs/database.md)。
 
 ## 显式配置部署
 
@@ -214,7 +214,7 @@ docker compose --env-file atrium.env -f compose.yaml -f compose.postgres.yaml lo
 # 备份（数据库、密钥、归档状态；libSQL 本地文件会短暂停止写入服务）
 ./backup.sh
 
-# 升级与回滚（会校验快照并保留升级前数据库；schema 变更需要全新数据库；远程 Turso 需在 Turso 侧备份）
+# 升级与回滚（会校验快照并在停止服务后执行安全结构对账；远程 Turso 需在 Turso 侧备份）
 ./upgrade.sh snapshot
 ./upgrade.sh apply --yes
 ./upgrade.sh rollback backups/upgrade-<时间戳>
@@ -222,10 +222,12 @@ docker compose --env-file atrium.env -f compose.yaml -f compose.postgres.yaml lo
 # 手工等价命令
 ./backup.sh
 docker compose --env-file atrium.env -f compose.yaml -f compose.postgres.yaml build identityd syncsd
+docker compose --env-file atrium.env -f compose.yaml -f compose.postgres.yaml run --rm --no-deps identityd /usr/local/bin/identityd schema plan
+docker compose --env-file atrium.env -f compose.yaml -f compose.postgres.yaml run --rm --no-deps identityd /usr/local/bin/identityd schema apply
 docker compose --env-file atrium.env -f compose.yaml -f compose.postgres.yaml up -d identityd syncsd
 ```
 
-`upgrade.sh apply` 的升级前快照依赖 `backup.sh`：远程 `libsql://` 部署会在生成快照时得到明确错误并停止，此时应先按 Turso 流程完成快照，再手动构建并重启服务；schema 变更需要全新数据库，不能通过升级脚本完成。
+`upgrade.sh apply` 的升级前快照依赖 `backup.sh`：远程 `libsql://` 部署会在生成快照时得到明确错误并停止，此时应先按 Turso 流程完成快照，再手动构建并重启服务。构建镜像后，脚本先运行 `identityd schema plan`，再停止 `identityd` 与 `syncsd`，使用新镜像执行 `identityd schema apply`，成功后才启动新服务。对账计划要求人工操作或 `schema apply` 遇到破坏性差异时，服务保持停止，数据库不会执行破坏性修改；请按错误清单在维护窗口显式处理，或使用 `./upgrade.sh rollback <快照目录>` 恢复快照。
 
 ## 端口
 

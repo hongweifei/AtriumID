@@ -11,7 +11,7 @@
 | `archiver` | `archiver/` | 组织可审计路径的无头客户端：加入加密房间、解密、归档、受审计的检索接口 |
 | `client` | `client/` | 品牌化 Web 客户端：组织账号登录、空间与会话、设备验证、密钥备份恢复、加密附件与新建私密会话，默认运行于 `/app/`，相对构建产物也可挂到其他前缀 |
 | `internal/identity/policy` | `internal/identity/policy` | 纯决策函数：权限并集与分级授权、多因素触发、加密策略 |
-| `schema` | `schema` | 当前数据库结构：PostgreSQL 与 libSQL 两份完整结构及种子数据 |
+| `schema` | `schema` | 最新数据库结构：PostgreSQL 与 libSQL 两份完整结构、幂等种子数据与空库/已有库对账来源 |
 
 ## 技术选型
 
@@ -40,7 +40,7 @@ atrium/
   internal/platform/mail        交易邮件与告警邮件投递
   internal/platform/audit       审计哈希链
   internal/platform/config      环境配置加载与校验
-  internal/platform/database    统一数据库适配、数据库结构初始化与连接管理
+  internal/platform/database    统一数据库适配、连接管理与结构对账执行
   internal/platform/crypto      字段级封装加密
   internal/platform/envfile     环境文件读取与合并
   internal/platform/i18n        语言协商、消息目录与本地化中间件
@@ -54,7 +54,7 @@ atrium/
   deploy/matrix/mas-templates  MAS 完整模板与翻译（上游 1.31.0）
   deploy/matrix/mas-theme      MAS 模板主题与账号页受控脚本
   docs                 架构与运维文档
-  schema               当前数据库结构（PostgreSQL 与 libSQL）
+  schema               最新数据库结构（PostgreSQL 与 libSQL，空库初始化与已有库自动对账）
 ```
 
 ## 快速开始
@@ -78,7 +78,7 @@ Linux 原生服务部署：执行 `make build-linux`，把 `dist/atrium-linux-am
 
 Windows 服务器：在仓库根目录执行 `.\build-windows.ps1`，把 `dist/atrium-windows-amd64` 复制到服务器，以管理员身份运行 `install-service.ps1`，浏览器完成首次安装。`-Zip` 同时生成压缩包。详见 `deploy/windows.md`。
 
-一条命令完成密钥生成、数据库启动、数据库结构初始化、租户与管理员创建、账号服务器启动。默认使用 PostgreSQL；也可在 `deploy/atrium.env` 中把 `ATRIUM_DATABASE_URL` 与归档对应连接改为远程 `libsql://` 或本地 `file:` 路径，详见 `deploy/README.md` 与 [`docs/database.md`](docs/database.md)。启用 Matrix 使用 `./up.sh matrix`，启用归档使用 `./up.sh archive`，具体字段见 `deploy/README.md`。Matrix 层同时提供品牌化 Web 客户端，入口为 `https://<matrix 域名>/app/`；MAS 的登录、注册、恢复、同意、设备码与错误页由仓库内完整模板与翻译直接渲染为 Atrium 品牌界面；账号 React 页面保留上游应用；所有 MAS 页面加载同一同源受控脚本，把动态可见文案与整段原始 Matrix ID 行归一化为组织账号，协议属性不变。客户端安全面板支持 SAS 设备验证与恢复密钥/密钥备份，时间线支持加密图片、文件、音频与视频附件（上限 200 MiB），并可新建私密加密会话；详见 `client/README.md` 与 `deploy/matrix/README.md`。
+一条命令完成密钥生成、数据库启动、数据库结构初始化和自动对账、租户与管理员创建、账号服务器启动。已有数据库启动时会按实际结构自动补齐缺失的表、可空或默认列、索引、触发器与函数；破坏性差异会快速失败并给出人工操作清单，可用 `identityd schema plan` 查看差异。默认使用 PostgreSQL；也可在 `deploy/atrium.env` 中把 `ATRIUM_DATABASE_URL` 与归档对应连接改为远程 `libsql://` 或本地 `file:` 路径，详见 `deploy/README.md` 与 [`docs/database.md`](docs/database.md)。启用 Matrix 使用 `./up.sh matrix`，启用归档使用 `./up.sh archive`，具体字段见 `deploy/README.md`。Matrix 层同时提供品牌化 Web 客户端，入口为 `https://<matrix 域名>/app/`；MAS 的登录、注册、恢复、同意、设备码与错误页由仓库内完整模板与翻译直接渲染为 Atrium 品牌界面；账号 React 页面保留上游应用；所有 MAS 页面加载同一同源受控脚本，把动态可见文案与整段原始 Matrix ID 行归一化为组织账号，协议属性不变。客户端安全面板支持 SAS 设备验证与恢复密钥/密钥备份，时间线支持加密图片、文件、音频与视频附件（上限 200 MiB），并可新建私密加密会话；详见 `client/README.md` 与 `deploy/matrix/README.md`。
 
 配置 `ATRIUM_REGISTRATION_TENANT` 后，登录页提供自助注册与找回密码入口。GitHub、QQ 与微信登录可在管理后台“安装配置”页填写，回调地址由站点域名自动生成；通用 OIDC 使用 `ATRIUM_UPSTREAM_*` 环境变量配置。管理后台“品牌”页可以为每个租户设置独立的登录品牌。部署完成后，浏览器打开 `https://<域名>/console/`；站点域名为 `localhost` 时使用 `https://localhost:8443/console/`。使用 `bootstrap.json` 中的租户标识与管理员账号登录管理控制台。用户、组织单元、组、角色、加密与多因素策略、OIDC 客户端、空间与审计日志都可以在控制台完成。
 

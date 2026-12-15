@@ -1,5 +1,6 @@
-// Package schema embeds the two current database schemas. A schema is applied
-// once to an empty database; there is no schema version history or upgrade path.
+// Package schema embeds the latest PostgreSQL and libSQL schemas. They are applied to
+// empty databases and used as the desired catalog for reconciling existing databases;
+// there is no versioned migration history.
 package schema
 
 import (

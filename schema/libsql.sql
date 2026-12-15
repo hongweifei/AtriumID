@@ -1,8 +1,10 @@
--- Current libSQL/SQLite schema for Atrium. Applied once to an empty database.
+-- Current libSQL/SQLite schema for Atrium. Applied to an empty database and
+-- reconciled against existing databases by inspecting their actual state.
 
 CREATE TABLE schema_state (
     singleton INTEGER PRIMARY KEY DEFAULT 1 CHECK (singleton = 1),
-    initialized_at TEXT NOT NULL
+    initialized_at TEXT NOT NULL,
+    schema_hash TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE app_tenant (
@@ -353,7 +355,7 @@ CREATE TABLE audit_head (
     seq INTEGER NOT NULL,
     hash BLOB NOT NULL
 );
-INSERT INTO audit_head (singleton, seq, hash)
+INSERT OR IGNORE INTO audit_head (singleton, seq, hash)
 VALUES (1, 0, X'010f888611ec7f2c46379af09c2503e87f6476774e9af7db56c3959e03aa7439');
 
 CREATE TABLE audit_prune_anchor (
@@ -668,7 +670,7 @@ CREATE TABLE runtime_lock (
     updated_at TEXT NOT NULL
 );
 
-INSERT INTO permission (key, description) VALUES
+INSERT OR IGNORE INTO permission (key, description) VALUES
     ('platform.tenant.manage', '创建与停用租户'),
     ('platform.role.bind', '绑定平台级角色'),
     ('identity.user.read', '读取用户目录'),
@@ -699,7 +701,7 @@ INSERT INTO permission (key, description) VALUES
     ('saml.sp.read', '读取 SAML 服务提供方与身份提供方元数据'),
     ('saml.sp.manage', '管理 SAML 服务提供方');
 
-INSERT INTO iam_role (id, tenant_id, key, name, description, platform_managed, created_at) VALUES
+INSERT OR IGNORE INTO iam_role (id, tenant_id, key, name, description, platform_managed, created_at) VALUES
     ('00000000-0000-0000-0000-0000000000a1', NULL, 'platform.admin', '平台管理员', '跨租户的平台管理角色', 1, strftime('%Y-%m-%dT%H:%M:%f000Z','now')),
     ('00000000-0000-0000-0000-0000000000a2', NULL, 'tenant.admin', '租户管理员', '租户范围内的目录、策略与会话管理', 0, strftime('%Y-%m-%dT%H:%M:%f000Z','now')),
     ('00000000-0000-0000-0000-0000000000a3', NULL, 'org.manager', '组织管理者', '组织单元与协作空间管理', 0, strftime('%Y-%m-%dT%H:%M:%f000Z','now')),
@@ -707,14 +709,14 @@ INSERT INTO iam_role (id, tenant_id, key, name, description, platform_managed, c
     ('00000000-0000-0000-0000-0000000000a5', NULL, 'space.admin', '空间管理员', '协作空间内最高权限', 0, strftime('%Y-%m-%dT%H:%M:%f000Z','now')),
     ('00000000-0000-0000-0000-0000000000a6', NULL, 'space.moderator', '空间版主', '协作空间内内容管理权限', 0, strftime('%Y-%m-%dT%H:%M:%f000Z','now'));
 
-INSERT INTO role_permission (role_id, permission_key)
+INSERT OR IGNORE INTO role_permission (role_id, permission_key)
 SELECT '00000000-0000-0000-0000-0000000000a1', key FROM permission;
 
-INSERT INTO role_permission (role_id, permission_key)
+INSERT OR IGNORE INTO role_permission (role_id, permission_key)
 SELECT '00000000-0000-0000-0000-0000000000a2', key FROM permission
 WHERE key NOT LIKE 'platform.%';
 
-INSERT INTO role_permission (role_id, permission_key) VALUES
+INSERT OR IGNORE INTO role_permission (role_id, permission_key) VALUES
     ('00000000-0000-0000-0000-0000000000a3', 'identity.user.read'),
     ('00000000-0000-0000-0000-0000000000a3', 'identity.export.read'),
     ('00000000-0000-0000-0000-0000000000a3', 'directory.org_unit.manage'),

@@ -52,8 +52,15 @@ func run(ctx context.Context) error {
 	if command == "" {
 		command = "serve"
 	}
-	if command != "serve" && command != "bootstrap" {
+	if command != "serve" && command != "bootstrap" && command != "schema" {
 		return fmt.Errorf("identityd: 未知子命令 %q", command)
+	}
+	schemaSubcommand := ""
+	if command == "schema" {
+		schemaSubcommand = flags.Arg(1)
+		if schemaSubcommand != "plan" && schemaSubcommand != "apply" {
+			return fmt.Errorf("identityd: schema 子命令必须是 plan 或 apply")
+		}
 	}
 	path := *envFile
 	if path == "" {
@@ -93,6 +100,9 @@ func run(ctx context.Context) error {
 	defer st.Close()
 	st.SetEmailLinkPolicy(store.EmailLinkPolicy(cfg.PlatformEmailLinkPolicy))
 
+	if command == "schema" {
+		return runSchemaCommand(ctx, st, schemaSubcommand)
+	}
 	if err := st.EnsureSchema(ctx); err != nil {
 		return err
 	}
@@ -166,6 +176,46 @@ func run(ctx context.Context) error {
 		return serveErr
 	}
 	return shutdownErr
+}
+
+func runSchemaCommand(ctx context.Context, st *store.Store, subcommand string) error {
+	switch subcommand {
+	case "apply":
+		if err := st.EnsureSchema(ctx); err != nil {
+			return err
+		}
+		fmt.Println("数据库结构已按最新结构完成安全同步")
+		return nil
+	case "plan":
+		plan, err := st.PlanSchema(ctx)
+		if err != nil {
+			return err
+		}
+		if plan.UpToDate {
+			fmt.Println("数据库结构已是最新")
+			return nil
+		}
+		if plan.Initialize {
+			fmt.Println("当前数据库为空，启动时将应用最新完整结构")
+			return nil
+		}
+		fmt.Printf("自动安全变更 %d 项：\n", len(plan.Actions))
+		for _, action := range plan.Actions {
+			fmt.Printf("- [%s] %s\n", action.Kind, action.Description)
+		}
+		if len(plan.Seeds) > 0 {
+			fmt.Printf("- [seed_data] 同步内置权限与角色种子数据（仅补充缺失项）\n")
+		}
+		for _, note := range plan.Notes {
+			fmt.Printf("- [注意] %s\n", note)
+		}
+		if plan.HasRequired() {
+			return fmt.Errorf("%w\n%s", store.ErrSchemaConflict, plan.ConflictText())
+		}
+		return nil
+	default:
+		return fmt.Errorf("identityd: 未知 schema 子命令 %q", subcommand)
+	}
 }
 
 // firstRun serves the installation wizard until the operator completes it.

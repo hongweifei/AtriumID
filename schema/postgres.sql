@@ -1,8 +1,10 @@
--- Current PostgreSQL schema for Atrium. Applied once to an empty database.
+-- Current PostgreSQL schema for Atrium. Applied to an empty database and reconciled
+-- against existing databases by inspecting their actual state.
 
 CREATE TABLE schema_state (
     singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
-    initialized_at timestamptz NOT NULL
+    initialized_at timestamptz NOT NULL,
+    schema_hash text NOT NULL DEFAULT ''
 );
 
 CREATE TABLE app_tenant (
@@ -354,7 +356,8 @@ CREATE TABLE audit_head (
     hash bytea NOT NULL
 );
 INSERT INTO audit_head (singleton, seq, hash)
-VALUES (TRUE, 0, sha256(convert_to('atrium.audit.genesis', 'UTF8')));
+VALUES (TRUE, 0, sha256(convert_to('atrium.audit.genesis', 'UTF8')))
+ON CONFLICT DO NOTHING;
 
 CREATE TABLE audit_prune_anchor (
     singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
@@ -701,7 +704,8 @@ INSERT INTO permission (key, description) VALUES
     ('platform.identity.read', '读取平台身份目录与成员关系'),
     ('platform.identity.manage', '管理平台身份目录、成员关系与合并'),
     ('saml.sp.read', '读取 SAML 服务提供方与身份提供方元数据'),
-    ('saml.sp.manage', '管理 SAML 服务提供方');
+    ('saml.sp.manage', '管理 SAML 服务提供方')
+ON CONFLICT DO NOTHING;
 
 INSERT INTO iam_role (id, tenant_id, key, name, description, platform_managed, created_at) VALUES
     ('00000000-0000-0000-0000-0000000000a1', NULL, 'platform.admin', '平台管理员', '跨租户的平台管理角色', true, now()),
@@ -709,18 +713,22 @@ INSERT INTO iam_role (id, tenant_id, key, name, description, platform_managed, c
     ('00000000-0000-0000-0000-0000000000a3', NULL, 'org.manager', '组织管理者', '组织单元与协作空间管理', false, now()),
     ('00000000-0000-0000-0000-0000000000a4', NULL, 'member', '成员', '基础成员角色', false, now()),
     ('00000000-0000-0000-0000-0000000000a5', NULL, 'space.admin', '空间管理员', '协作空间内最高权限', false, now()),
-    ('00000000-0000-0000-0000-0000000000a6', NULL, 'space.moderator', '空间版主', '协作空间内内容管理权限', false, now());
+    ('00000000-0000-0000-0000-0000000000a6', NULL, 'space.moderator', '空间版主', '协作空间内内容管理权限', false, now())
+ON CONFLICT DO NOTHING;
 
 INSERT INTO role_permission (role_id, permission_key)
-SELECT '00000000-0000-0000-0000-0000000000a1', key FROM permission;
+SELECT '00000000-0000-0000-0000-0000000000a1', key FROM permission
+ON CONFLICT DO NOTHING;
 
 INSERT INTO role_permission (role_id, permission_key)
 SELECT '00000000-0000-0000-0000-0000000000a2', key FROM permission
-WHERE key NOT LIKE 'platform.%';
+WHERE key NOT LIKE 'platform.%'
+ON CONFLICT DO NOTHING;
 
 INSERT INTO role_permission (role_id, permission_key) VALUES
     ('00000000-0000-0000-0000-0000000000a3', 'identity.user.read'),
     ('00000000-0000-0000-0000-0000000000a3', 'identity.export.read'),
     ('00000000-0000-0000-0000-0000000000a3', 'directory.org_unit.manage'),
     ('00000000-0000-0000-0000-0000000000a3', 'collab.space.manage'),
-    ('00000000-0000-0000-0000-0000000000a3', 'policy.e2ee.read');
+    ('00000000-0000-0000-0000-0000000000a3', 'policy.e2ee.read')
+ON CONFLICT DO NOTHING;

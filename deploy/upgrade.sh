@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# 安全升级与回滚：快照数据库、密钥与归档状态，构建镜像并重启服务，从快照恢复。
+# 安全升级与回滚：快照数据库、密钥与归档状态，构建镜像、执行安全结构对账并重启服务，从快照恢复。
 #
-# 账号服务器只在空数据库首次启动时按方言创建 schema/ 下的当前结构；已有的非空数据库
-# 缺少新标记时会被拒绝启动。schema 变更需要全新数据库，不执行结构变更，也不提供 schema 回滚。
+# 最新结构位于 schema/postgres.sql 与 schema/libsql.sql。启动路径会自动对空数据库初始化，
+# 并对已有数据库执行安全增量对账；破坏性差异会被拒绝并给出人工操作清单。
+# apply 在停止服务后使用新镜像显式执行安全对账，失败时不会启动服务，可用快照恢复。
 set -euo pipefail
 
 DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -42,7 +43,7 @@ usage() {
 
 命令：
   snapshot                  生成带校验和的升级前快照
-  apply --yes               生成快照、构建镜像并重启服务
+  apply --yes               生成快照、构建镜像、安全结构对账并重启服务
   verify <备份目录>         校验快照压缩包与 SHA256SUMS
   rollback <备份目录>       校验快照、恢复数据库与密钥，但保持服务停止
 EOF
@@ -123,11 +124,28 @@ case "${1:-}" in
     snapshot
     echo "构建身份服务镜像…"
     "${COMPOSE[@]}" build identityd syncsd
+    echo "检查数据库结构对账计划…"
+    if ! "${COMPOSE[@]}" run --rm --no-deps identityd /usr/local/bin/identityd schema plan; then
+      cat >&2 <<'MSG'
+结构对账计划需要人工操作，未停止服务，未修改数据库。
+请按上方清单在维护窗口处理差异，并保留升级前快照。
+MSG
+      exit 1
+    fi
     echo "停止身份服务…"
     "${COMPOSE[@]}" stop identityd syncsd
+    echo "执行安全结构对账…"
+    if ! "${COMPOSE[@]}" run --rm --no-deps identityd /usr/local/bin/identityd schema apply; then
+      cat >&2 <<MSG
+结构对账失败：服务保持停止，数据库未执行破坏性变更，安全增量在事务内整体回滚。
+请使用 identityd schema plan 查看具体人工操作项，并在备份后显式处理。
+快照位于 $SNAPSHOT_DIR，可使用 $0 rollback $SNAPSHOT_DIR 恢复。
+MSG
+      exit 1
+    fi
     echo "启动新版本服务…"
     if ! "${COMPOSE[@]}" up -d identityd syncsd; then
-      echo "启动失败：服务未就绪或数据库被新版本拒绝。使用 $0 rollback $SNAPSHOT_DIR 恢复。" >&2
+      echo "启动失败：服务未就绪。使用 $0 rollback $SNAPSHOT_DIR 恢复。" >&2
       exit 1
     fi
     echo "升级完成。如启动失败，使用：$0 rollback $SNAPSHOT_DIR"

@@ -6,7 +6,7 @@
 
 1. 准备受管 PostgreSQL（或自建主备）或远程 Turso/libSQL，为每个节点设置相同的 `ATRIUM_DATABASE_URL` 与归档对应连接；远程 libSQL 需同时设置 `ATRIUM_DATABASE_AUTH_TOKEN` 与 `ATRIUM_ARCHIVER_DATABASE_AUTH_TOKEN`。PostgreSQL 连接池上限按节点数求和，不超过数据库上限。
 2. 每个节点加载同一份 `secrets/oidc-keys`、`ATRIUM_FIELD_KEY` 与 `ATRIUM_ADMIN_TOKEN_SHA256`。签发密钥或字段密钥不一致会导致跨节点验签失败、多因素材料不可解密。
-3. 准备空的共享数据库后启动任一节点，程序按方言在 `schema/` 下创建当前结构；已有非空数据库若缺少新标记会被拒绝启动。schema 变更需要全新数据库，不在节点间滚动执行。
+3. 准备共享数据库后启动节点，服务会自动对最新结构执行对账：空数据库初始化，已有数据库按实际状态补齐安全增量，并发启动由数据库锁串行化；破坏性差异会快速失败并给出人工操作清单，需按清单在维护窗口显式处理。
 4. 负载均衡器终结 TLS，`ATRIUM_TRUSTED_PROXIES` 填其网段，否则来源地址与地理信息头不可信。
 5. 只让一个 `syncsd` 处于服务状态；备用实例可以同时运行，重复消费依靠事件幂等键收敛，但会放大矩阵侧调用。
 6. 所有节点启用 NTP 并监控偏移，指标按 `instance` 标签抓取。
@@ -20,7 +20,7 @@
 | 数据库 | 同机 PostgreSQL 或本地 libSQL 文件 | 外部受管 PostgreSQL 或远程 Turso/libSQL |
 | 备份 | `backup.sh` 一次完成；远程 Turso 由 Turso 托管 | 数据库由外部负责，节点备份 `secrets/` 与 `data/archiver/` |
 | TLS | 应用节点直接终结 | 负载均衡器终结 |
-| 升级 | 停机后重建容器 | 逐节点替换二进制与镜像；schema 变更需要全新数据库 |
+| 升级 | 停机后重建容器 | 逐节点替换二进制与镜像；启动时自动执行安全结构对账，破坏性差异按人工清单处理 |
 | 告警 | 抓取本机指标 | 按节点聚合去重 |
 
 ## 约束

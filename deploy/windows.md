@@ -116,7 +116,7 @@ ATRIUM_DATABASE_URL=file:C:/ProgramData/Atrium/atrium.db
 
 服务账号需要对数据库文件及父目录具有读写权限；安装程序会创建缺失的父目录与文件。本地 libSQL 为单写者模型，事务开始即获取写锁，长事务会阻塞其他写入，适合单节点小规模部署；多节点共享状态应选择 PostgreSQL 或远程 Turso/libSQL。
 
-数据库结构以 `schema/` 下每个方言唯一的当前 schema 为准：程序在空数据库首次启动时创建该结构；已有非空数据库若缺少新标记会被拒绝启动，不会自动补建或兼容旧结构。schema 变更需要全新数据库，服务不会自动升级或回滚既有结构，备份与恢复仍按后端的独立流程执行。
+数据库结构以 `schema/postgres.sql` 与 `schema/libsql.sql` 的最新结构为唯一事实来源。服务启动时自动执行结构对账：空数据库应用完整结构；已有数据库按实际状态自动补齐安全增量并保留数据；删除列或表、类型与约束变更等破坏性差异会快速失败并给出具体人工操作清单，不提供破坏性自动执行开关。运维可使用 `identityd schema plan` 只读诊断，或使用 `identityd schema apply` 仅执行安全增量；备份与恢复仍按后端的独立流程执行。
 
 ## 服务与配置
 
@@ -128,7 +128,7 @@ sc.exe start atrium-identityd
 
 - 配置：数据目录下的 `atrium.env`，首次安装成功后写入。
 - 日志：数据目录下的 `logs\identityd.log`、`syncsd.log`。
-- 升级：替换可执行文件并重启服务。
+- 升级：替换可执行文件并重启服务；启动时自动执行结构对账，安全增量自动应用，破坏性差异会返回错误与人工操作清单。升级前先运行 `backup-native.ps1`，对账失败时按清单处理并使用备份恢复。
 - 重新安装：停止服务，删除 `atrium.env`，重启服务进入安装向导。
 - 备份：`backup-native.ps1 -DataDir <数据目录>`；恢复：`restore-native.ps1 -Backup <目录> -DataDir <数据目录>`。PostgreSQL 产物为 `database.sql`；本地 libSQL 在存在 `sqlite3` 时使用 `.backup` 生成 `database.db.gz`，否则停止服务后生成 `database.db.tar.gz`；远程 `libsql://` 由 Turso 托管备份与恢复，脚本会明确拒绝。
 - 卸载：`uninstall-service.ps1 -DataDir <数据目录>`，默认保留数据；`-Purge` 一并删除。
