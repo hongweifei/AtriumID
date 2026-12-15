@@ -4,6 +4,12 @@
 
 账号服务器是权威身份源：凭证、多因素认证、授权、目录、策略与审计全部在此产生。Matrix 负责消息与会话，同步服务把账号服务器的状态单向投影到 Matrix，任何方向都不允许 Matrix 侧反过来修改身份数据。用户只使用组织账号登录，Matrix 专有概念不出现在登录与账号管理界面。
 
+## 配置分层
+
+环境变量只用于进程引导与部署集成，包括数据库连接、监听地址、签发者、TLS 与 SAML 材料、签名密钥、字段加密密钥、令牌摘要、秘密提供者、日志、安装界面与 Matrix 控制面。普通运行时策略保存在数据库 `app_setting` 中，由管理控制台“应用配置”维护，包括邮件、Matrix 集成、第三方登录、口令与会话策略、令牌生命周期、速率限制、WebAuthn、注册租户、默认语言、审计保留、归档保留、同步参数与告警。
+
+优先级为代码默认值 < 数据库设置。首次启动时目录中缺失且环境变量非空的项会被补种一次以兼容旧部署；之后环境变量不再参与运行时配置，保存设置也不会修改进程环境。`identityd` 与 `syncsd` 都在打开数据库后读取同一快照，`syncsd` 因此不依赖 TLS 与签发者配置。
+
 ## 部署拓扑
 
 ```mermaid
@@ -173,12 +179,12 @@ erDiagram
 
 ## 浏览器客户端
 
-Token、UserInfo、Revocation 与 Introspection 端点支持跨域请求，但只对 `ATRIUM_CORS_ORIGINS` 中精确列出的来源开放。浏览器公共客户端必须使用 PKCE，且不能保存客户端密钥。生产环境应把单页应用的回调与 API 网关地址加入该白名单，不允通配符来源。
+Token、UserInfo、Revocation 与 Introspection 端点支持跨域请求，但只对 “应用配置”中的跨域来源 中精确列出的来源开放。浏览器公共客户端必须使用 PKCE，且不能保存客户端密钥。生产环境应把单页应用的回调与 API 网关地址加入该白名单，不允通配符来源。
 
 
 ## OIDC 授权声明
 
-ID 令牌与 `/userinfo` 在标准 OpenID Connect 声明之外，按 `ATRIUM_AUTHORIZATION_CLAIMS` 策略携带当前账号的授权视图。默认的 `always` 模式无需额外的 `authorization` scope：只要请求在 `openid` 范围内（ID 令牌本身要求 `openid`，`/userinfo` 同样要求），四组声明就会出现。集合可能为空，但总会序列化为数组，客户端不应把“声明缺失”当作约定。
+ID 令牌与 `/userinfo` 在标准 OpenID Connect 声明之外，按 “应用配置”中的授权声明模式 策略携带当前账号的授权视图。默认的 `always` 模式无需额外的 `authorization` scope：只要请求在 `openid` 范围内（ID 令牌本身要求 `openid`，`/userinfo` 同样要求），四组声明就会出现。集合可能为空，但总会序列化为数组，客户端不应把“声明缺失”当作约定。
 
 | 声明 | 类型 | 内容 | 排序 |
 | --- | --- | --- | --- |
@@ -191,7 +197,7 @@ ID 令牌与 `/userinfo` 在标准 OpenID Connect 声明之外，按 `ATRIUM_AUT
 
 ### 声明暴露策略
 
-`ATRIUM_AUTHORIZATION_CLAIMS` 控制声明是否附加，默认 `always`，保持所有下游无需改动即可获得授权视图。
+“应用配置”中的授权声明模式 控制声明是否附加，默认 `always`，保持所有下游无需改动即可获得授权视图。
 
 - `always`：只要签发 ID 令牌（`openid` scope）或调用 `/userinfo`，四组声明总是存在；空集合序列化为 `[]`，字段形状稳定。
 - `scope`：只有授权的 scope 集合包含 `authorization` 时才附加声明；未请求时不出现这四个字段（而不是空数组），标准声明不受影响。客户端必须先把 `authorization` 注册到自己的 `scopes`，用户在同意页批准该 scope，授权码请求携带它。刷新令牌不重新协商 scope，而是沿用签发时保存的集合，因此轮换后的门控结果保持一致。
@@ -205,7 +211,7 @@ ID 令牌与 `/userinfo` 在标准 OpenID Connect 声明之外，按 `ATRIUM_AUT
 
 `platform_identity` 是跨租户的持久人员目录，`platform_identity_member` 把一个 `(tenant_id, user_id)` 账号关联到该目录。邮箱以 `lower(btrim(email))` 归一化。活跃行（`status <> 'merged'`）的归一化邮箱**不唯一**：`verified`（默认）与 `manual` 策略下未验证或未关联的账号各有占位目录行，同一邮箱可以对应多行，直到验证合并或人工合并收敛；普通查找索引仍保证按邮箱查询高效。
 
-所有创建账号的路径（平台与租户管理、自助注册、bootstrap、JML、外部身份）都在创建事务内建立目录关联，行为由 `ATRIUM_PLATFORM_EMAIL_LINK_POLICY` 决定：`all` 始终按邮箱复用或创建；`verified`（默认）仅在 `app_user.email_verified_at` 非空时按邮箱复用，否则创建 `unverified` 占位行；`manual` 始终创建独立行。任何路径都不会留下无目录身份的可用账号。关联后服务端调用 `EnsurePlatformCredentialUser`：每个平台身份只有一个凭据主账号（`platform_identity.credential_user_id`），默认是最早的 active 关联账号。自助验证邮箱会标记 `email_verified_at`，并在 `verified` 策略下把私有占位行安全合并到该邮箱的既有目录行，共享行只重指向当前账号；`platform.identity.email.confirmed` 记录审计。修改邮箱会清空验证时间：`all` 仍按“无其他占用且活跃成员一致”推进规范邮箱，`verified` 需重新验证，`manual` 不自动推进。归档账号只保留成员关系，不删除目录行。账号归属租户变更时通过 `app_user.tenant_id` 触发器同步成员关系的 `tenant_id`。
+所有创建账号的路径（平台与租户管理、自助注册、bootstrap、JML、外部身份）都在创建事务内建立目录关联，行为由 “应用配置”中的平台身份邮箱关联策略 决定：`all` 始终按邮箱复用或创建；`verified`（默认）仅在 `app_user.email_verified_at` 非空时按邮箱复用，否则创建 `unverified` 占位行；`manual` 始终创建独立行。任何路径都不会留下无目录身份的可用账号。关联后服务端调用 `EnsurePlatformCredentialUser`：每个平台身份只有一个凭据主账号（`platform_identity.credential_user_id`），默认是最早的 active 关联账号。自助验证邮箱会标记 `email_verified_at`，并在 `verified` 策略下把私有占位行安全合并到该邮箱的既有目录行，共享行只重指向当前账号；`platform.identity.email.confirmed` 记录审计。修改邮箱会清空验证时间：`all` 仍按“无其他占用且活跃成员一致”推进规范邮箱，`verified` 需重新验证，`manual` 不自动推进。归档账号只保留成员关系，不删除目录行。账号归属租户变更时通过 `app_user.tenant_id` 触发器同步成员关系的 `tenant_id`。
 
 管理 API 位于 `/platform/v1`，要求服务管理令牌或平台权限 `platform.identity.read` / `platform.identity.manage`，租户管理员的租户权限目录不包含这两个键。单个身份端点只返回 `PlatformIdentity`，成员关系通过 `/memberships` 子资源读取。成员关系响应按平台契约联表返回 `tenant_slug`、`tenant_name`、`username`、`email` 与租户账号状态 `user_status`（不是平台状态）；POST 新建返回 `201` 与完整成员关系，重复的同一关联幂等返回 `200` 与既有成员关系，另一目录行占用该账号时返回 `409 membership_exists`；DELETE 成功返回 `204`，不存在返回 `404`。列表 `limit` 为 1..100、默认 50；游标是本服务生成的目录 UUID，不透明且不含租户，`next_cursor` 为 `null` 表示结束，非法游标返回 `400 invalid_cursor`。状态切换与合并都返回完整的 `PlatformIdentity`；同一合并重放幂等返回目标身份。合并把源成员关系迁入目标（目标优先、冲突计数回报），源行标记 `merged` 并保留 `merged_into`。
 
@@ -216,18 +222,18 @@ ID 令牌与 `/userinfo` 在标准 OpenID Connect 声明之外，按 `ATRIUM_AUT
 
 ## 账号生命周期
 
-公开注册由 `ATRIUM_REGISTRATION_TENANT` 指定的租户承载。新账号以 `pending` 状态创建，只有在一次性邮箱验证令牌被消费后才转为 `active` 并进入 Matrix 同步流。密码重置令牌只保存哈希，单次使用，重置成功后撤销该用户的全部会话与刷新令牌。验证与重置邮件通过配置的 SMTP 通道发送。
+公开注册由管理控制台“应用配置”中的默认注册租户承载。新账号以 `pending` 状态创建，只有在一次性邮箱验证令牌被消费后才转为 `active` 并进入 Matrix 同步流。密码重置令牌只保存哈希，单次使用，重置成功后撤销该用户的全部会话与刷新令牌。验证与重置邮件通过配置的 SMTP 通道发送。
 
 ## SCIM 2.0 预配
 
 每个租户拥有独立的 SCIM 2.0 命名空间 `/scim/v2/tenants/<slug>`。`scim_token` 保存租户、名称、SHA-256 令牌摘要、创建者、撤销时间与最近使用时间；明文令牌只在创建响应中出现一次。所有 SCIM 路由由 Bearer 中间件认证：先按摘要查找令牌并做常量时间比较，再解析路径租户，令牌租户必须与路径一致，租户必须为 `active`，会话 Cookie 不参与认证。未知或撤销令牌返回 `401`，跨租户与停用租户返回 `403`。
 
-SCIM 只是租户目录的另一种写入通道：User 创建走 `Store.CreateUser`，更新走租户范围内的资料更新，`active=false` 与删除复用既有 `SetUserStatus`、`RevokeUserSessions`、`RevokeRefreshByUser` 生命周期函数；Group 直接映射 `user_group`、`group_member`。每次写入在同一事务中追加 `scim.user.*` / `scim.group.*` 审计（actor 为 `scim:<token-id>`）并发布既有领域事件。SCIM 更新邮箱会清空 `app_user.email_verified_at`，并按 `ATRIUM_PLATFORM_EMAIL_LINK_POLICY` 只对账号已有目录行做受限的主邮箱同步：`all` 在目标地址未被占用且其他活跃成员一致时跟随，`verified` 下新地址尚未验证因此不自动归并，`manual` 不移动；该通道不创建或合并平台身份，也不接受或返回口令、MFA 材料与会话。SCIM 令牌表位于 `schema/postgres.sql` 与 `schema/libsql.sql` 的当前结构中；发现、过滤、分页、PATCH 与限制详见 [`scim.md`](scim.md)。
+SCIM 只是租户目录的另一种写入通道：User 创建走 `Store.CreateUser`，更新走租户范围内的资料更新，`active=false` 与删除复用既有 `SetUserStatus`、`RevokeUserSessions`、`RevokeRefreshByUser` 生命周期函数；Group 直接映射 `user_group`、`group_member`。每次写入在同一事务中追加 `scim.user.*` / `scim.group.*` 审计（actor 为 `scim:<token-id>`）并发布既有领域事件。SCIM 更新邮箱会清空 `app_user.email_verified_at`，并按 “应用配置”中的平台身份邮箱关联策略 只对账号已有目录行做受限的主邮箱同步：`all` 在目标地址未被占用且其他活跃成员一致时跟随，`verified` 下新地址尚未验证因此不自动归并，`manual` 不移动；该通道不创建或合并平台身份，也不接受或返回口令、MFA 材料与会话。SCIM 令牌表位于 `schema/postgres.sql` 与 `schema/libsql.sql` 的当前结构中；发现、过滤、分页、PATCH 与限制详见 [`scim.md`](scim.md)。
 
 
 ## 外部身份提供者
 
-外部登录按提供者独立配置：`ATRIUM_UPSTREAM_*` 为通用 OIDC，`ATRIUM_GITHUB_*`、`ATRIUM_QQ_*`、`ATRIUM_WECHAT_*` 分别为 GitHub、QQ 与微信。登录页按已配置项显示入口，回调地址分别为 `/upstream/oidc/callback`、`/upstream/github/callback`、`/upstream/qq/callback`、`/upstream/wechat/callback`。OIDC 回调校验 `nonce` 与 ID Token 签名；所有提供者都校验 `state`。只有 `email_verified` 为真的邮箱才会自动关联已有本地账号。QQ 与微信不返回邮箱，首次登录会创建使用外部标识占位邮箱的独立账号。外部身份与本地用户的关联存储在 `upstream_identity`。
+外部登录按提供者独立配置：通用 OIDC、GitHub、QQ 与微信分别在管理控制台“应用配置”的“外部身份提供者”和“第三方登录”分组中维护。登录页按已配置项显示入口，回调地址分别为 `/upstream/oidc/callback`、`/upstream/github/callback`、`/upstream/qq/callback`、`/upstream/wechat/callback`。OIDC 回调校验 `nonce` 与 ID Token 签名；所有提供者都校验 `state`。只有 `email_verified` 为真的邮箱才会自动关联已有本地账号。QQ 与微信不返回邮箱，首次登录会创建使用外部标识占位邮箱的独立账号。外部身份与本地用户的关联存储在 `upstream_identity`。
 
 
 ## 租户品牌
@@ -236,11 +242,11 @@ SCIM 只是租户目录的另一种写入通道：User 创建走 `Store.CreateUs
 
 ## 国际化
 
-界面语言按以下顺序解析：请求参数 `?lang=`、`atrium_locale` Cookie、已登录账号的语言偏好、租户默认语言、浏览器 `Accept-Language`，最后使用 `ATRIUM_DEFAULT_LOCALE`；支持 `zh-CN` 与 `en-US`。账号在自助服务中设置的语言写入 `app_user.locale`，租户默认语言写入 `app_tenant.locale` 并在管理后台“品牌”页面维护；修改后同时写入 Cookie，未登录页与未设置偏好的账号使用租户默认语言。管理后台、登录页、自助服务、安装界面与交易邮件共用 `internal/platform/i18n` 的消息目录；模板通过 `T`、`Tf` 与 `TN` 输出本地化文本，API 问题响应在写入时按当前请求语言翻译。语言切换使用 `?lang=` 参数并由中间件写入 Cookie。
+界面语言按以下顺序解析：请求参数 `?lang=`、`atrium_locale` Cookie、已登录账号的语言偏好、租户默认语言、浏览器 `Accept-Language`，最后使用“应用配置”中的默认语言；支持 `zh-CN` 与 `en-US`。账号在自助服务中设置的语言写入 `app_user.locale`，租户默认语言写入 `app_tenant.locale` 并在管理后台“品牌”页面维护；修改后同时写入 Cookie，未登录页与未设置偏好的账号使用租户默认语言。管理后台、登录页、自助服务、安装界面与交易邮件共用 `internal/platform/i18n` 的消息目录；模板通过 `T`、`Tf` 与 `TN` 输出本地化文本，API 问题响应在写入时按当前请求语言翻译。语言切换使用 `?lang=` 参数并由中间件写入 Cookie。
 
 ## JML 入站
 
-HR 或 IdP 通过 `POST /jml/events` 推送结构化的入职（joiner）、转岗（mover）与离职（leaver）事件。该路由只使用 HMAC-SHA256 认证，不要求管理令牌。请求使用 `ATRIUM_JML_SECRET` 计算 HMAC-SHA256：请求头 `X-Atrium-JML-Timestamp` 为 Unix 秒或 RFC3339 时间，`X-Atrium-JML-Signature` 为 `hex(HMAC-SHA256(secret, timestamp + "\n" + body))`；时间戳超出 `ATRIUM_JML_REPLAY_WINDOW`（默认 5 分钟）的请求被拒绝。事件正文为：
+HR 或 IdP 通过 `POST /jml/events` 推送结构化的入职（joiner）、转岗（mover）与离职（leaver）事件。该路由只使用 HMAC-SHA256 认证，不要求管理令牌。请求使用 `ATRIUM_JML_SECRET` 计算 HMAC-SHA256：请求头 `X-Atrium-JML-Timestamp` 为 Unix 秒或 RFC3339 时间，`X-Atrium-JML-Signature` 为 `hex(HMAC-SHA256(secret, timestamp + "\n" + body))`；时间戳超出 “应用配置”中的 JML 重放窗口（默认 5 分钟）的请求被拒绝。事件正文为：
 
 ```json
 {

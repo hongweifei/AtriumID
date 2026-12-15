@@ -1,4 +1,12 @@
-// Package config loads and validates the process configuration from the environment.
+// Package config combines process bootstrap settings with the database-backed runtime
+// settings catalogue.
+//
+// Environment variables are read only for process bootstrap and deployment integration:
+// database connection, listen address, TLS material, issuer, signing keys, field key,
+// token digests, secret provider selection, logging and the Matrix control plane. Every
+// ordinary runtime setting (SMTP, Matrix integration, social login, password policy,
+// session lifetimes, rate limits and so on) comes from code defaults overlaid with the
+// database snapshot returned by internal/platform/settings.
 package config
 
 import (
@@ -71,6 +79,43 @@ type Config struct {
 	GitHub    OAuthConfig
 	QQ        OAuthConfig
 	WeChat    OAuthConfig
+}
+
+// Bootstrap records the process-level configuration read from the environment. It is
+// the only place a service reads ordinary environment variables.
+type Bootstrap struct {
+	Environment         string
+	HTTPAddr            string
+	InsecureHTTP        bool
+	Issuer              *url.URL
+	DatabaseURL         string
+	DatabaseAuthToken   string
+	TLSCertFile         string
+	TLSKeyFile          string
+	SAMLEnabled         bool
+	SAMLExplicit        bool
+	SAMLCertFile        string
+	SAMLKeyFile         string
+	SigningKeyDir       string
+	SigningKeyFile      string
+	ActiveSigningKid    string
+	FieldKey            string
+	AdminTokenHash      []byte
+	MetricsTokenHash    []byte
+	LogLevel            string
+	LogFile             string
+	SyncLogFile         string
+	EnvFile             string
+	JMLSecret           string
+	Secrets             SecretsConfig
+	MatrixListenAddr    string
+	MatrixManage        string
+	MatrixControlScript string
+	MatrixDeployDir     string
+	MatrixControlURL    string
+	MatrixControlToken  string
+
+	resolver *secrets.Resolver
 }
 
 // SecretsConfig records the selected secret provider without its payload.
@@ -184,6 +229,11 @@ type MatrixConfig struct {
 	AdminURL        string
 	AdminToken      string
 	RequestTimeout  time.Duration
+	// RedirectURI and BackchannelURI are the MAS OIDC callback endpoints. The account
+	// server does not serve them, but the console shows and edits them and deploy/matrix
+	// reads the mirrored environment values.
+	RedirectURI    string
+	BackchannelURI string
 	// Manage enables the one-click Matrix control plane. A complete remote
 	// control plane (ControlURL plus ControlToken) enables it regardless of
 	// privilege: the matrix-manager sidecar performs the privileged work.
@@ -247,14 +297,6 @@ type AlertConfig struct {
 
 func env(key string) string { return strings.TrimSpace(os.Getenv(key)) }
 
-func mustEnv(key string) (string, error) {
-	value := env(key)
-	if value == "" {
-		return "", fmt.Errorf("config: %s is required", key)
-	}
-	return value, nil
-}
-
 func envOr(key, fallback string) string {
 	if value := env(key); value != "" {
 		return value
@@ -268,18 +310,6 @@ func envDuration(key string, fallback time.Duration) (time.Duration, error) {
 		return fallback, nil
 	}
 	value, err := time.ParseDuration(raw)
-	if err != nil {
-		return 0, fmt.Errorf("config: %s: %w", key, err)
-	}
-	return value, nil
-}
-
-func envInt(key string, fallback int) (int, error) {
-	raw := env(key)
-	if raw == "" {
-		return fallback, nil
-	}
-	value, err := strconv.Atoi(raw)
 	if err != nil {
 		return 0, fmt.Errorf("config: %s: %w", key, err)
 	}
@@ -436,112 +466,189 @@ func requireSecret(resolver *secrets.Resolver, name string) (string, error) {
 	return value, nil
 }
 
-// Load reads the environment and fails on the first violation.
-func Load() (*Config, error) {
+// LoadBootstrap reads process-level values from the environment. Ordinary runtime
+// settings are not read here; they come from the database snapshot accepted by LoadWith.
+func LoadBootstrap() (*Bootstrap, error) {
 	resolver, secretMeta, err := newSecretResolver()
 	if err != nil {
 		return nil, err
 	}
-	cfg := &Config{
+	bootstrap := &Bootstrap{
 		Environment:      envOr("ATRIUM_ENV", "production"),
 		HTTPAddr:         envOr("ATRIUM_HTTP_ADDR", ":8443"),
 		ActiveSigningKid: env("ATRIUM_SIGNING_ACTIVE_KID"),
 		LogLevel:         envOr("ATRIUM_LOG_LEVEL", "info"),
 		LogFile:          env("ATRIUM_LOG_FILE"),
-		DefaultLocale:    envOr("ATRIUM_DEFAULT_LOCALE", "zh-CN"),
-		JMLSecret:        resolver.Get(secrets.JMLSecret),
+		SyncLogFile:      envOr("ATRIUM_SYNC_LOG_FILE", env("ATRIUM_LOG_FILE")),
 		EnvFile:          env("ATRIUM_ENV_FILE"),
+		JMLSecret:        resolver.Get(secrets.JMLSecret),
 		Secrets:          secretMeta,
+		resolver:         resolver,
 	}
-	cfg.SigningKeyDir = resolver.Get(secrets.SigningKeyDir)
-	cfg.SigningKeyFile = resolver.Get(secrets.SigningKeyFile)
-	if cfg.SigningKeyDir == "" && cfg.SigningKeyFile == "" {
-		cfg.SigningKeyDir = envOr("ATRIUM_SIGNING_KEY_DIR", "/run/secrets/oidc-keys")
+	bootstrap.SigningKeyDir = resolver.Get(secrets.SigningKeyDir)
+	bootstrap.SigningKeyFile = resolver.Get(secrets.SigningKeyFile)
+	if bootstrap.SigningKeyDir == "" && bootstrap.SigningKeyFile == "" {
+		bootstrap.SigningKeyDir = envOr("ATRIUM_SIGNING_KEY_DIR", "/run/secrets/oidc-keys")
 	}
-	cfg.PlatformEmailLinkPolicy = envOr("ATRIUM_PLATFORM_EMAIL_LINK_POLICY", PlatformEmailLinkVerified)
-	switch cfg.PlatformEmailLinkPolicy {
-	case PlatformEmailLinkAll, PlatformEmailLinkVerified, PlatformEmailLinkManual:
-	default:
-		return nil, errors.New("config: ATRIUM_PLATFORM_EMAIL_LINK_POLICY must be all, verified or manual")
-	}
-	if cfg.DatabaseURL, err = requireSecret(resolver, secrets.DatabaseURL); err != nil {
+	if bootstrap.DatabaseURL, err = requireSecret(resolver, secrets.DatabaseURL); err != nil {
 		return nil, err
 	}
-	cfg.DatabaseAuthToken = resolver.Get(secrets.DatabaseAuthToken)
-	if _, err := database.ParseConfig(cfg.DatabaseURL, cfg.DatabaseAuthToken); err != nil {
+	bootstrap.DatabaseAuthToken = resolver.Get(secrets.DatabaseAuthToken)
+	if _, err := database.ParseConfig(bootstrap.DatabaseURL, bootstrap.DatabaseAuthToken); err != nil {
 		return nil, fmt.Errorf("config: %w", err)
 	}
-	if cfg.InsecureHTTP, err = envBool("ATRIUM_INSECURE_HTTP", false); err != nil {
+	if bootstrap.InsecureHTTP, err = envBool("ATRIUM_INSECURE_HTTP", false); err != nil {
 		return nil, err
 	}
 	// SAML is on by default when a usable key pair exists. ATRIUM_SAML_ENABLED=true
 	// makes a missing key a startup error instead of a warning that disables SAML.
 	if raw := env("ATRIUM_SAML_ENABLED"); raw != "" {
-		if cfg.SAMLEnabled, err = strconv.ParseBool(raw); err != nil {
+		if bootstrap.SAMLEnabled, err = strconv.ParseBool(raw); err != nil {
 			return nil, fmt.Errorf("config: ATRIUM_SAML_ENABLED: %w", err)
 		}
-		cfg.SAMLExplicit = true
+		bootstrap.SAMLExplicit = true
 	} else {
-		cfg.SAMLEnabled = true
+		bootstrap.SAMLEnabled = true
 	}
-	cfg.SAMLCertFile = env("ATRIUM_SAML_CERT_FILE")
-	cfg.SAMLKeyFile = env("ATRIUM_SAML_KEY_FILE")
-	if !cfg.InsecureHTTP {
-		if cfg.TLSCertFile, err = mustEnv("ATRIUM_TLS_CERT_FILE"); err != nil {
-			return nil, err
+	bootstrap.SAMLCertFile = env("ATRIUM_SAML_CERT_FILE")
+	bootstrap.SAMLKeyFile = env("ATRIUM_SAML_KEY_FILE")
+	bootstrap.TLSCertFile = env("ATRIUM_TLS_CERT_FILE")
+	bootstrap.TLSKeyFile = env("ATRIUM_TLS_KEY_FILE")
+	if raw := env("ATRIUM_ISSUER"); raw != "" {
+		parsed, err := url.Parse(raw)
+		if err != nil {
+			return nil, fmt.Errorf("config: ATRIUM_ISSUER: %w", err)
 		}
-		if cfg.TLSKeyFile, err = mustEnv("ATRIUM_TLS_KEY_FILE"); err != nil {
-			return nil, err
+		bootstrap.Issuer = parsed
+	}
+	bootstrap.FieldKey = resolver.Get(secrets.FieldKey)
+	adminHash := resolver.Get(secrets.AdminTokenSHA256)
+	if adminHash != "" {
+		if bootstrap.AdminTokenHash, err = hex.DecodeString(adminHash); err != nil || len(bootstrap.AdminTokenHash) != sha256.Size {
+			return nil, errors.New("config: ATRIUM_ADMIN_TOKEN_SHA256 must be a hex encoded sha256 digest")
 		}
 	}
-	issuerRaw, err := mustEnv("ATRIUM_ISSUER")
+	if metricsHash := resolver.Get(secrets.MetricsTokenSHA256); metricsHash != "" {
+		if bootstrap.MetricsTokenHash, err = hex.DecodeString(metricsHash); err != nil || len(bootstrap.MetricsTokenHash) != sha256.Size {
+			return nil, errors.New("config: ATRIUM_METRICS_TOKEN_SHA256 must be a hex encoded sha256 digest")
+		}
+	}
+	bootstrap.MatrixListenAddr = envOr("ATRIUM_MATRIX_LISTEN_ADDR", ":8081")
+	bootstrap.MatrixManage = env("ATRIUM_MATRIX_MANAGE")
+	if bootstrap.MatrixControlScript, err = envPath("ATRIUM_MATRIX_CONTROL_SCRIPT", filepath.Join("deploy", "matrix", "control.sh")); err != nil {
+		return nil, err
+	}
+	if bootstrap.MatrixDeployDir, err = envPath("ATRIUM_MATRIX_DEPLOY_DIR", filepath.Join("deploy", "matrix")); err != nil {
+		return nil, err
+	}
+	bootstrap.MatrixControlURL = env("ATRIUM_MATRIX_CONTROL_URL")
+	bootstrap.MatrixControlToken = resolver.Get(matrixControlToken)
+	return bootstrap, nil
+}
+
+// Load reads bootstrap values from the environment and builds a configuration from code
+// defaults only. Secrets may still fall back to the configured secret provider.
+func Load() (*Config, error) { return LoadWith(nil) }
+
+// LoadWith builds the complete configuration from code defaults overlaid with the
+// database settings snapshot. The snapshot is keyed by canonical environment name, as
+// returned by settings.Service.Snapshot. Empty overlay values fall back to the default.
+func LoadWith(values map[string]string) (*Config, error) {
+	bootstrap, err := LoadBootstrap()
 	if err != nil {
 		return nil, err
 	}
-	if cfg.Issuer, err = url.Parse(issuerRaw); err != nil {
-		return nil, fmt.Errorf("config: ATRIUM_ISSUER: %w", err)
+	return bootstrap.Config(values)
+}
+
+// Config combines an already loaded bootstrap with a runtime settings snapshot.
+func (b *Bootstrap) Config(values map[string]string) (*Config, error) {
+	cfg := &Config{
+		Environment:       b.Environment,
+		HTTPAddr:          b.HTTPAddr,
+		Issuer:            b.Issuer,
+		DatabaseURL:       b.DatabaseURL,
+		DatabaseAuthToken: b.DatabaseAuthToken,
+		TLSCertFile:       b.TLSCertFile,
+		TLSKeyFile:        b.TLSKeyFile,
+		InsecureHTTP:      b.InsecureHTTP,
+		SAMLEnabled:       b.SAMLEnabled,
+		SAMLExplicit:      b.SAMLExplicit,
+		SAMLCertFile:      b.SAMLCertFile,
+		SAMLKeyFile:       b.SAMLKeyFile,
+		SigningKeyDir:     b.SigningKeyDir,
+		SigningKeyFile:    b.SigningKeyFile,
+		ActiveSigningKid:  b.ActiveSigningKid,
+		Secrets:           b.Secrets,
+		FieldKey:          b.FieldKey,
+		AdminTokenHash:    b.AdminTokenHash,
+		MetricsTokenHash:  b.MetricsTokenHash,
+		LogLevel:          b.LogLevel,
+		LogFile:           b.LogFile,
+		EnvFile:           b.EnvFile,
+		JMLSecret:         b.JMLSecret,
+	}
+	if cfg.Issuer == nil {
+		return nil, errors.New("config: ATRIUM_ISSUER is required")
 	}
 	if !cfg.InsecureHTTP && cfg.Issuer.Scheme != "https" {
 		return nil, errors.New("config: ATRIUM_ISSUER must use https")
 	}
-	if cfg.FieldKey, err = requireSecret(resolver, secrets.FieldKey); err != nil {
-		return nil, err
-	}
-	adminHash, err := requireSecret(resolver, secrets.AdminTokenSHA256)
-	if err != nil {
-		return nil, err
-	}
-	if cfg.AdminTokenHash, err = hex.DecodeString(adminHash); err != nil || len(cfg.AdminTokenHash) != sha256.Size {
-		return nil, errors.New("config: ATRIUM_ADMIN_TOKEN_SHA256 must be a hex encoded sha256 digest")
-	}
-	if metricsHash := resolver.Get(secrets.MetricsTokenSHA256); metricsHash != "" {
-		if cfg.MetricsTokenHash, err = hex.DecodeString(metricsHash); err != nil || len(cfg.MetricsTokenHash) != sha256.Size {
-			return nil, errors.New("config: ATRIUM_METRICS_TOKEN_SHA256 must be a hex encoded sha256 digest")
+	if !cfg.InsecureHTTP {
+		if cfg.TLSCertFile == "" {
+			return nil, errors.New("config: ATRIUM_TLS_CERT_FILE is required")
+		}
+		if cfg.TLSKeyFile == "" {
+			return nil, errors.New("config: ATRIUM_TLS_KEY_FILE is required")
 		}
 	}
-	if cfg.TrustedProxies, err = parsePrefixes(env("ATRIUM_TRUSTED_PROXIES")); err != nil {
+	if cfg.FieldKey == "" {
+		return nil, errors.New("config: ATRIUM_FIELD_KEY is required")
+	}
+	if len(cfg.AdminTokenHash) != sha256.Size {
+		return nil, errors.New("config: ATRIUM_ADMIN_TOKEN_SHA256 is required")
+	}
+
+	cfg.DefaultLocale = setting(values, "ATRIUM_DEFAULT_LOCALE", "zh-CN")
+	cfg.RegistrationTenant = setting(values, "ATRIUM_REGISTRATION_TENANT", "")
+	var err error
+	if cfg.JMLReplayWindow, err = settingDuration(values, "ATRIUM_JML_REPLAY_WINDOW", 5*time.Minute); err != nil {
 		return nil, err
 	}
-	if cfg.CORSOrigins, err = parseOrigins(env("ATRIUM_CORS_ORIGINS")); err != nil {
+	cfg.PlatformEmailLinkPolicy = setting(values, "ATRIUM_PLATFORM_EMAIL_LINK_POLICY", PlatformEmailLinkVerified)
+	switch cfg.PlatformEmailLinkPolicy {
+	case PlatformEmailLinkAll, PlatformEmailLinkVerified, PlatformEmailLinkManual:
+	default:
+		return nil, errors.New("config: ATRIUM_PLATFORM_EMAIL_LINK_POLICY must be all, verified or manual")
+	}
+
+	if cfg.TrustedProxies, err = parsePrefixes(setting(values, "ATRIUM_TRUSTED_PROXIES", "")); err != nil {
+		return nil, err
+	}
+	if cfg.CORSOrigins, err = parseOrigins(setting(values, "ATRIUM_CORS_ORIGINS", "")); err != nil {
 		return nil, err
 	}
 
 	cfg.Upstream = UpstreamConfig{
-		Issuer: env("ATRIUM_UPSTREAM_ISSUER"), ClientID: env("ATRIUM_UPSTREAM_CLIENT_ID"),
-		ClientSecret: resolver.Get(secrets.UpstreamClientSecret), RedirectURI: env("ATRIUM_UPSTREAM_REDIRECT_URI"),
-		Name: envOr("ATRIUM_UPSTREAM_NAME", "统一身份"),
+		Issuer: setting(values, "ATRIUM_UPSTREAM_ISSUER", ""), ClientID: setting(values, "ATRIUM_UPSTREAM_CLIENT_ID", ""),
+		ClientSecret: secretSetting(values, "ATRIUM_UPSTREAM_CLIENT_SECRET", b.resolver, secrets.UpstreamClientSecret),
+		RedirectURI:  setting(values, "ATRIUM_UPSTREAM_REDIRECT_URI", ""),
+		Name:         setting(values, "ATRIUM_UPSTREAM_NAME", "统一身份"),
 	}
 	cfg.GitHub = OAuthConfig{
-		ClientID: env("ATRIUM_GITHUB_CLIENT_ID"), ClientSecret: resolver.Get(secrets.GitHubClientSecret),
-		RedirectURI: env("ATRIUM_GITHUB_REDIRECT_URI"), Label: envOr("ATRIUM_GITHUB_LABEL", "GitHub"),
+		ClientID:     setting(values, "ATRIUM_GITHUB_CLIENT_ID", ""),
+		ClientSecret: secretSetting(values, "ATRIUM_GITHUB_CLIENT_SECRET", b.resolver, secrets.GitHubClientSecret),
+		RedirectURI:  setting(values, "ATRIUM_GITHUB_REDIRECT_URI", ""), Label: setting(values, "ATRIUM_GITHUB_LABEL", "GitHub"),
 	}
 	cfg.QQ = OAuthConfig{
-		ClientID: env("ATRIUM_QQ_APP_ID"), ClientSecret: resolver.Get(secrets.QQAppKey),
-		RedirectURI: env("ATRIUM_QQ_REDIRECT_URI"), Label: envOr("ATRIUM_QQ_LABEL", "QQ"),
+		ClientID:     setting(values, "ATRIUM_QQ_APP_ID", ""),
+		ClientSecret: secretSetting(values, "ATRIUM_QQ_APP_KEY", b.resolver, secrets.QQAppKey),
+		RedirectURI:  setting(values, "ATRIUM_QQ_REDIRECT_URI", ""), Label: setting(values, "ATRIUM_QQ_LABEL", "QQ"),
 	}
 	cfg.WeChat = OAuthConfig{
-		ClientID: env("ATRIUM_WECHAT_APP_ID"), ClientSecret: resolver.Get(secrets.WeChatAppSecret),
-		RedirectURI: env("ATRIUM_WECHAT_REDIRECT_URI"), Label: envOr("ATRIUM_WECHAT_LABEL", "微信"),
+		ClientID:     setting(values, "ATRIUM_WECHAT_APP_ID", ""),
+		ClientSecret: secretSetting(values, "ATRIUM_WECHAT_APP_SECRET", b.resolver, secrets.WeChatAppSecret),
+		RedirectURI:  setting(values, "ATRIUM_WECHAT_REDIRECT_URI", ""), Label: setting(values, "ATRIUM_WECHAT_LABEL", "微信"),
 	}
 	if cfg.Upstream.Issuer != "" && (cfg.Upstream.ClientID == "" || cfg.Upstream.ClientSecret == "" || cfg.Upstream.RedirectURI == "") {
 		return nil, errors.New("config: ATRIUM_UPSTREAM_ISSUER 需要同时设置客户端 ID、密钥与回调地址")
@@ -555,66 +662,52 @@ func Load() (*Config, error) {
 		}
 	}
 
-	cfg.Session.IdleTTL, err = envDuration("ATRIUM_SESSION_IDLE_TTL", 30*time.Minute)
-	if err != nil {
+	if cfg.Session.IdleTTL, err = settingDuration(values, "ATRIUM_SESSION_IDLE_TTL", 30*time.Minute); err != nil {
 		return nil, err
 	}
-	cfg.Session.AbsoluteTTL, err = envDuration("ATRIUM_SESSION_ABSOLUTE_TTL", 12*time.Hour)
-	if err != nil {
+	if cfg.Session.AbsoluteTTL, err = settingDuration(values, "ATRIUM_SESSION_ABSOLUTE_TTL", 12*time.Hour); err != nil {
 		return nil, err
 	}
-	cfg.Token.AccessTTL, err = envDuration("ATRIUM_ACCESS_TOKEN_TTL", 15*time.Minute)
-	if err != nil {
+	if cfg.Token.AccessTTL, err = settingDuration(values, "ATRIUM_ACCESS_TOKEN_TTL", 15*time.Minute); err != nil {
 		return nil, err
 	}
-	cfg.Token.IDTTL, err = envDuration("ATRIUM_ID_TOKEN_TTL", 15*time.Minute)
-	if err != nil {
+	if cfg.Token.IDTTL, err = settingDuration(values, "ATRIUM_ID_TOKEN_TTL", 15*time.Minute); err != nil {
 		return nil, err
 	}
-	cfg.Token.RefreshTTL, err = envDuration("ATRIUM_REFRESH_TOKEN_TTL", 720*time.Hour)
-	if err != nil {
+	if cfg.Token.RefreshTTL, err = settingDuration(values, "ATRIUM_REFRESH_TOKEN_TTL", 720*time.Hour); err != nil {
 		return nil, err
 	}
-	cfg.Token.AuthorizationTTL, err = envDuration("ATRIUM_AUTHORIZATION_CODE_TTL", 60*time.Second)
-	if err != nil {
+	if cfg.Token.AuthorizationTTL, err = settingDuration(values, "ATRIUM_AUTHORIZATION_CODE_TTL", 60*time.Second); err != nil {
 		return nil, err
 	}
-	cfg.Token.AuthRequestTTL, err = envDuration("ATRIUM_AUTH_REQUEST_TTL", 10*time.Minute)
-	if err != nil {
+	if cfg.Token.AuthRequestTTL, err = settingDuration(values, "ATRIUM_AUTH_REQUEST_TTL", 10*time.Minute); err != nil {
 		return nil, err
 	}
-	cfg.Token.AuthorizationClaims = envOr("ATRIUM_AUTHORIZATION_CLAIMS", AuthorizationClaimsAlways)
+	cfg.Token.AuthorizationClaims = setting(values, "ATRIUM_AUTHORIZATION_CLAIMS", AuthorizationClaimsAlways)
 	if cfg.Token.AuthorizationClaims != AuthorizationClaimsAlways && cfg.Token.AuthorizationClaims != AuthorizationClaimsScope {
 		return nil, errors.New("config: ATRIUM_AUTHORIZATION_CLAIMS must be always or scope")
 	}
-	cfg.Token.ClockSkew, err = envDuration("ATRIUM_CLOCK_SKEW", 5*time.Second)
-	if err != nil {
+	if cfg.Token.ClockSkew, err = settingDuration(values, "ATRIUM_CLOCK_SKEW", 5*time.Second); err != nil {
 		return nil, err
 	}
 
-	cfg.Password.MinLength, err = envInt("ATRIUM_PASSWORD_MIN_LENGTH", 12)
-	if err != nil {
+	if cfg.Password.MinLength, err = settingInt(values, "ATRIUM_PASSWORD_MIN_LENGTH", 12); err != nil {
 		return nil, err
 	}
-	cfg.Password.MaxLength, err = envInt("ATRIUM_PASSWORD_MAX_LENGTH", 256)
-	if err != nil {
+	if cfg.Password.MaxLength, err = settingInt(values, "ATRIUM_PASSWORD_MAX_LENGTH", 256); err != nil {
 		return nil, err
 	}
-	cfg.Password.ReuseDepth, err = envInt("ATRIUM_PASSWORD_REUSE_DEPTH", 5)
-	if err != nil {
+	if cfg.Password.ReuseDepth, err = settingInt(values, "ATRIUM_PASSWORD_REUSE_DEPTH", 5); err != nil {
 		return nil, err
 	}
-	cfg.Password.MinClasses, err = envInt("ATRIUM_PASSWORD_MIN_CLASSES", 3)
-	if err != nil {
+	if cfg.Password.MinClasses, err = settingInt(values, "ATRIUM_PASSWORD_MIN_CLASSES", 3); err != nil {
 		return nil, err
 	}
-	cfg.Password.MaxAge, err = envDuration("ATRIUM_PASSWORD_MAX_AGE", 180*24*time.Hour)
-	if err != nil {
+	if cfg.Password.MaxAge, err = settingDuration(values, "ATRIUM_PASSWORD_MAX_AGE", 180*24*time.Hour); err != nil {
 		return nil, err
 	}
 
-	cfg.RateLimit.Window, err = envDuration("ATRIUM_RATE_LIMIT_WINDOW", time.Minute)
-	if err != nil {
+	if cfg.RateLimit.Window, err = settingDuration(values, "ATRIUM_RATE_LIMIT_WINDOW", time.Minute); err != nil {
 		return nil, err
 	}
 	rateLimits := []struct {
@@ -632,7 +725,7 @@ func Load() (*Config, error) {
 		{&cfg.RateLimit.RevokePerClient, "ATRIUM_RATE_LIMIT_REVOKE", 60},
 	}
 	for _, limit := range rateLimits {
-		if *limit.target, err = envInt(limit.key, limit.value); err != nil {
+		if *limit.target, err = settingInt(values, limit.key, limit.value); err != nil {
 			return nil, err
 		}
 		if *limit.target <= 0 {
@@ -643,41 +736,39 @@ func Load() (*Config, error) {
 		return nil, errors.New("config: ATRIUM_RATE_LIMIT_WINDOW must be positive")
 	}
 
-	cfg.WebAuthn.RPID = envOr("ATRIUM_WEBAUTHN_RPID", cfg.Issuer.Hostname())
-	cfg.WebAuthn.RPDisplayName = envOr("ATRIUM_WEBAUTHN_RP_NAME", "Atrium")
+	cfg.WebAuthn.RPID = setting(values, "ATRIUM_WEBAUTHN_RPID", cfg.Issuer.Hostname())
+	cfg.WebAuthn.RPDisplayName = setting(values, "ATRIUM_WEBAUTHN_RP_NAME", "Atrium")
 	origin := cfg.Issuer.Scheme + "://" + cfg.Issuer.Host
 	cfg.WebAuthn.RPOrigins = []string{origin}
-	if extra := env("ATRIUM_WEBAUTHN_ORIGINS"); extra != "" {
-		cfg.WebAuthn.RPOrigins = append(cfg.WebAuthn.RPOrigins, strings.Split(extra, ",")...)
+	if extra := splitList(setting(values, "ATRIUM_WEBAUTHN_ORIGINS", "")); len(extra) > 0 {
+		cfg.WebAuthn.RPOrigins = append(cfg.WebAuthn.RPOrigins, extra...)
 	}
 
-	cfg.Matrix.HomeserverURL = env("ATRIUM_MATRIX_HOMESERVER_URL")
-	cfg.Matrix.ServerName = envOr("ATRIUM_MATRIX_SERVER_NAME", "matrix.local")
-	cfg.Matrix.ApplicationID = envOr("ATRIUM_MATRIX_AS_ID", "atrium-sync")
-	cfg.Matrix.ASToken = resolver.Get(secrets.MatrixASToken)
-	cfg.Matrix.HSToken = resolver.Get(secrets.MatrixHSToken)
-	cfg.Matrix.SenderLocalpart = envOr("ATRIUM_MATRIX_SENDER_LOCALPART", "atrium-bot")
-	cfg.Matrix.UserLocalpart = envOr("ATRIUM_MATRIX_USER_LOCALPART", "u_")
-	cfg.Matrix.AliasPrefix = envOr("ATRIUM_MATRIX_ALIAS_PREFIX", "atrium-")
-	cfg.Matrix.ArchiverMXID = env("ATRIUM_MATRIX_ARCHIVER_MXID")
-	cfg.Matrix.ListenAddr = envOr("ATRIUM_MATRIX_LISTEN_ADDR", ":8081")
-	cfg.Matrix.AdminURL = env("ATRIUM_MATRIX_ADMIN_URL")
-	cfg.Matrix.AdminToken = resolver.Get(secrets.MatrixAdminToken)
-	if cfg.Matrix.RequestTimeout, err = envDuration("ATRIUM_MATRIX_REQUEST_TIMEOUT", 20*time.Second); err != nil {
+	cfg.Matrix.HomeserverURL = setting(values, "ATRIUM_MATRIX_HOMESERVER_URL", "")
+	cfg.Matrix.ServerName = setting(values, "ATRIUM_MATRIX_SERVER_NAME", "matrix.local")
+	cfg.Matrix.ApplicationID = setting(values, "ATRIUM_MATRIX_AS_ID", "atrium-sync")
+	cfg.Matrix.ASToken = secretSetting(values, "ATRIUM_MATRIX_AS_TOKEN", b.resolver, secrets.MatrixASToken)
+	cfg.Matrix.HSToken = secretSetting(values, "ATRIUM_MATRIX_HS_TOKEN", b.resolver, secrets.MatrixHSToken)
+	cfg.Matrix.SenderLocalpart = setting(values, "ATRIUM_MATRIX_SENDER_LOCALPART", "atrium-bot")
+	cfg.Matrix.UserLocalpart = setting(values, "ATRIUM_MATRIX_USER_LOCALPART", "u_")
+	cfg.Matrix.AliasPrefix = setting(values, "ATRIUM_MATRIX_ALIAS_PREFIX", "atrium-")
+	cfg.Matrix.ArchiverMXID = setting(values, "ATRIUM_MATRIX_ARCHIVER_MXID", "")
+	cfg.Matrix.ListenAddr = b.MatrixListenAddr
+	cfg.Matrix.AdminURL = setting(values, "ATRIUM_MATRIX_ADMIN_URL", "")
+	cfg.Matrix.AdminToken = secretSetting(values, "ATRIUM_MATRIX_ADMIN_TOKEN", b.resolver, secrets.MatrixAdminToken)
+	cfg.Matrix.RedirectURI = setting(values, "ATRIUM_MATRIX_REDIRECT_URI", "")
+	cfg.Matrix.BackchannelURI = setting(values, "ATRIUM_MATRIX_BACKCHANNEL_URI", "")
+	if cfg.Matrix.RequestTimeout, err = settingDuration(values, "ATRIUM_MATRIX_REQUEST_TIMEOUT", 20*time.Second); err != nil {
 		return nil, err
 	}
-	if cfg.Matrix.ControlScript, err = envPath("ATRIUM_MATRIX_CONTROL_SCRIPT", filepath.Join("deploy", "matrix", "control.sh")); err != nil {
-		return nil, err
-	}
-	if cfg.Matrix.DeployDir, err = envPath("ATRIUM_MATRIX_DEPLOY_DIR", filepath.Join("deploy", "matrix")); err != nil {
-		return nil, err
-	}
-	cfg.Matrix.ControlURL = env("ATRIUM_MATRIX_CONTROL_URL")
-	cfg.Matrix.ControlToken = resolver.Get(matrixControlToken)
+	cfg.Matrix.ControlScript = b.MatrixControlScript
+	cfg.Matrix.DeployDir = b.MatrixDeployDir
+	cfg.Matrix.ControlURL = b.MatrixControlURL
+	cfg.Matrix.ControlToken = b.MatrixControlToken
 	manage, err := defaultMatrixManage(
 		isRegularFile(cfg.Matrix.ControlScript),
 		cfg.remoteMatrixControlConfigured(),
-		env("ATRIUM_MATRIX_MANAGE"),
+		b.MatrixManage,
 		os.Geteuid(),
 		runtime.GOOS,
 	)
@@ -688,66 +779,62 @@ func Load() (*Config, error) {
 	if err := cfg.validateMatrixControl(); err != nil {
 		return nil, err
 	}
-	cfg.Sync.ConsumerName = envOr("ATRIUM_SYNC_CONSUMER", "matrix-sync")
-	cfg.Sync.Batch, err = envInt("ATRIUM_SYNC_BATCH", 200)
-	if err != nil {
+	cfg.Sync.ConsumerName = setting(values, "ATRIUM_SYNC_CONSUMER", "matrix-sync")
+	if cfg.Sync.Batch, err = settingInt(values, "ATRIUM_SYNC_BATCH", 200); err != nil {
 		return nil, err
 	}
-	if cfg.Sync.PollInterval, err = envDuration("ATRIUM_SYNC_POLL_INTERVAL", 2*time.Second); err != nil {
+	if cfg.Sync.PollInterval, err = settingDuration(values, "ATRIUM_SYNC_POLL_INTERVAL", 2*time.Second); err != nil {
 		return nil, err
 	}
-	if cfg.Sync.EventTimeout, err = envDuration("ATRIUM_SYNC_EVENT_TIMEOUT", 30*time.Second); err != nil {
+	if cfg.Sync.EventTimeout, err = settingDuration(values, "ATRIUM_SYNC_EVENT_TIMEOUT", 30*time.Second); err != nil {
 		return nil, err
 	}
 	if cfg.Sync.EventTimeout <= 0 {
 		return nil, errors.New("config: ATRIUM_SYNC_EVENT_TIMEOUT must be positive")
 	}
-	if cfg.Sync.ReplayBatchLimit, err = envInt("ATRIUM_SYNC_REPLAY_BATCH_LIMIT", defaultSyncReplayBatchLimit); err != nil {
+	if cfg.Sync.ReplayBatchLimit, err = settingInt(values, "ATRIUM_SYNC_REPLAY_BATCH_LIMIT", defaultSyncReplayBatchLimit); err != nil {
 		return nil, err
 	}
 	if err := validateSyncReplayBatchLimit(cfg.Sync.ReplayBatchLimit); err != nil {
 		return nil, err
 	}
-	if cfg.ArchivePurgeAfter, err = envDuration("ATRIUM_ARCHIVE_PURGE_AFTER", 90*24*time.Hour); err != nil {
+	if cfg.ArchivePurgeAfter, err = settingDuration(values, "ATRIUM_ARCHIVE_PURGE_AFTER", 90*24*time.Hour); err != nil {
 		return nil, err
 	}
-	if cfg.ArchiveMessageRetention, err = envDuration("ATRIUM_ARCHIVE_MESSAGE_RETENTION", 0); err != nil {
+	if cfg.ArchiveMessageRetention, err = settingDuration(values, "ATRIUM_ARCHIVE_MESSAGE_RETENTION", 0); err != nil {
 		return nil, err
 	}
 	if cfg.ArchiveMessageRetention < 0 {
 		return nil, errors.New("config: ATRIUM_ARCHIVE_MESSAGE_RETENTION must not be negative")
 	}
-	if cfg.AuditRetention, err = envDuration("ATRIUM_AUDIT_RETENTION", 365*24*time.Hour); err != nil {
+	if cfg.AuditRetention, err = settingDuration(values, "ATRIUM_AUDIT_RETENTION", 365*24*time.Hour); err != nil {
 		return nil, err
 	}
-	if cfg.LoginFailureThreshold, err = envInt("ATRIUM_LOGIN_FAILURE_THRESHOLD", 5); err != nil {
+	if cfg.LoginFailureThreshold, err = settingInt(values, "ATRIUM_LOGIN_FAILURE_THRESHOLD", 5); err != nil {
 		return nil, err
 	}
-	if cfg.LoginLockDuration, err = envDuration("ATRIUM_LOGIN_LOCK_DURATION", 15*time.Minute); err != nil {
+	if cfg.LoginLockDuration, err = settingDuration(values, "ATRIUM_LOGIN_LOCK_DURATION", 15*time.Minute); err != nil {
 		return nil, err
 	}
-	cfg.Alert.WebhookURL = env("ATRIUM_ALERT_WEBHOOK_URL")
-	cfg.Alert.WebhookSecret = resolver.Get(secrets.AlertWebhookSecret)
-	if cfg.Alert.Timeout, err = envDuration("ATRIUM_ALERT_TIMEOUT", 5*time.Second); err != nil {
+	cfg.Alert.WebhookURL = setting(values, "ATRIUM_ALERT_WEBHOOK_URL", "")
+	cfg.Alert.WebhookSecret = secretSetting(values, "ATRIUM_ALERT_WEBHOOK_SECRET", b.resolver, secrets.AlertWebhookSecret)
+	if cfg.Alert.Timeout, err = settingDuration(values, "ATRIUM_ALERT_TIMEOUT", 5*time.Second); err != nil {
 		return nil, err
 	}
-	cfg.SMTP.Host = env("ATRIUM_SMTP_HOST")
-	if cfg.SMTP.Port, err = envInt("ATRIUM_SMTP_PORT", 587); err != nil {
+	cfg.SMTP.Host = setting(values, "ATRIUM_SMTP_HOST", "")
+	if cfg.SMTP.Port, err = settingInt(values, "ATRIUM_SMTP_PORT", 587); err != nil {
 		return nil, err
 	}
-	cfg.SMTP.Mode = envOr("ATRIUM_SMTP_TLS", "starttls")
-	cfg.SMTP.Username = resolver.Get(secrets.SMTPUsername)
-	cfg.SMTP.Password = resolver.Get(secrets.SMTPPassword)
-	cfg.SMTP.From = env("ATRIUM_SMTP_FROM")
-	cfg.SMTP.Recipients = splitList(env("ATRIUM_SMTP_TO"))
-	if cfg.SMTP.Timeout, err = envDuration("ATRIUM_SMTP_TIMEOUT", 10*time.Second); err != nil {
+	cfg.SMTP.Mode = setting(values, "ATRIUM_SMTP_TLS", "starttls")
+	cfg.SMTP.Username = secretSetting(values, "ATRIUM_SMTP_USERNAME", b.resolver, secrets.SMTPUsername)
+	cfg.SMTP.Password = secretSetting(values, "ATRIUM_SMTP_PASSWORD", b.resolver, secrets.SMTPPassword)
+	cfg.SMTP.From = setting(values, "ATRIUM_SMTP_FROM", "")
+	cfg.SMTP.Recipients = splitList(setting(values, "ATRIUM_SMTP_TO", ""))
+	if cfg.SMTP.Timeout, err = settingDuration(values, "ATRIUM_SMTP_TIMEOUT", 10*time.Second); err != nil {
 		return nil, err
 	}
 	if cfg.SMTP.Timeout <= 0 {
 		return nil, errors.New("config: ATRIUM_SMTP_TIMEOUT must be positive")
-	}
-	if cfg.JMLReplayWindow, err = envDuration("ATRIUM_JML_REPLAY_WINDOW", 5*time.Minute); err != nil {
-		return nil, err
 	}
 	if cfg.JMLReplayWindow <= 0 {
 		return nil, errors.New("config: ATRIUM_JML_REPLAY_WINDOW must be positive")
@@ -759,6 +846,51 @@ func Load() (*Config, error) {
 		return nil, errors.New("config: idle TTL must not exceed absolute TTL")
 	}
 	return cfg, nil
+}
+
+// setting returns a non-empty snapshot value or the code default.
+func setting(values map[string]string, key, fallback string) string {
+	if value := strings.TrimSpace(values[key]); value != "" {
+		return value
+	}
+	return fallback
+}
+
+func settingDuration(values map[string]string, key string, fallback time.Duration) (time.Duration, error) {
+	raw := strings.TrimSpace(values[key])
+	if raw == "" {
+		return fallback, nil
+	}
+	value, err := time.ParseDuration(raw)
+	if err != nil {
+		return 0, fmt.Errorf("config: %s: %w", key, err)
+	}
+	return value, nil
+}
+
+func settingInt(values map[string]string, key string, fallback int) (int, error) {
+	raw := strings.TrimSpace(values[key])
+	if raw == "" {
+		return fallback, nil
+	}
+	value, err := strconv.Atoi(raw)
+	if err != nil {
+		return 0, fmt.Errorf("config: %s: %w", key, err)
+	}
+	return value, nil
+}
+
+// secretSetting prefers a database value and falls back to the configured secret
+// provider. Secrets may legitimately stay in the provider while ordinary settings moved
+// to the database; an empty database value means "not configured".
+func secretSetting(values map[string]string, key string, resolver *secrets.Resolver, name string) string {
+	if value := strings.TrimSpace(values[key]); value != "" {
+		return value
+	}
+	if resolver == nil {
+		return ""
+	}
+	return resolver.Get(name)
 }
 
 // ValidateMatrix fails when the synchronisation service lacks homeserver credentials.
@@ -865,7 +997,7 @@ func validateMatrixControlURL(raw string) error {
 	return nil
 }
 
-// SyncConfig carries only what the synchronisation service needs.
+// SyncServiceConfig carries only what the synchronisation service needs.
 type SyncServiceConfig struct {
 	Environment       string
 	LogLevel          string
@@ -876,55 +1008,59 @@ type SyncServiceConfig struct {
 	Sync              SyncConfig
 }
 
-// LoadSync reads the environment for the synchronisation service.
-func LoadSync() (*SyncServiceConfig, error) {
-	resolver, _, err := newSecretResolver()
+// LoadSync reads bootstrap values and builds the synchronisation configuration from
+// code defaults. It does not require TLS, issuer, signing keys or the account-server
+// token digests.
+func LoadSync() (*SyncServiceConfig, error) { return LoadSyncWith(nil) }
+
+// LoadSyncWith builds the synchronisation configuration from the database snapshot.
+func LoadSyncWith(values map[string]string) (*SyncServiceConfig, error) {
+	bootstrap, err := LoadBootstrap()
 	if err != nil {
 		return nil, err
 	}
+	return bootstrap.SyncConfig(values)
+}
+
+// SyncConfig combines an already loaded bootstrap with the runtime settings snapshot.
+func (b *Bootstrap) SyncConfig(values map[string]string) (*SyncServiceConfig, error) {
 	cfg := &SyncServiceConfig{
-		Environment:       envOr("ATRIUM_ENV", "production"),
-		LogLevel:          envOr("ATRIUM_LOG_LEVEL", "info"),
-		LogFile:           envOr("ATRIUM_SYNC_LOG_FILE", env("ATRIUM_LOG_FILE")),
-		DatabaseURL:       resolver.Get(secrets.DatabaseURL),
-		DatabaseAuthToken: resolver.Get(secrets.DatabaseAuthToken),
+		Environment:       b.Environment,
+		LogLevel:          b.LogLevel,
+		LogFile:           b.SyncLogFile,
+		DatabaseURL:       b.DatabaseURL,
+		DatabaseAuthToken: b.DatabaseAuthToken,
 	}
-	if cfg.DatabaseURL == "" {
-		return nil, fmt.Errorf("config: %s is required", secrets.EnvName(secrets.DatabaseURL))
-	}
-	if _, err := database.ParseConfig(cfg.DatabaseURL, cfg.DatabaseAuthToken); err != nil {
-		return nil, fmt.Errorf("config: %w", err)
-	}
-	cfg.Matrix.HomeserverURL = env("ATRIUM_MATRIX_HOMESERVER_URL")
-	cfg.Matrix.ServerName = envOr("ATRIUM_MATRIX_SERVER_NAME", "matrix.local")
-	cfg.Matrix.ApplicationID = envOr("ATRIUM_MATRIX_AS_ID", "atrium-sync")
-	cfg.Matrix.ASToken = resolver.Get(secrets.MatrixASToken)
-	cfg.Matrix.HSToken = resolver.Get(secrets.MatrixHSToken)
-	cfg.Matrix.SenderLocalpart = envOr("ATRIUM_MATRIX_SENDER_LOCALPART", "atrium-bot")
-	cfg.Matrix.UserLocalpart = envOr("ATRIUM_MATRIX_USER_LOCALPART", "u_")
-	cfg.Matrix.AliasPrefix = envOr("ATRIUM_MATRIX_ALIAS_PREFIX", "atrium-")
-	cfg.Matrix.ArchiverMXID = env("ATRIUM_MATRIX_ARCHIVER_MXID")
-	cfg.Matrix.ListenAddr = envOr("ATRIUM_MATRIX_LISTEN_ADDR", ":8081")
-	cfg.Matrix.AdminURL = env("ATRIUM_MATRIX_ADMIN_URL")
-	cfg.Matrix.AdminToken = resolver.Get(secrets.MatrixAdminToken)
-	if cfg.Matrix.RequestTimeout, err = envDuration("ATRIUM_MATRIX_REQUEST_TIMEOUT", 20*time.Second); err != nil {
+	cfg.Matrix.HomeserverURL = setting(values, "ATRIUM_MATRIX_HOMESERVER_URL", "")
+	cfg.Matrix.ServerName = setting(values, "ATRIUM_MATRIX_SERVER_NAME", "matrix.local")
+	cfg.Matrix.ApplicationID = setting(values, "ATRIUM_MATRIX_AS_ID", "atrium-sync")
+	cfg.Matrix.ASToken = secretSetting(values, "ATRIUM_MATRIX_AS_TOKEN", b.resolver, secrets.MatrixASToken)
+	cfg.Matrix.HSToken = secretSetting(values, "ATRIUM_MATRIX_HS_TOKEN", b.resolver, secrets.MatrixHSToken)
+	cfg.Matrix.SenderLocalpart = setting(values, "ATRIUM_MATRIX_SENDER_LOCALPART", "atrium-bot")
+	cfg.Matrix.UserLocalpart = setting(values, "ATRIUM_MATRIX_USER_LOCALPART", "u_")
+	cfg.Matrix.AliasPrefix = setting(values, "ATRIUM_MATRIX_ALIAS_PREFIX", "atrium-")
+	cfg.Matrix.ArchiverMXID = setting(values, "ATRIUM_MATRIX_ARCHIVER_MXID", "")
+	cfg.Matrix.ListenAddr = b.MatrixListenAddr
+	cfg.Matrix.AdminURL = setting(values, "ATRIUM_MATRIX_ADMIN_URL", "")
+	cfg.Matrix.AdminToken = secretSetting(values, "ATRIUM_MATRIX_ADMIN_TOKEN", b.resolver, secrets.MatrixAdminToken)
+	var err error
+	if cfg.Matrix.RequestTimeout, err = settingDuration(values, "ATRIUM_MATRIX_REQUEST_TIMEOUT", 20*time.Second); err != nil {
 		return nil, err
 	}
-	cfg.Sync.ConsumerName = envOr("ATRIUM_SYNC_CONSUMER", "matrix-sync")
-	cfg.Sync.Batch, err = envInt("ATRIUM_SYNC_BATCH", 200)
-	if err != nil {
+	cfg.Sync.ConsumerName = setting(values, "ATRIUM_SYNC_CONSUMER", "matrix-sync")
+	if cfg.Sync.Batch, err = settingInt(values, "ATRIUM_SYNC_BATCH", 200); err != nil {
 		return nil, err
 	}
-	if cfg.Sync.PollInterval, err = envDuration("ATRIUM_SYNC_POLL_INTERVAL", 2*time.Second); err != nil {
+	if cfg.Sync.PollInterval, err = settingDuration(values, "ATRIUM_SYNC_POLL_INTERVAL", 2*time.Second); err != nil {
 		return nil, err
 	}
-	if cfg.Sync.EventTimeout, err = envDuration("ATRIUM_SYNC_EVENT_TIMEOUT", 30*time.Second); err != nil {
+	if cfg.Sync.EventTimeout, err = settingDuration(values, "ATRIUM_SYNC_EVENT_TIMEOUT", 30*time.Second); err != nil {
 		return nil, err
 	}
 	if cfg.Sync.EventTimeout <= 0 {
 		return nil, errors.New("config: ATRIUM_SYNC_EVENT_TIMEOUT must be positive")
 	}
-	if cfg.Sync.ReplayBatchLimit, err = envInt("ATRIUM_SYNC_REPLAY_BATCH_LIMIT", defaultSyncReplayBatchLimit); err != nil {
+	if cfg.Sync.ReplayBatchLimit, err = settingInt(values, "ATRIUM_SYNC_REPLAY_BATCH_LIMIT", defaultSyncReplayBatchLimit); err != nil {
 		return nil, err
 	}
 	if err := validateSyncReplayBatchLimit(cfg.Sync.ReplayBatchLimit); err != nil {

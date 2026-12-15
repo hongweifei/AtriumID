@@ -1,7 +1,7 @@
-// Package settings stores the user-facing runtime configuration of the account server
-// in PostgreSQL. The process environment remains authoritative only for bootstrap values
-// (database URL, listen address, TLS, keys, secret provider) and is still mirrored so
-// deploy/matrix/control.sh and the installer can read the effective values.
+// Package settings stores the user-facing runtime configuration of the account server in
+// the database. The process environment is authoritative only for bootstrap values
+// (database URL, listen address, TLS, keys, secret provider) and for the first-time
+// seeding of this catalogue; afterwards the database is the single source of truth.
 package settings
 
 import (
@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/mail"
+	"net/netip"
 	"net/url"
 	"os"
 	"strconv"
@@ -24,30 +25,34 @@ import (
 // Repository is the store surface the service needs. *store.Store implements it.
 type Repository interface {
 	ListAppSettings(ctx context.Context) (map[string]store.AppSetting, error)
-	CountAppSettings(ctx context.Context) (int, error)
 	UpsertAppSettings(ctx context.Context, values map[string]store.AppSetting, actorID string) error
 }
 
 // Service reads, validates and persists the runtime settings catalogue.
 type Service struct {
-	repo       Repository
-	loadConfig func() (*config.Config, error)
-	loadMailer func(config.SMTPConfig) error
-	getenv     func(string) string
-	setenv     func(string, string) error
-	unsetenv   func(string) error
+	repo     Repository
+	validate func(map[string]string) error
+	getenv   func(string) string
 }
 
-// New returns a service backed by the real configuration loader and process environment.
+// New returns a service backed by the real configuration loader. Only first-time seeding
+// reads the process environment; saving never mutates it.
 func New(repo Repository) *Service {
 	return &Service{
-		repo:       repo,
-		loadConfig: config.Load,
-		loadMailer: validateSMTP,
-		getenv:     os.Getenv,
-		setenv:     os.Setenv,
-		unsetenv:   os.Unsetenv,
+		repo:     repo,
+		validate: validateRuntime,
+		getenv:   os.Getenv,
 	}
+}
+
+// validateRuntime builds a complete configuration from bootstrap values and the
+// candidate snapshot, then checks that the mail channel can be constructed.
+func validateRuntime(values map[string]string) error {
+	cfg, err := config.LoadWith(values)
+	if err != nil {
+		return err
+	}
+	return validateSMTP(cfg.SMTP)
 }
 
 func validateSMTP(cfg config.SMTPConfig) error {
@@ -55,8 +60,35 @@ func validateSMTP(cfg config.SMTPConfig) error {
 	return err
 }
 
+// Initialize seeds the catalogue from the process environment when it has never been
+// initialized, then returns the effective runtime snapshot keyed by canonical environment
+// name for config.LoadWith. Seeding writes only non-empty environment values, so defaults
+// remain in code and an empty setting is never frozen into the database.
+func (s *Service) Initialize(ctx context.Context) (map[string]string, error) {
+	rows, err := s.repo.ListAppSettings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.seedMissing(ctx, rows); err != nil {
+		return nil, err
+	}
+	return s.Snapshot(ctx)
+}
+
+func (s *Service) snapshotRows(rows map[string]store.AppSetting) map[string]string {
+	out := make(map[string]string, len(rows))
+	for key, row := range rows {
+		definition, ok := Lookup(key)
+		if !ok {
+			continue
+		}
+		out[definition.Env] = row.Value
+	}
+	return out
+}
+
 // Load returns the stored value of every known key. Unknown rows are ignored so a stale
-// database cannot write unrelated environment variables.
+// database cannot inject unrelated settings.
 func (s *Service) Load(ctx context.Context) (map[string]string, error) {
 	rows, err := s.repo.ListAppSettings(ctx)
 	if err != nil {
@@ -72,50 +104,19 @@ func (s *Service) Load(ctx context.Context) (map[string]string, error) {
 	return out, nil
 }
 
-// Apply seeds the table from the environment when it is still empty, then writes only
-// catalogue environment variables and validates the resulting configuration. The caller
-// reloads config.Load afterwards; DB values win over the mirrored environment.
-func (s *Service) Apply(ctx context.Context) error {
-	count, err := s.repo.CountAppSettings(ctx)
-	if err != nil {
-		return err
-	}
-	if count == 0 {
-		if err := s.seed(ctx); err != nil {
-			return err
-		}
-	}
+// Snapshot returns the stored runtime settings keyed by canonical environment name.
+func (s *Service) Snapshot(ctx context.Context) (map[string]string, error) {
 	rows, err := s.repo.ListAppSettings(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	original := s.catalogEnv()
-	candidate := make(map[string]string, len(catalog))
-	for _, definition := range catalog {
-		if row, ok := rows[definition.Key]; ok {
-			candidate[definition.Key] = row.Value
-		}
-	}
-	restore := s.snapshotEnv()
-	for _, definition := range catalog {
-		value, ok := candidate[definition.Key]
-		if !ok {
-			continue
-		}
-		if err := s.setEnv(definition.Env, value); err != nil {
-			restore()
-			return err
-		}
-	}
-	if err := s.validateConfig(candidate, original); err != nil {
-		restore()
-		return err
-	}
-	return nil
+	return s.snapshotRows(rows), nil
 }
 
-// Save validates and stores the submitted values and returns the environment mirror
-// updates. A blank secret field keeps the stored value. Nothing is written on error.
+// Save validates and stores the submitted values. A blank secret field keeps the stored
+// value; nothing is written on error. It returns the environment-file mirror updates for
+// definitions external deployment tools still read. The process environment is never
+// modified.
 func (s *Service) Save(ctx context.Context, values map[string]string, actorID string) (map[string]string, error) {
 	resolved, err := s.Resolve(ctx, values)
 	if err != nil {
@@ -126,34 +127,44 @@ func (s *Service) Save(ctx context.Context, values map[string]string, actorID st
 		return nil, err
 	}
 	final := make(map[string]string, len(catalog))
+	original := make(map[string]string, len(catalog))
 	for _, definition := range catalog {
-		if value, ok := resolved[definition.Key]; ok {
-			final[definition.Key] = value
-			continue
-		}
 		if row, ok := stored[definition.Key]; ok {
 			final[definition.Key] = row.Value
-			continue
+			original[definition.Env] = row.Value
 		}
-		final[definition.Key] = strings.TrimSpace(s.getenv(definition.Env))
 	}
-	for _, definition := range catalog {
-		if err := validateValue(definition, final[definition.Key]); err != nil {
+	for key, value := range resolved {
+		final[key] = value
+	}
+	for key, value := range resolved {
+		definition, _ := Lookup(key)
+		if err := validateValue(definition, value); err != nil {
 			return nil, err
 		}
 	}
 	if err := validateRelations(final); err != nil {
 		return nil, err
 	}
-	if err := s.validateCandidate(final); err != nil {
-		return nil, err
+	candidate := make(map[string]string, len(final))
+	for key, value := range final {
+		definition, ok := Lookup(key)
+		if !ok {
+			continue
+		}
+		candidate[definition.Env] = value
+	}
+	if err := s.validate(candidate); err != nil {
+		return nil, s.annotateConfigError(err, candidate, original)
 	}
 	rows := make(map[string]store.AppSetting, len(resolved))
 	envUpdates := make(map[string]string, len(resolved))
 	for key, value := range resolved {
 		definition, _ := Lookup(key)
 		rows[key] = store.AppSetting{Key: key, Value: value, Secret: definition.Secret}
-		envUpdates[definition.Env] = value
+		if definition.Mirror {
+			envUpdates[definition.Env] = value
+		}
 	}
 	if err := s.repo.UpsertAppSettings(ctx, rows, actorID); err != nil {
 		return nil, err
@@ -176,10 +187,8 @@ func (s *Service) Resolve(ctx context.Context, values map[string]string) (map[st
 		}
 		value = strings.TrimSpace(value)
 		if definition.Secret && value == "" {
-			if row, ok := stored[key]; ok && row.Value != "" {
+			if row, ok := stored[key]; ok {
 				value = row.Value
-			} else {
-				value = strings.TrimSpace(s.getenv(definition.Env))
 			}
 		}
 		out[key] = value
@@ -187,85 +196,26 @@ func (s *Service) Resolve(ctx context.Context, values map[string]string) (map[st
 	return out, nil
 }
 
-func (s *Service) seed(ctx context.Context) error {
+// seedMissing copies non-empty environment values for catalogue keys that have never
+// been initialized. It runs for an empty table and for keys introduced by a later
+// release, so an upgrade adopts existing environment values exactly once. A row that
+// exists, even with an empty value, always wins.
+func (s *Service) seedMissing(ctx context.Context, existing map[string]store.AppSetting) error {
 	rows := make(map[string]store.AppSetting, len(catalog))
 	for _, definition := range catalog {
-		rows[definition.Key] = store.AppSetting{
-			Key:    definition.Key,
-			Value:  strings.TrimSpace(s.getenv(definition.Env)),
-			Secret: definition.Secret,
-		}
-	}
-	return s.repo.UpsertAppSettings(ctx, rows, "")
-}
-
-// validateConfig checks the configuration the process environment now describes and
-// annotates any failure with the catalogue group and key. original holds the values the
-// environment had before the candidate was applied, so a changed key names the failure.
-func (s *Service) validateConfig(candidate, original map[string]string) error {
-	cfg, err := s.loadConfig()
-	if err != nil {
-		return s.annotateConfigError(err, candidate, original)
-	}
-	if err := s.loadMailer(cfg.SMTP); err != nil {
-		return s.annotateConfigError(err, candidate, original)
-	}
-	return nil
-}
-
-func (s *Service) catalogEnv() map[string]string {
-	out := make(map[string]string, len(catalog))
-	for _, definition := range catalog {
-		out[definition.Key] = strings.TrimSpace(s.getenv(definition.Env))
-	}
-	return out
-}
-
-// validateCandidate applies candidate values to a temporary process environment, loads
-// the full configuration and always restores the previous environment.
-func (s *Service) validateCandidate(final map[string]string) error {
-	original := s.catalogEnv()
-	restore := s.snapshotEnv()
-	defer restore()
-	for _, definition := range catalog {
-		value, ok := final[definition.Key]
-		if !ok {
+		if _, ok := existing[definition.Key]; ok {
 			continue
 		}
-		if err := s.setEnv(definition.Env, value); err != nil {
-			return err
+		value := strings.TrimSpace(s.getenv(definition.Env))
+		if value == "" {
+			continue
 		}
+		rows[definition.Key] = store.AppSetting{Key: definition.Key, Value: value, Secret: definition.Secret}
 	}
-	return s.validateConfig(final, original)
-}
-
-func (s *Service) snapshotEnv() func() {
-	type entry struct {
-		name     string
-		value    string
-		wasEmpty bool
+	if len(rows) == 0 {
+		return nil
 	}
-	snapshot := make([]entry, 0, len(catalog))
-	for _, definition := range catalog {
-		value := s.getenv(definition.Env)
-		snapshot = append(snapshot, entry{name: definition.Env, value: value, wasEmpty: value == ""})
-	}
-	return func() {
-		for _, item := range snapshot {
-			if item.wasEmpty {
-				_ = s.unsetenv(item.name)
-				continue
-			}
-			_ = s.setenv(item.name, item.value)
-		}
-	}
-}
-
-func (s *Service) setEnv(name, value string) error {
-	if value == "" {
-		return s.unsetenv(name)
-	}
-	return s.setenv(name, value)
+	return s.repo.UpsertAppSettings(ctx, rows, "")
 }
 
 func (s *Service) annotateConfigError(err error, candidate, original map[string]string) error {
@@ -279,7 +229,7 @@ func (s *Service) annotateConfigError(err error, candidate, original map[string]
 		return fmt.Errorf("settings: session.idle_ttl（%s）配置无效: %w", GroupSession, err)
 	}
 	for _, definition := range catalog {
-		if original[definition.Key] != candidate[definition.Key] {
+		if original[definition.Env] != candidate[definition.Env] {
 			return fmt.Errorf("settings: %s（%s）配置无效: %w", definition.Key, definition.Group, err)
 		}
 	}
@@ -347,6 +297,34 @@ func validateValue(definition Definition, value string) error {
 				return invalid(err)
 			}
 		}
+	case KindCIDRList:
+		for _, item := range strings.Split(value, ",") {
+			item = strings.TrimSpace(item)
+			if item == "" {
+				return invalid(errors.New("列表项不能为空"))
+			}
+			if _, err := netip.ParsePrefix(item); err != nil {
+				return invalid(err)
+			}
+		}
+	case KindOrigins:
+		for _, item := range strings.Split(value, ",") {
+			item = strings.TrimSpace(item)
+			if item == "" {
+				return invalid(errors.New("列表项不能为空"))
+			}
+			parsed, err := url.Parse(item)
+			if err != nil {
+				return invalid(err)
+			}
+			if (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" || parsed.Path != "" ||
+				parsed.RawQuery != "" || parsed.Fragment != "" {
+				return invalid(errors.New("必须是 http(s) 来源"))
+			}
+			if parsed.Scheme == "http" && !isLoopbackHost(parsed.Hostname()) {
+				return invalid(errors.New("非回环来源必须使用 https"))
+			}
+		}
 	}
 	return validateRange(definition.Key, value)
 }
@@ -363,11 +341,13 @@ func validateRange(key, value string) error {
 			return fmt.Errorf("settings: %s 必须在 1 到 65535 之间", key)
 		}
 	case "smtp.timeout", "security.login_failure_threshold", "security.login_lock_duration",
-		"session.idle_ttl", "session.absolute_ttl", "token.access_ttl", "token.id_ttl", "token.refresh_ttl":
+		"session.idle_ttl", "session.absolute_ttl", "token.access_ttl", "token.id_ttl", "token.refresh_ttl",
+		"token.authorization_code_ttl", "token.auth_request_ttl", "matrix.request_timeout",
+		"rate_limit.window", "sync.poll_interval", "sync.event_timeout", "jml.replay_window", "alert.timeout":
 		if duration() <= 0 && integer <= 0 {
 			return fmt.Errorf("settings: %s 必须为正数", key)
 		}
-	case "audit.retention", "password.max_age":
+	case "token.clock_skew", "audit.retention", "password.max_age", "archive.purge_after", "archive.message_retention":
 		if duration() < 0 {
 			return fmt.Errorf("settings: %s 不能为负数", key)
 		}
@@ -382,6 +362,19 @@ func validateRange(key, value string) error {
 	case "password.reuse_depth":
 		if integer < 0 {
 			return fmt.Errorf("settings: %s 不能为负数", key)
+		}
+	case "rate_limit.login_ip", "rate_limit.login_user", "rate_limit.register", "rate_limit.forgot_ip",
+		"rate_limit.forgot_email", "rate_limit.token", "rate_limit.introspect", "rate_limit.revoke":
+		if integer <= 0 {
+			return fmt.Errorf("settings: %s 必须为正数", key)
+		}
+	case "sync.batch":
+		if integer < 1 || integer > 10000 {
+			return fmt.Errorf("settings: %s 必须在 1 到 10000 之间", key)
+		}
+	case "sync.replay_batch_limit":
+		if integer < 1 || integer > 1000 {
+			return fmt.Errorf("settings: %s 必须在 1 到 1000 之间", key)
 		}
 	}
 	return nil
@@ -432,4 +425,8 @@ func hasControl(value string) bool {
 		}
 	}
 	return false
+}
+
+func isLoopbackHost(host string) bool {
+	return host == "localhost" || host == "127.0.0.1" || host == "::1"
 }

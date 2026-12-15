@@ -297,8 +297,6 @@ func windowsEnvironment(a Answers, dataDir, bundleDir string, secrets windowsSec
 		"ATRIUM_ADMIN_TOKEN_SHA256": secrets.AdminTokenHash,
 		"ATRIUM_LOG_LEVEL":          "info",
 		"ATRIUM_LOG_FILE":           filepath.Join(dataDir, "logs", "identityd.log"),
-		"ATRIUM_WEBAUTHN_RPID":      a.Domain,
-		"ATRIUM_WEBAUTHN_ORIGINS":   PublicOrigin(a.Domain),
 	}
 	if a.DatabaseAuthToken != "" {
 		env["ATRIUM_DATABASE_AUTH_TOKEN"] = a.DatabaseAuthToken
@@ -317,7 +315,6 @@ func windowsEnvironment(a Answers, dataDir, bundleDir string, secrets windowsSec
 		env["ATRIUM_MATRIX_REDIRECT_URI"] = a.MatrixRedirectURI
 		env["ATRIUM_MATRIX_BACKCHANNEL_URI"] = a.MatrixBackchannelURI
 		env["ATRIUM_MATRIX_LISTEN_ADDR"] = "127.0.0.1:8081"
-		env["ATRIUM_SYNC_CONSUMER"] = "matrix-sync"
 		env["ATRIUM_SYNC_LOG_FILE"] = filepath.Join(dataDir, "logs", "syncsd.log")
 	}
 	applyMatrixManagementFor(env, a, bundleDir, existing, runtime.GOOS)

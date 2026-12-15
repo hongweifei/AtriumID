@@ -65,6 +65,12 @@ ATRIUM_ARCHIVER_DATABASE_AUTH_TOKEN=<访问令牌>
 
 数据库结构以 `schema/postgres.sql` 与 `schema/libsql.sql` 的最新结构为唯一事实来源。`identityd serve`、`identityd bootstrap`、`syncsd` 与安装流程会自动执行结构对账：空数据库应用完整结构；已有数据库按实际状态自动补齐安全增量，包括缺失表、可空或带默认值的列、索引、触发器、PostgreSQL 函数与幂等种子行，并保留现有数据。删除列或表、类型与约束变更等破坏性差异会快速失败并给出具体人工操作清单，不提供破坏性自动执行开关。可使用 `identityd schema plan` 只读诊断，`identityd schema apply` 仅执行安全增量；完整差异见 [`docs/database.md`](../docs/database.md)。
 
+## 配置边界
+
+`atrium.env` 只保存引导、进程、秘密、安装、部署拓扑、Matrix 部署集成与归档进程所需的值：数据库连接与访问令牌、TLS 与签名密钥、字段密钥、管理令牌摘要、安装令牌、Matrix 服务地址与令牌镜像、控制面令牌以及归档参与者配置。
+
+SMTP、第三方登录、上游 OIDC、口令与会话策略、令牌生命周期、速率限制、WebAuthn、注册租户、默认语言、可信代理与 CORS、审计与归档保留、同步参数、JML 重放窗口与安全告警等运行时设置在管理控制台“应用配置”中维护，保存在数据库 `app_setting`。首次启动会把目录中缺失且旧环境仍提供的项补种一次，用于已有部署迁移；已有数据库行始终优先，此后环境变量不再覆盖数据库。Matrix 与 SMTP 的镜像值会同步写入 `atrium.env`，仅供 deploy/matrix、MAS 与 Compose 读取，账号服务器与同步服务运行时以数据库为准。完整键目录见 [`docs/database.md`](../docs/database.md)。
+
 ## 显式配置部署
 
 Linux 原生服务：见 `deploy/linux.md`，使用 systemd 单元，不需要 Docker。
@@ -82,7 +88,7 @@ cd deploy
 
 命令行方式一条命令完成：生成密钥与最小配置、启动数据库、初始化数据库与租户管理员、启动服务。Matrix 融合层参考编排见 `deploy/matrix/README.md`。
 
-显式配置模式（`compose.env.yaml`）把 `deploy/atrium.env` 以 **rw** 挂载给 identityd，否则以 UID 65532 运行的非 root 进程无法保存控制台中的 Matrix、品牌与上游设置。`up.sh` 启动前会执行 `chmod 600` 并尽力 `chown 65532:65532`；修改属主需要 root，非 root 运行时 `up.sh` 继续但控制台可能无法写回。此后在宿主机直接编辑该文件也需要 root 或 UID 65532 的权限；`syncsd`/`archiver` 的挂载仍是只读。
+显式配置模式（`compose.env.yaml`）把 `deploy/atrium.env` 以 **rw** 挂载给 identityd，以便保存控制台产生的 Matrix 与 SMTP 镜像值及部署级安装配置；否则以 UID 65532 运行的非 root 进程无法写回这些部署产物。`up.sh` 启动前会执行 `chmod 600` 并尽力 `chown 65532:65532`；修改属主需要 root，非 root 运行时 `up.sh` 继续但控制台可能无法写回镜像值。此后在宿主机直接编辑该文件也需要 root 或 UID 65532 的权限；`syncsd`/`archiver` 的挂载仍是只读。
 
 ```bash
 cd deploy
@@ -108,7 +114,7 @@ Matrix/归档模式下，`up.sh` 在 `up -d` 之后以当前（应为 root）用
 
 ## 启用 Matrix
 
-在 `atrium.env` 中填写：
+Matrix 集成值在管理控制台维护，并由部署集成镜像写入 `atrium.env` 供 `deploy/matrix`、MAS 与 Compose 读取。首次开通前也可以在 `atrium.env` 中预先填写以下镜像值：
 
 ```
 ATRIUM_MATRIX_AS_TOKEN=…

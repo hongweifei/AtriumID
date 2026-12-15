@@ -191,7 +191,7 @@ ensure_env_value ATRIUM_MATRIX_MANAGER_TOKEN "$ATRIUM_MATRIX_MANAGER_TOKEN" "$EN
 ensure_env_value ATRIUM_MATRIX_DEPLOY_ROOT "$DIR" "$ENV_FILE"
 
 # 显式配置模式把宿主 atrium.env 以 rw 挂载给非 root identityd（compose.env.yaml），
-# 管理控制台保存 Matrix/品牌/上游设置时直接改这个文件。
+# 管理控制台保存 Matrix/SMTP 镜像值与部署级安装配置时写入这个部署产物。
 chmod 600 "$ENV_FILE" 2>/dev/null || true
 if command -v chown >/dev/null 2>&1; then
   chown 65532:65532 "$ENV_FILE" 2>/dev/null || true

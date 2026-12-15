@@ -44,7 +44,7 @@ erDiagram
 - 跨租户稳定的个人标识 `platform_id`。
 - 全局目录状态（`active` / `suspended` / `merged`）。
 - 人员与租户账号的成员关系视图。
-- 按 `ATRIUM_PLATFORM_EMAIL_LINK_POLICY` 策略决定新账号是否按规范化邮箱自动加入已有目录行（`all` / `verified` / `manual`）；关联建立后按凭据主账号统一认证。
+- 按 “应用配置”中的平台身份邮箱关联策略 策略决定新账号是否按规范化邮箱自动加入已有目录行（`all` / `verified` / `manual`）；关联建立后按凭据主账号统一认证。
 - 凭据主账号的选择与解除关联/停用后的确定性回退。
 - 显式合并（merge）与合并后的墓碑（tombstone）关联。
 - 平台目录层的 `primary_email`、`display_name`（用于检索与展示，不等同于租户账号资料）。
@@ -455,9 +455,9 @@ const userInfo = await fetchUserInfo(fetch, discovery.userinfo_endpoint, tokens.
 平台按以下语义维护成员关系；具体实现与当前数据库结构以本仓库代码及 `schema/postgres.sql`、`schema/libsql.sql` 为准。
 
 1. **新账号与邮箱关联策略**
-   - `ATRIUM_PLATFORM_EMAIL_LINK_POLICY=all`：未归档的新账号始终按规范化邮箱复用或创建目录行，`link_source=email`。
-   - `ATRIUM_PLATFORM_EMAIL_LINK_POLICY=verified`（默认）：仅当账号邮箱已验证（`app_user.email_verified_at` 非空）时按邮箱复用；未验证账号获得独立的占位目录行（`link_source=unverified`），仍可签发令牌，不会被留成“无身份”账号。
-   - `ATRIUM_PLATFORM_EMAIL_LINK_POLICY=manual`：完全不做邮箱自动关联，每个账号获得独立目录行（`link_source=manual`），由运营人员显式关联或合并。
+   - 平台身份邮箱关联策略为 `all`：未归档的新账号始终按规范化邮箱复用或创建目录行，`link_source=email`。
+   - 平台身份邮箱关联策略为 `verified`（默认）：仅当账号邮箱已验证（`app_user.email_verified_at` 非空）时按邮箱复用；未验证账号获得独立的占位目录行（`link_source=unverified`），仍可签发令牌，不会被留成“无身份”账号。
+   - 平台身份邮箱关联策略为 `manual`：完全不做邮箱自动关联，每个账号获得独立目录行（`link_source=manual`），由运营人员显式关联或合并。
    - 目录邮箱索引是普通查找索引：`verified`/`manual` 允许同一规范化邮箱存在多个目录行，直到验证合并或人工合并收敛。
    - 自助验证邮箱时，服务端标记 `email_verified_at`；在 `verified` 策略下把该账号的私有占位身份安全合并到该邮箱已有的目录行（只移动成员关系，不丢失成员，不留下空壳），并写入 `platform.identity.email.confirmed` 审计。共享身份不整体搬运：只重指向当前账号。
    - 修改邮箱会清空 `email_verified_at`。`verified` 策略下未重新验证前不会移动目录主邮箱；`all` 策略保持原有“仅当无其他身份占用且所有活跃成员一致时移动”的规则；`manual` 不自动移动。
@@ -496,7 +496,7 @@ const userInfo = await fetchUserInfo(fetch, discovery.userinfo_endpoint, tokens.
 - 成员关系集合不分页；若未来出现超大成员集合，需要新增分页契约而不是静默截断。
 - 平台状态不级联到租户账号状态或共享凭据；但 `suspended` 会撤销关联账号的会话与 refresh token，并让现有访问令牌在服务端校验中失效。
 - 停用/归档凭据主账号会自动转移到最早的有口令 active 关联账号，其次才是无口令 active 关联账号；若没有 active 关联账号，认证显式失败。停用普通关联账号不会停用共享凭据，也不会影响其他关联账号。
-- 邮箱自动关联受 `ATRIUM_PLATFORM_EMAIL_LINK_POLICY` 控制；非 `all` 策略会产生同邮箱的多个目录行，需要验证合并或人工合并收敛，不要假设邮箱在目录中始终唯一。
+- 邮箱自动关联受 “应用配置”中的平台身份邮箱关联策略 控制；非 `all` 策略会产生同邮箱的多个目录行，需要验证合并或人工合并收敛，不要假设邮箱在目录中始终唯一。
 - 自动关联只依据规范化邮箱与验证状态，且只覆盖未归档账号；没有手机号、员工号、证件等匹配。共享/回收邮箱、账号归档或邮箱变更都可能造成错链或身份拆分，必须通过解除 membership 或 merge 人工纠正。
 - 邮箱自动关联是目录治理行为，但关联后确实会统一凭据；因此必须把关联、合并与解除关联视为特权操作，不能把 `platform_id` 或相同邮箱当作跨租户访问许可。
 - 身份级 MFA 策略不存在：是否需要 MFA 仍按目标租户与目标账号角色计算，只是因子材料来自共享主账号。
@@ -512,7 +512,7 @@ const userInfo = await fetchUserInfo(fetch, discovery.userinfo_endpoint, tokens.
 - [x] 平台权限 `platform.identity.read` / `platform.identity.manage` 与租户管理员路径隔离。
 - [x] merge 的 membership 重指向、墓碑、幂等与并发错误符合本契约。
 - [x] 控制台账号切换与 OIDC 链接感知 SSO 只在 active 平台身份、active 目标账号/租户、满足目标 MFA 策略时复用已认证会话，并分别审计 `session.tenant_switched` / `session.tenant_sso`。
-- [x] 新账号按 `ATRIUM_PLATFORM_EMAIL_LINK_POLICY` 关联，`link_source` 为 `email`/`unverified`/`manual`。
+- [x] 新账号按 “应用配置”中的平台身份邮箱关联策略 关联，`link_source` 为 `email`/`unverified`/`manual`。
 - [x] 暂停在同一事务内撤销会话与 refresh token，现有 access token 在自省与用户信息接口失效，激活不恢复会话。
 - [x] 审计记录覆盖 add/remove/status/merge；登录、密码修改与重置审计同时记录目标账号与 `credential_user_id`。
 - [x] 每个平台身份有唯一凭据主账号；关联账号共享口令、MFA、恢复码与锁定状态，角色、账号状态与会话仍按租户隔离。

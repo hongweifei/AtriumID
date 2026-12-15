@@ -31,6 +31,14 @@ ATRIUM_DATABASE_URL=postgres://atrium:口令@127.0.0.1:5432/atrium?sslmode=disab
 
 安装程序（命令行、原生服务与浏览器向导）使用同一套地址解析：PostgreSQL 会在目标库不存在时连接维护库并自动创建数据库；本地 libSQL 会创建父目录与数据库文件；远程 libSQL 只检查连通性与版本，不会尝试创建数据库。安装界面的“数据库连接串”与“libSQL 访问令牌”输入框同时接受上述形式；环境文件会写入 `ATRIUM_DATABASE_AUTH_TOKEN`（非空时），归档参与者对应写入 `ATRIUM_ARCHIVER_DATABASE_AUTH_TOKEN`。
 
+## 运行时设置存储
+
+数据库同时保存管理控制台维护的运行时配置，表为 `app_setting`。键名由 `internal/platform/settings/catalog.go` 唯一定义，每项包含稳定的键、规范环境变量名、控制台分组与标签、输入类型、取值范围与是否属于部署镜像；密钥类设置只保存值并以空白输入表示保持现状。
+
+配置优先级为代码默认值 < 数据库设置。进程启动时先读取引导环境变量（数据库连接、监听地址、签发者、TLS、签名密钥、字段密钥、管理令牌摘要、秘密提供者、日志等），打开数据库并完成结构对账，然后读取 `app_setting` 快照构造完整配置。首次启动时，目录中尚未存在且环境变量非空的项会被补种一次，用于旧部署迁移；此后环境变量不再覆盖数据库。`syncsd` 使用同一数据库快照，因此不需要 TLS 或签发者配置即可启动。
+
+`settings.Service.Initialize` 返回以规范环境变量名为键的快照，`config.LoadWith` 与 `config.LoadSyncWith` 接受该快照；`settings.Service.Save` 校验后只写数据库，不再修改进程环境。环境文件仅作为部署产物保留，并为 Matrix/MAS 工具镜像 SMTP 与 Matrix 值。
+
 ## 统一访问层
 
 `internal/platform/database` 暴露数据库、专用连接、事务与结果接口，所有存储方法只依赖 `Executor` 接口：

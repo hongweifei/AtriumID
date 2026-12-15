@@ -6,21 +6,19 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/mail"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
-	"strconv"
 	"strings"
-	"time"
 
 	"github.com/atrium-platform/atrium/internal/identity/store"
 	"github.com/atrium-platform/atrium/internal/platform/config"
 	"github.com/atrium-platform/atrium/internal/platform/envfile"
 	"github.com/atrium-platform/atrium/internal/platform/i18n"
+	"github.com/atrium-platform/atrium/internal/platform/settings"
 	"github.com/atrium-platform/atrium/internal/setup"
 )
 
@@ -56,21 +54,6 @@ type installationData struct {
 	ArchiveUserID           string
 	ArchiveAccessConfigured bool
 	ArchiveAPIConfigured    bool
-	AuditRetention          string
-	SMTPHost                string
-	SMTPPort                string
-	SMTPMode                string
-	SMTPUsername            string
-	SMTPPasswordConfigured  bool
-	SMTPFrom                string
-	SMTPTo                  string
-	SMTPTimeout             string
-	GitHubClientID          string
-	GitHubSecretConfigured  bool
-	QQAppID                 string
-	QQAppKeyConfigured      bool
-	WeChatAppID             string
-	WeChatSecretConfigured  bool
 	HasBackup               bool
 	DataDir                 string
 	EnvFile                 string
@@ -126,39 +109,12 @@ func (s *Server) installationPage(w http.ResponseWriter, r *http.Request) {
 	data.MatrixASConfigured = env["ATRIUM_MATRIX_AS_TOKEN"] != "" || s.cfg.Matrix.ASToken != ""
 	data.MatrixHSConfigured = env["ATRIUM_MATRIX_HS_TOKEN"] != "" || s.cfg.Matrix.HSToken != ""
 	data.MatrixAdminConfigured = env["ATRIUM_MATRIX_ADMIN_TOKEN"] != "" || s.cfg.Matrix.AdminToken != ""
-	data.MatrixRedirect = env["ATRIUM_MATRIX_REDIRECT_URI"]
-	data.MatrixBackchannel = env["ATRIUM_MATRIX_BACKCHANNEL_URI"]
+	data.MatrixRedirect = s.cfg.Matrix.RedirectURI
+	data.MatrixBackchannel = s.cfg.Matrix.BackchannelURI
 	data.ArchiveMXID = env["ATRIUM_MATRIX_ARCHIVER_MXID"]
 	data.ArchiveUserID = env["ATRIUM_ARCHIVER_USER_ID"]
 	data.ArchiveAccessConfigured = env["ATRIUM_ARCHIVER_ACCESS_TOKEN"] != ""
 	data.ArchiveAPIConfigured = env["ATRIUM_ARCHIVER_API_TOKEN"] != ""
-	data.AuditRetention = env["ATRIUM_AUDIT_RETENTION"]
-	if data.AuditRetention == "" {
-		data.AuditRetention = "8760h"
-	}
-	data.SMTPHost = env["ATRIUM_SMTP_HOST"]
-	data.SMTPPort = env["ATRIUM_SMTP_PORT"]
-	if data.SMTPPort == "" {
-		data.SMTPPort = "587"
-	}
-	data.SMTPMode = env["ATRIUM_SMTP_TLS"]
-	if data.SMTPMode == "" {
-		data.SMTPMode = "starttls"
-	}
-	data.SMTPUsername = env["ATRIUM_SMTP_USERNAME"]
-	data.SMTPPasswordConfigured = env["ATRIUM_SMTP_PASSWORD"] != "" || s.cfg.SMTP.Password != ""
-	data.SMTPFrom = env["ATRIUM_SMTP_FROM"]
-	data.SMTPTo = env["ATRIUM_SMTP_TO"]
-	data.SMTPTimeout = env["ATRIUM_SMTP_TIMEOUT"]
-	if data.SMTPTimeout == "" {
-		data.SMTPTimeout = "10s"
-	}
-	data.GitHubClientID = env["ATRIUM_GITHUB_CLIENT_ID"]
-	data.GitHubSecretConfigured = env["ATRIUM_GITHUB_CLIENT_SECRET"] != ""
-	data.QQAppID = env["ATRIUM_QQ_APP_ID"]
-	data.QQAppKeyConfigured = env["ATRIUM_QQ_APP_KEY"] != ""
-	data.WeChatAppID = env["ATRIUM_WECHAT_APP_ID"]
-	data.WeChatSecretConfigured = env["ATRIUM_WECHAT_APP_SECRET"] != ""
 	s.renderConsole(w, http.StatusOK, "console_installation", data)
 }
 
@@ -173,6 +129,14 @@ func (s *Server) installationRollback(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.consoleForbidden(w, r, "没有可回滚的配置备份")
 		return
+	}
+	// Restore the runtime catalogue from the mirrored deployment values so the
+	// database and the environment file roll back together.
+	if backupValues, readErr := envfile.Read(backupPath); readErr == nil {
+		if err := s.saveMirroredSettings(ctx, backupValues, state.User.ID.String()); err != nil {
+			s.consoleForbiddenf(w, r, "回滚应用配置失败：%s", err)
+			return
+		}
 	}
 	if current, err := os.ReadFile(s.cfg.EnvFile); err == nil {
 		_ = os.WriteFile(s.cfg.EnvFile+".before-rollback", current, 0o600)
@@ -204,11 +168,11 @@ func (s *Server) installationRollback(w http.ResponseWriter, r *http.Request) {
 func resolveMatrixCredentialUpdates(r *http.Request, env map[string]string, cfg config.MatrixConfig) (map[string]string, error) {
 	asToken := strings.TrimSpace(r.PostFormValue("matrix_as_token"))
 	if asToken == "" {
-		asToken = strings.TrimSpace(firstNonEmpty(env["ATRIUM_MATRIX_AS_TOKEN"], cfg.ASToken))
+		asToken = strings.TrimSpace(firstNonEmpty(cfg.ASToken, env["ATRIUM_MATRIX_AS_TOKEN"]))
 	}
 	hsToken := strings.TrimSpace(r.PostFormValue("matrix_hs_token"))
 	if hsToken == "" {
-		hsToken = strings.TrimSpace(firstNonEmpty(env["ATRIUM_MATRIX_HS_TOKEN"], cfg.HSToken))
+		hsToken = strings.TrimSpace(firstNonEmpty(cfg.HSToken, env["ATRIUM_MATRIX_HS_TOKEN"]))
 	}
 	postedAdmin := strings.TrimSpace(r.PostFormValue("matrix_admin_token"))
 	clearAdmin := r.PostFormValue("clear_matrix_admin_token") != ""
@@ -219,7 +183,7 @@ func resolveMatrixCredentialUpdates(r *http.Request, env map[string]string, cfg 
 	if clearAdmin {
 		adminToken = ""
 	} else if adminToken == "" {
-		adminToken = strings.TrimSpace(firstNonEmpty(env["ATRIUM_MATRIX_ADMIN_TOKEN"], cfg.AdminToken))
+		adminToken = strings.TrimSpace(firstNonEmpty(cfg.AdminToken, env["ATRIUM_MATRIX_ADMIN_TOKEN"]))
 	}
 	if asToken == "" || hsToken == "" {
 		return nil, errors.New("两个应用服务令牌不能为空")
@@ -285,9 +249,7 @@ func (s *Server) installationSave(w http.ResponseWriter, r *http.Request) {
 	}
 	origin := setup.PublicOrigin(domain)
 	updates := map[string]string{
-		"ATRIUM_ISSUER":           origin,
-		"ATRIUM_WEBAUTHN_RPID":    domain,
-		"ATRIUM_WEBAUTHN_ORIGINS": origin,
+		"ATRIUM_ISSUER": origin,
 	}
 	if domain != s.cfg.Issuer.Hostname() && env["ATRIUM_ARCHIVER_USER_ID"] != "" {
 		updates["ATRIUM_ARCHIVER_ACCOUNT_SERVER_URL"] = origin
@@ -326,11 +288,20 @@ func (s *Server) installationSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := applyInstallationAlertSettings(r, env, s.cfg, origin, updates); err != nil {
-		s.renderInstallationError(w, r, err.Error())
+	// Runtime settings live in the database; the environment file only mirrors the
+	// Matrix and SMTP values external deployment tooling still consumes.
+	runtimeValues := map[string]string{
+		"webauthn.rpid":    domain,
+		"webauthn.origins": origin,
+	}
+	if err := s.saveRuntimeSettings(ctx, runtimeValues, state.User.ID.String()); err != nil {
+		s.renderInstallationErrorf(w, r, "保存应用配置失败：%s", err)
 		return
 	}
-
+	if err := s.saveMirroredSettings(ctx, updates, state.User.ID.String()); err != nil {
+		s.renderInstallationErrorf(w, r, "保存应用配置失败：%s", err)
+		return
+	}
 	if existing, err := os.ReadFile(s.cfg.EnvFile); err == nil {
 		_ = os.WriteFile(s.cfg.EnvFile+".bak", existing, 0o600)
 	}
@@ -426,6 +397,27 @@ func (s *Server) renderInstallationError(w http.ResponseWriter, r *http.Request,
 	data.Error = i18n.FromContext(r.Context()).T(message)
 	_ = state
 	s.renderConsole(w, http.StatusBadRequest, "console_installation", data)
+}
+
+// saveRuntimeSettings persists catalogue values submitted by a deployment form.
+func (s *Server) saveRuntimeSettings(ctx context.Context, values map[string]string, actorID string) error {
+	if len(values) == 0 {
+		return nil
+	}
+	_, err := s.settings.Save(ctx, values, actorID)
+	return err
+}
+
+// saveMirroredSettings persists every submitted value that belongs to the runtime
+// catalogue, including Matrix settings that the environment file mirrors.
+func (s *Server) saveMirroredSettings(ctx context.Context, envUpdates map[string]string, actorID string) error {
+	values := make(map[string]string, len(envUpdates))
+	for env, value := range envUpdates {
+		if definition, ok := settings.LookupEnv(env); ok {
+			values[definition.Key] = value
+		}
+	}
+	return s.saveRuntimeSettings(ctx, values, actorID)
 }
 
 func (s *Server) installationDataDir() string {
@@ -538,132 +530,6 @@ func applyInstallationConnectionSettings(r *http.Request, env map[string]string,
 		}
 	}
 	return matrixChanged, archiveChanged, nil
-}
-
-// applyInstallationAlertSettings handles audit retention, SMTP and social login only
-// when the corresponding form fields were submitted.
-func applyInstallationAlertSettings(r *http.Request, env map[string]string, cfg *config.Config, origin string, updates map[string]string) error {
-	if formHasAny(r, "audit_retention") {
-		retention := strings.TrimSpace(r.PostFormValue("audit_retention"))
-		if retention == "" {
-			retention = "0"
-		}
-		retentionValue, err := time.ParseDuration(retention)
-		if err != nil || retentionValue < 0 {
-			return errors.New("审计保留期无效")
-		}
-		updates["ATRIUM_AUDIT_RETENTION"] = retention
-	}
-	if formHasAny(r, "smtp_host", "smtp_port", "smtp_mode", "smtp_username", "smtp_password",
-		"smtp_from", "smtp_to", "smtp_timeout") {
-		if err := applySMTPFields(r, env, cfg.SMTP, updates); err != nil {
-			return err
-		}
-	}
-	if formHasAny(r, "github_client_id", "github_client_secret", "qq_app_id", "qq_app_key",
-		"wechat_app_id", "wechat_app_secret") {
-		if err := applySocialLoginFields(r, origin, env, updates); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func applySocialLoginFields(r *http.Request, origin string, env map[string]string, updates map[string]string) error {
-	providers := []struct {
-		name, idKey, secretKey, redirectKey, path string
-		id, secret                                string
-	}{
-		{"GitHub", "ATRIUM_GITHUB_CLIENT_ID", "ATRIUM_GITHUB_CLIENT_SECRET", "ATRIUM_GITHUB_REDIRECT_URI", "/upstream/github/callback", r.PostFormValue("github_client_id"), r.PostFormValue("github_client_secret")},
-		{"QQ", "ATRIUM_QQ_APP_ID", "ATRIUM_QQ_APP_KEY", "ATRIUM_QQ_REDIRECT_URI", "/upstream/qq/callback", r.PostFormValue("qq_app_id"), r.PostFormValue("qq_app_key")},
-		{"微信", "ATRIUM_WECHAT_APP_ID", "ATRIUM_WECHAT_APP_SECRET", "ATRIUM_WECHAT_REDIRECT_URI", "/upstream/wechat/callback", r.PostFormValue("wechat_app_id"), r.PostFormValue("wechat_app_secret")},
-	}
-	for _, provider := range providers {
-		id := strings.TrimSpace(provider.id)
-		secret := strings.TrimSpace(provider.secret)
-		if id == "" && secret == "" {
-			updates[provider.idKey] = ""
-			updates[provider.secretKey] = ""
-			updates[provider.redirectKey] = ""
-			continue
-		}
-		if id == "" {
-			return errors.New(provider.name + " 登录需要填写客户端 ID")
-		}
-		if secret == "" {
-			secret = env[provider.secretKey]
-		}
-		if secret == "" {
-			return errors.New(provider.name + " 登录需要填写客户端密钥")
-		}
-		if installationUnsafe.MatchString(id) || strings.ContainsAny(secret, "\x00\r\n") {
-			return errors.New(provider.name + " 登录配置包含不安全字符")
-		}
-		updates[provider.idKey] = id
-		updates[provider.secretKey] = secret
-		updates[provider.redirectKey] = origin + provider.path
-	}
-	return nil
-}
-
-func applySMTPFields(r *http.Request, env map[string]string, smtpConfig config.SMTPConfig, updates map[string]string) error {
-	host := strings.TrimSpace(r.PostFormValue("smtp_host"))
-	keys := []string{"ATRIUM_SMTP_HOST", "ATRIUM_SMTP_PORT", "ATRIUM_SMTP_TLS", "ATRIUM_SMTP_USERNAME", "ATRIUM_SMTP_PASSWORD", "ATRIUM_SMTP_FROM", "ATRIUM_SMTP_TO", "ATRIUM_SMTP_TIMEOUT"}
-	if host == "" {
-		for _, key := range keys {
-			updates[key] = ""
-		}
-		return nil
-	}
-	if installationUnsafe.MatchString(host) {
-		return errors.New("SMTP 主机包含不安全字符")
-	}
-	port, err := strconv.Atoi(strings.TrimSpace(r.PostFormValue("smtp_port")))
-	if err != nil || port <= 0 || port > 65535 {
-		return errors.New("SMTP 端口无效")
-	}
-	mode := strings.TrimSpace(r.PostFormValue("smtp_mode"))
-	if mode != "starttls" && mode != "tls" && mode != "plain" {
-		return errors.New("SMTP 加密方式无效")
-	}
-	username := strings.TrimSpace(r.PostFormValue("smtp_username"))
-	password := r.PostFormValue("smtp_password")
-	if strings.TrimSpace(password) == "" {
-		password = firstNonEmpty(env["ATRIUM_SMTP_PASSWORD"], smtpConfig.Password)
-	}
-	if mode == "plain" && username != "" {
-		return errors.New("明文 SMTP 不允许携带用户名")
-	}
-	from := strings.TrimSpace(r.PostFormValue("smtp_from"))
-	if _, err := mail.ParseAddress(from); err != nil {
-		return errors.New("SMTP 发件人无效")
-	}
-	to := strings.TrimSpace(r.PostFormValue("smtp_to"))
-	recipients := strings.Split(to, ",")
-	for _, recipient := range recipients {
-		if _, err := mail.ParseAddress(strings.TrimSpace(recipient)); err != nil {
-			return errors.New("SMTP 收件人无效")
-		}
-	}
-	timeout := strings.TrimSpace(r.PostFormValue("smtp_timeout"))
-	if timeout == "" {
-		timeout = "10s"
-	}
-	timeoutValue, err := time.ParseDuration(timeout)
-	if err != nil || timeoutValue <= 0 {
-		return errors.New("SMTP 超时无效")
-	}
-	for key, value := range map[string]string{
-		"ATRIUM_SMTP_HOST": host, "ATRIUM_SMTP_PORT": strconv.Itoa(port), "ATRIUM_SMTP_TLS": mode,
-		"ATRIUM_SMTP_USERNAME": username, "ATRIUM_SMTP_PASSWORD": password, "ATRIUM_SMTP_FROM": from,
-		"ATRIUM_SMTP_TO": to, "ATRIUM_SMTP_TIMEOUT": timeout,
-	} {
-		if installationUnsafe.MatchString(value) {
-			return errors.New("SMTP 配置包含不安全字符")
-		}
-		updates[key] = value
-	}
-	return nil
 }
 
 func validateInstallationURL(raw string) error {

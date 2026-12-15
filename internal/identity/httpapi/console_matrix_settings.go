@@ -207,7 +207,7 @@ func lastPathSegment(raw string) string {
 // existing deployment. Tokens are reused from the environment when present;
 // missing tokens and callback provider IDs are generated.
 func prepareMatrixEnable(env map[string]string, cfg *config.Config, now time.Time) (map[string]string, error) {
-	serverName := strings.TrimSpace(firstNonEmpty(env["ATRIUM_MATRIX_SERVER_NAME"], cfg.Matrix.ServerName))
+	serverName := strings.TrimSpace(firstNonEmpty(cfg.Matrix.ServerName, env["ATRIUM_MATRIX_SERVER_NAME"]))
 	if !installationDomainPattern.MatchString(serverName) {
 		return nil, errors.New("Matrix 服务器名称无效，请先在安装配置中填写")
 	}
@@ -216,13 +216,26 @@ func prepareMatrixEnable(env map[string]string, cfg *config.Config, now time.Tim
 		MatrixServerName: serverName,
 	}
 	defaultURL := "https://" + serverName
-	answers.MatrixHomeserverURL = strings.TrimSpace(firstNonEmpty(env["ATRIUM_MATRIX_HOMESERVER_URL"], cfg.Matrix.HomeserverURL))
+	answers.MatrixHomeserverURL = strings.TrimSpace(firstNonEmpty(cfg.Matrix.HomeserverURL, env["ATRIUM_MATRIX_HOMESERVER_URL"]))
 	if answers.MatrixHomeserverURL == "" {
 		answers.MatrixHomeserverURL = defaultURL
 	}
-	answers.MatrixAdminURL = strings.TrimSpace(firstNonEmpty(env["ATRIUM_MATRIX_ADMIN_URL"], cfg.Matrix.AdminURL))
+	answers.MatrixAdminURL = strings.TrimSpace(firstNonEmpty(cfg.Matrix.AdminURL, env["ATRIUM_MATRIX_ADMIN_URL"]))
 	if answers.MatrixAdminURL == "" {
 		answers.MatrixAdminURL = defaultURL
+	}
+	// The database is authoritative for existing runtime values; the environment
+	// mirror only supplies deployment-generated material.
+	for envName, value := range map[string]string{
+		"ATRIUM_MATRIX_AS_TOKEN":        cfg.Matrix.ASToken,
+		"ATRIUM_MATRIX_HS_TOKEN":        cfg.Matrix.HSToken,
+		"ATRIUM_MATRIX_ADMIN_TOKEN":     cfg.Matrix.AdminToken,
+		"ATRIUM_MATRIX_REDIRECT_URI":    cfg.Matrix.RedirectURI,
+		"ATRIUM_MATRIX_BACKCHANNEL_URI": cfg.Matrix.BackchannelURI,
+	} {
+		if value != "" {
+			env[envName] = value
+		}
 	}
 	if err := answers.EnsureMatrixSecrets(env); err != nil {
 		return nil, fmt.Errorf("生成 Matrix 令牌失败：%w", err)
@@ -288,6 +301,13 @@ func (s *Server) consoleMatrixEnable(w http.ResponseWriter, r *http.Request) {
 	updates, err := prepareMatrixEnable(env, s.cfg, s.now())
 	if err != nil {
 		s.renderMatrixMessage(w, r, http.StatusBadRequest, err.Error())
+		return
+	}
+	// Persist the Matrix integration in the runtime catalogue before mirroring it for
+	// the deployment scripts; the database is what identityd and syncsd reload.
+	if err := s.saveMirroredSettings(ctx, updates, state.User.ID.String()); err != nil {
+		s.auditMatrix(ctx, r, state, "matrix.enable", "deployment", "matrix", "failure", map[string]any{"error": err.Error()})
+		s.renderMatrixMessage(w, r, http.StatusBadRequest, "保存 Matrix 配置失败："+err.Error())
 		return
 	}
 	if err := mergeEnvAtomic(s.cfg.EnvFile, updates); err != nil {

@@ -59,9 +59,6 @@ func TestInstallationSiteOnlyPostPreservesDatabaseBackedSettings(t *testing.T) {
 	if matrixChanged || archiveChanged {
 		t.Fatalf("site-only POST reported connection changes: matrix=%v archive=%v", matrixChanged, archiveChanged)
 	}
-	if err := applyInstallationAlertSettings(request, env, cfg, "https://id.example.test", updates); err != nil {
-		t.Fatal(err)
-	}
 	if len(updates) != 0 {
 		t.Fatalf("site-only POST rewrites database-backed settings: %#v", updates)
 	}
@@ -122,16 +119,4 @@ func TestInstallationSubmittedBlocksStillUpdate(t *testing.T) {
 		t.Fatalf("submitted Matrix block was ignored: %#v", updates)
 	}
 
-	smtpForm := url.Values{"smtp_host": {""}}
-	smtpRequest := httptest.NewRequest("POST", "/console/settings", strings.NewReader(smtpForm.Encode()))
-	smtpRequest.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	smtpUpdates := map[string]string{}
-	if err := applyInstallationAlertSettings(smtpRequest, map[string]string{"ATRIUM_SMTP_HOST": "mail.example.test"}, cfg, "https://id.example.test", smtpUpdates); err != nil {
-		t.Fatal(err)
-	}
-	for _, key := range []string{"ATRIUM_SMTP_HOST", "ATRIUM_SMTP_PASSWORD", "ATRIUM_SMTP_TO"} {
-		if value, ok := smtpUpdates[key]; !ok || value != "" {
-			t.Fatalf("submitted SMTP block did not clear %s: %#v", key, smtpUpdates)
-		}
-	}
 }

@@ -365,8 +365,6 @@ func systemdEnvironment(a Answers, dataDir, bundleDir string, secrets serverSecr
 		"ATRIUM_LOG_LEVEL":          "info",
 		"ATRIUM_LOG_FILE":           "",
 		"ATRIUM_SYNC_LOG_FILE":      "",
-		"ATRIUM_WEBAUTHN_RPID":      a.Domain,
-		"ATRIUM_WEBAUTHN_ORIGINS":   PublicOrigin(a.Domain),
 	}
 	if a.DatabaseAuthToken != "" {
 		env["ATRIUM_DATABASE_AUTH_TOKEN"] = a.DatabaseAuthToken
@@ -385,7 +383,6 @@ func systemdEnvironment(a Answers, dataDir, bundleDir string, secrets serverSecr
 		env["ATRIUM_MATRIX_REDIRECT_URI"] = a.MatrixRedirectURI
 		env["ATRIUM_MATRIX_BACKCHANNEL_URI"] = a.MatrixBackchannelURI
 		env["ATRIUM_MATRIX_LISTEN_ADDR"] = "127.0.0.1:8081"
-		env["ATRIUM_SYNC_CONSUMER"] = "matrix-sync"
 	}
 	applyMatrixManagementFor(env, a, bundleDir, existing, runtime.GOOS)
 	applyArchiveEnvironment(env, a, dataDir, archive)

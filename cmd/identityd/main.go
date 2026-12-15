@@ -82,23 +82,22 @@ func run(ctx context.Context) error {
 	if err := envfile.Apply(path); err != nil {
 		return err
 	}
-	cfg, err := config.Load()
+	bootstrapConfig, err := config.LoadBootstrap()
 	if err != nil {
 		return err
 	}
-	log, closer, err := platform.NewLoggerWithFile(cfg.LogLevel, cfg.Environment, cfg.LogFile)
+	log, closer, err := platform.NewLoggerWithFile(bootstrapConfig.LogLevel, bootstrapConfig.Environment, bootstrapConfig.LogFile)
 	if err != nil {
 		return err
 	}
 	if closer != nil {
 		defer closer.Close()
 	}
-	st, err := store.Open(ctx, database.Config{URL: cfg.DatabaseURL, AuthToken: cfg.DatabaseAuthToken}, log)
+	st, err := store.Open(ctx, database.Config{URL: bootstrapConfig.DatabaseURL, AuthToken: bootstrapConfig.DatabaseAuthToken}, log)
 	if err != nil {
 		return err
 	}
 	defer st.Close()
-	st.SetEmailLinkPolicy(store.EmailLinkPolicy(cfg.PlatformEmailLinkPolicy))
 
 	if command == "schema" {
 		return runSchemaCommand(ctx, st, schemaSubcommand)
@@ -106,6 +105,16 @@ func run(ctx context.Context) error {
 	if err := st.EnsureSchema(ctx); err != nil {
 		return err
 	}
+	settingsService := settings.New(st)
+	snapshot, err := settingsService.Initialize(ctx)
+	if err != nil {
+		return fmt.Errorf("identityd: 运行时设置: %w", err)
+	}
+	cfg, err := bootstrapConfig.Config(snapshot)
+	if err != nil {
+		return err
+	}
+	st.SetEmailLinkPolicy(store.EmailLinkPolicy(cfg.PlatformEmailLinkPolicy))
 	if command == "bootstrap" {
 		result, err := bootstrap.Run(ctx, st, cfg, bootstrapParams(), log)
 		if err != nil {
@@ -118,17 +127,6 @@ func run(ctx context.Context) error {
 		fmt.Println(string(encoded))
 		return nil
 	}
-	// The database is the source of truth for user-facing settings once it is open. Seed
-	// it from the environment on first start, then reload config so every consumer sees
-	// the database values.
-	if err := settings.New(st).Apply(ctx); err != nil {
-		return fmt.Errorf("identityd: 运行时设置: %w", err)
-	}
-	cfg, err = config.Load()
-	if err != nil {
-		return err
-	}
-	st.SetEmailLinkPolicy(store.EmailLinkPolicy(cfg.PlatformEmailLinkPolicy))
 	app, err := httpapi.New(cfg, log, st)
 	if err != nil {
 		return err

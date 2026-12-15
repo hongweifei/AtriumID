@@ -13,6 +13,14 @@
 | `internal/identity/policy` | `internal/identity/policy` | 纯决策函数：权限并集与分级授权、多因素触发、加密策略 |
 | `schema` | `schema` | 最新数据库结构：PostgreSQL 与 libSQL 两份完整结构、幂等种子数据与空库/已有库对账来源 |
 
+## 配置分层
+
+环境变量只承担进程引导与部署集成：数据库连接、监听地址、签发者、TLS 与 SAML 签名材料、签名密钥、字段加密密钥、管理令牌与指标令牌摘要、秘密提供者、日志、首次安装以及 Matrix 控制面。这些值在数据库打开之前就必须可用，或用于保护数据库与设置本身。
+
+普通运行时配置由代码默认值与数据库 `app_setting` 目录共同决定，并在管理控制台“应用配置”中维护：SMTP、Matrix 集成与同步调优、第三方登录、上游 OIDC、口令策略、会话与令牌生命周期、速率限制、WebAuthn、注册租户、默认语言、平台身份邮箱关联、审计与登录防护、可信代理与 CORS、归档保留、JML 重放窗口与安全告警。
+
+优先级固定为：代码默认值 < 数据库设置。首次启动（以及目录新增配置项后的首次启动）会从现有环境变量补种非空值，以兼容已有部署；此后环境变量不再覆盖数据库，保存设置也不会修改进程环境。`atrium.env` 仍由部署工具生成，并为 Matrix/MAS 脚本保留邮件与 Matrix 值的镜像，但账号服务器与同步服务只读取数据库快照。
+
 ## 技术选型
 
 Go 1.27，单一语言贯穿两个服务：OIDC 与 WebAuthn 的成熟库、单静态二进制带来的部署与扩容成本优势，以及与 Matrix 应用服务协议的直接 HTTP 对接。Web 客户端使用 TypeScript、官方 `matrix-js-sdk` 与 Rust 加密实现，由 Vite 构建为静态资源。
@@ -80,15 +88,15 @@ Windows 服务器：在仓库根目录执行 `.\build-windows.ps1`，把 `dist/a
 
 一条命令完成密钥生成、数据库启动、数据库结构初始化和自动对账、租户与管理员创建、账号服务器启动。已有数据库启动时会按实际结构自动补齐缺失的表、可空或默认列、索引、触发器与函数；破坏性差异会快速失败并给出人工操作清单，可用 `identityd schema plan` 查看差异。默认使用 PostgreSQL；也可在 `deploy/atrium.env` 中把 `ATRIUM_DATABASE_URL` 与归档对应连接改为远程 `libsql://` 或本地 `file:` 路径，详见 `deploy/README.md` 与 [`docs/database.md`](docs/database.md)。启用 Matrix 使用 `./up.sh matrix`，启用归档使用 `./up.sh archive`，具体字段见 `deploy/README.md`。Matrix 层同时提供品牌化 Web 客户端，入口为 `https://<matrix 域名>/app/`；MAS 的登录、注册、恢复、同意、设备码与错误页由仓库内完整模板与翻译直接渲染为 Atrium 品牌界面；账号 React 页面保留上游应用；所有 MAS 页面加载同一同源受控脚本，把动态可见文案与整段原始 Matrix ID 行归一化为组织账号，协议属性不变。客户端安全面板支持 SAS 设备验证与恢复密钥/密钥备份，时间线支持加密图片、文件、音频与视频附件（上限 200 MiB），并可新建私密加密会话；详见 `client/README.md` 与 `deploy/matrix/README.md`。
 
-配置 `ATRIUM_REGISTRATION_TENANT` 后，登录页提供自助注册与找回密码入口。GitHub、QQ 与微信登录可在管理后台“安装配置”页填写，回调地址由站点域名自动生成；通用 OIDC 使用 `ATRIUM_UPSTREAM_*` 环境变量配置。管理后台“品牌”页可以为每个租户设置独立的登录品牌。部署完成后，浏览器打开 `https://<域名>/console/`；站点域名为 `localhost` 时使用 `https://localhost:8443/console/`。使用 `bootstrap.json` 中的租户标识与管理员账号登录管理控制台。用户、组织单元、组、角色、加密与多因素策略、OIDC 客户端、空间与审计日志都可以在控制台完成。
+在管理控制台“应用配置”中填写默认注册租户后，登录页提供自助注册与找回密码入口。GitHub、QQ、微信与通用 OIDC 登录同样在该页面维护，回调地址由站点域名自动生成，保存后写入数据库并重启服务生效。管理后台“品牌”页可以为每个租户设置独立的登录品牌。部署完成后，浏览器打开 `https://<域名>/console/`；站点域名为 `localhost` 时使用 `https://localhost:8443/console/`。使用 `bootstrap.json` 中的租户标识与管理员账号登录管理控制台。用户、组织单元、组、角色、加密与多因素策略、OIDC 客户端、空间与审计日志都可以在控制台完成。
 
-本地从源码运行时，将 `ATRIUM_INSECURE_HTTP=true`、`ATRIUM_ISSUER=http://localhost:8443`，其余变量按 `.env.example` 填写；生产环境强制 TLS。数据目录默认是当前目录下的 `data`，可用 `--data-dir` 或 `ATRIUM_DATA_DIR` 指定：
+本地从源码运行时，将 `ATRIUM_INSECURE_HTTP=true`、`ATRIUM_ISSUER=http://localhost:8443`，并按 `.env.example` 提供数据库连接、字段密钥与管理令牌摘要等引导值；普通运行时配置使用代码默认值，随后可在控制台调整。生产环境强制 TLS。数据目录默认是当前目录下的 `data`，可用 `--data-dir` 或 `ATRIUM_DATA_DIR` 指定：
 
 ```bash
 go run ./cmd/identityd --data-dir ./data
 ```
 
-首次安装会生成 `data/atrium.env`、`bootstrap.json`、密钥、证书与日志。界面提供简体中文与英文，通过浏览器语言、`atrium_locale` Cookie 与 `ATRIUM_DEFAULT_LOCALE` 决定，页面右上角可以切换。
+首次安装会生成 `data/atrium.env`、`bootstrap.json`、密钥、证书与日志。界面提供简体中文与英文，通过浏览器语言、`atrium_locale` Cookie 与“应用配置”中的默认语言决定，页面右上角可以切换。
 
 ### Web 客户端
 
@@ -129,7 +137,7 @@ curl -sS -X POST https://id.example.com/admin/v1/clients \
 ## 平台身份层
 
 - `platform_identity` 是跨租户的全局人员目录与成员关系图：`platform_identity_member` 把一个 `(tenant_id, user_id)` 租户账号关联到目录行。每个关联租户账号都通过该身份的凭据主账号（`platform_identity.credential_user_id`）认证：口令、MFA 因子、恢复码与锁定状态由主账号统一持有；角色、账号状态、会话与审计仍按租户账号隔离；目录 `suspended` 会在同一事务内撤销关联账号的登录会话与刷新令牌并阻止新令牌签发（激活不恢复会话，用户需重新登录），解除关联或合并不会停用租户账号或修改凭证。
-- 当前数据库结构建立跨租户人员目录，目录邮箱索引为普通查找索引，并在 `app_user` 中包含 `email_verified_at`。`ATRIUM_PLATFORM_EMAIL_LINK_POLICY` 控制新建账号的邮箱关联：`all` 始终按邮箱关联，`verified`（默认）仅在邮箱已验证时关联、否则建立独立占位身份，`manual` 不自动关联；验证邮箱会安全合并私有占位身份。所有建号路径仍保证有可用目录身份，支持显式 merge/墓碑、平台审计与领域事件。
+- 当前数据库结构建立跨租户人员目录，目录邮箱索引为普通查找索引，并在 `app_user` 中包含 `email_verified_at`。“应用配置”中的平台身份邮箱关联策略 控制新建账号的邮箱关联：`all` 始终按邮箱关联，`verified`（默认）仅在邮箱已验证时关联、否则建立独立占位身份，`manual` 不自动关联；验证邮箱会安全合并私有占位身份。所有建号路径仍保证有可用目录身份，支持显式 merge/墓碑、平台审计与领域事件。
 - 访问令牌、ID 令牌与 `/userinfo` 携带跨租户稳定的 `platform_id`（`sub` 仍是租户账号）；发现文档的 `claims_supported` 包含 `platform_id`。没有有效目录关联或目录不可用时签发、自省、`/userinfo` 与会话接口显式失败，不猜测声明；自省与会话校验按 `tenant_id` + `sub` 解析当前状态，旧令牌的 `platform_id` 声明不被信任。
 - 管理 API `/platform/v1` 提供身份列表/详情、成员关系、关联/解除、状态切换与合并，要求平台服务凭据或 `platform.identity.read` / `platform.identity.manage`；租户管理员的权限目录不包含这两个键。持有 `platform.identity.read` 的运营账号还可在管理控制台“平台身份”页（`/console/platform/identities`）完成同一组操作：目录支持按筛选条件前后翻页、批量激活/暂停（单次最多 100 个）与带公式转义的 UTF-8 CSV 导出（上限 10000 行，超限拒绝而不是截断），详情页可在最终合并前预览成员关系转移与冲突数量；写操作要求 `platform.identity.manage` 与控制台 CSRF 校验。
 - 契约：[`docs/platform-identity.md`](docs/platform-identity.md)；OpenAPI：[`docs/openapi/platform-identity.yaml`](docs/openapi/platform-identity.yaml)；TypeScript SDK：[`sdk/typescript`](sdk/typescript/README.md)。

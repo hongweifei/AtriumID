@@ -173,7 +173,7 @@ sudo ./control.sh disable
 
 ### SMTP
 
-`ATRIUM_SMTP_HOST` 非空时，`setup.sh` 把以下变量写入 `data/mas/atrium.yaml` 的 `email` 段（`transport: smtp`）；为空时整段省略，MAS 使用默认 `blackhole`，不会启用邮件：
+`ATRIUM_SMTP_HOST` 非空时，`setup.sh` 把以下变量写入 `data/mas/atrium.yaml` 的 `email` 段（`transport: smtp`）；为空时整段省略，MAS 使用默认 `blackhole`，不会启用邮件。这些值是管理控制台 SMTP 设置写入 `atrium.env` 的镜像，供 MAS 收敛读取；日常修改应通过管理控制台“应用配置”，手工环境变量仅用于镜像或首次迁移：
 
 | 变量 | 说明 |
 |---|---|

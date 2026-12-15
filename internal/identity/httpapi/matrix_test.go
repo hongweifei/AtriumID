@@ -917,20 +917,11 @@ func TestMatrixPurgeCutoffParsing(t *testing.T) {
 	}
 }
 
-func TestMatrixUpstreamsFromEnvironment(t *testing.T) {
+func TestMatrixUpstreamsFromRuntimeSettings(t *testing.T) {
 	server := newMatrixTestServer(t, &fakeMatrix{})
-	env := strings.Join([]string{
-		`ATRIUM_UPSTREAM_ISSUER=https://id.example.test`,
-		`ATRIUM_UPSTREAM_NAME=Central IdP`,
-		`ATRIUM_UPSTREAM_CLIENT_SECRET=super-secret`,
-		`ATRIUM_GITHUB_CLIENT_ID=github-id`,
-		`ATRIUM_GITHUB_CLIENT_SECRET=github-secret`,
-		`ATRIUM_QQ_APP_ID=`,
-		`ATRIUM_WECHAT_APP_ID=wechat-id`,
-	}, "\n") + "\n"
-	if err := os.WriteFile(server.cfg.EnvFile, []byte(env), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	server.cfg.Upstream = config.UpstreamConfig{Issuer: "https://id.example.test", Name: "Central IdP", ClientSecret: "super-secret"}
+	server.cfg.GitHub = config.OAuthConfig{ClientID: "github-id", ClientSecret: "github-secret"}
+	server.cfg.WeChat = config.OAuthConfig{ClientID: "wechat-id"}
 	upstreams, errMessage := server.matrixUpstreams()
 	if errMessage != "" {
 		t.Fatalf("upstreams error = %q", errMessage)
@@ -1619,74 +1610,5 @@ func TestInstallationMatrixFlagsUseConfigWhenEnvEmpty(t *testing.T) {
 	updates, err := resolveMatrixCredentialUpdates(installationPostForm(url.Values{}), map[string]string{}, server.cfg.Matrix)
 	if err != nil || updates["ATRIUM_MATRIX_AS_TOKEN"] != "cfg-as-secret" {
 		t.Fatalf("config-only token merge = %+v (%v)", updates, err)
-	}
-}
-
-func TestSocialAndSMTPSecretsPreserveAndReplace(t *testing.T) {
-	socialEnv := map[string]string{
-		"ATRIUM_GITHUB_CLIENT_SECRET": "github-old",
-		"ATRIUM_QQ_APP_KEY":           "qq-old",
-		"ATRIUM_WECHAT_APP_SECRET":    "wechat-old",
-	}
-	updates := map[string]string{}
-	if err := applySocialLoginFields(installationPostForm(url.Values{
-		"github_client_id": {"github-id"}, "qq_app_id": {"qq-id"}, "wechat_app_id": {"wechat-id"},
-	}), "https://example.test", socialEnv, updates); err != nil {
-		t.Fatalf("social preserve: %v", err)
-	}
-	if updates["ATRIUM_GITHUB_CLIENT_SECRET"] != "github-old" || updates["ATRIUM_QQ_APP_KEY"] != "qq-old" || updates["ATRIUM_WECHAT_APP_SECRET"] != "wechat-old" {
-		t.Fatalf("social blanks did not preserve: %+v", updates)
-	}
-	updates = map[string]string{}
-	if err := applySocialLoginFields(installationPostForm(url.Values{
-		"github_client_id": {"github-id"}, "github_client_secret": {"github-new"},
-		"qq_app_id": {"qq-id"}, "qq_app_key": {"qq-new"},
-		"wechat_app_id": {"wechat-id"}, "wechat_app_secret": {"wechat-new"},
-	}), "https://example.test", socialEnv, updates); err != nil {
-		t.Fatalf("social replace: %v", err)
-	}
-	if updates["ATRIUM_GITHUB_CLIENT_SECRET"] != "github-new" || updates["ATRIUM_QQ_APP_KEY"] != "qq-new" || updates["ATRIUM_WECHAT_APP_SECRET"] != "wechat-new" {
-		t.Fatalf("social replacements not applied: %+v", updates)
-	}
-
-	smtpEnv := map[string]string{"ATRIUM_SMTP_PASSWORD": "smtp-old"}
-	smtpForm := func(password string) *http.Request {
-		return installationPostForm(url.Values{
-			"smtp_host": {"smtp.example.test"}, "smtp_port": {"587"}, "smtp_mode": {"starttls"},
-			"smtp_from": {"sender@example.test"}, "smtp_to": {"recipient@example.test"},
-			"smtp_password": {password}, "smtp_timeout": {"10s"},
-		})
-	}
-	updates = map[string]string{}
-	if err := applySMTPFields(smtpForm(""), smtpEnv, config.SMTPConfig{}, updates); err != nil {
-		t.Fatalf("smtp preserve: %v", err)
-	}
-	if updates["ATRIUM_SMTP_PASSWORD"] != "smtp-old" {
-		t.Fatalf("smtp blank did not preserve: %+v", updates)
-	}
-	updates = map[string]string{}
-	if err := applySMTPFields(smtpForm("smtp-new"), smtpEnv, config.SMTPConfig{}, updates); err != nil {
-		t.Fatalf("smtp replace: %v", err)
-	}
-	if updates["ATRIUM_SMTP_PASSWORD"] != "smtp-new" {
-		t.Fatalf("smtp replacement not applied: %+v", updates)
-	}
-}
-
-func TestSMTPPasswordUsesConfigFallback(t *testing.T) {
-	server := newMatrixTestServer(t, &fakeMatrix{})
-	server.cfg.SMTP.Password = "cfg-smtp-secret"
-
-	updates := map[string]string{}
-	form := installationPostForm(url.Values{
-		"smtp_host": {"smtp.example.test"}, "smtp_port": {"587"}, "smtp_mode": {"starttls"},
-		"smtp_from": {"sender@example.test"}, "smtp_to": {"recipient@example.test"},
-		"smtp_timeout": {"10s"},
-	})
-	if err := applySMTPFields(form, map[string]string{}, server.cfg.SMTP, updates); err != nil {
-		t.Fatalf("smtp config fallback: %v", err)
-	}
-	if updates["ATRIUM_SMTP_PASSWORD"] != "cfg-smtp-secret" {
-		t.Fatalf("blank SMTP password did not preserve the config value: %+v", updates)
 	}
 }

@@ -173,10 +173,15 @@ func (s *Server) consoleConfigSave(w http.ResponseWriter, r *http.Request) {
 		s.renderConfigError(w, r, http.StatusBadRequest, err.Error())
 		return
 	}
+	// Only definitions flagged as deployment mirrors are written to the environment
+	// file; external Matrix and mail tooling still reads them. The database remains
+	// authoritative for the process.
 	envUpdates := make(map[string]string, len(resolved))
 	for key, value := range resolved {
 		definition, _ := settings.Lookup(key)
-		envUpdates[definition.Env] = value
+		if definition.Mirror {
+			envUpdates[definition.Env] = value
+		}
 	}
 	commit, abort := func() error { return nil }, func() {}
 	if s.cfg.EnvFile != "" {

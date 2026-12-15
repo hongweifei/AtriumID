@@ -17,6 +17,7 @@ import (
 	"github.com/atrium-platform/atrium/internal/platform/config"
 	"github.com/atrium-platform/atrium/internal/platform/database"
 	"github.com/atrium-platform/atrium/internal/platform/envfile"
+	"github.com/atrium-platform/atrium/internal/platform/settings"
 )
 
 func main() {
@@ -65,23 +66,31 @@ func run(ctx context.Context) error {
 			return err
 		}
 	}
-	cfg, err := config.LoadSync()
+	bootstrapConfig, err := config.LoadBootstrap()
 	if err != nil {
 		return err
 	}
-	log, closer, err := platform.NewLoggerWithFile(cfg.LogLevel, cfg.Environment, cfg.LogFile)
+	log, closer, err := platform.NewLoggerWithFile(bootstrapConfig.LogLevel, bootstrapConfig.Environment, bootstrapConfig.SyncLogFile)
 	if err != nil {
 		return err
 	}
 	if closer != nil {
 		defer closer.Close()
 	}
-	st, err := store.Open(ctx, database.Config{URL: cfg.DatabaseURL, AuthToken: cfg.DatabaseAuthToken}, log)
+	st, err := store.Open(ctx, database.Config{URL: bootstrapConfig.DatabaseURL, AuthToken: bootstrapConfig.DatabaseAuthToken}, log)
 	if err != nil {
 		return err
 	}
 	defer st.Close()
 	if err := st.EnsureSchema(ctx); err != nil {
+		return err
+	}
+	snapshot, err := settings.New(st).Initialize(ctx)
+	if err != nil {
+		return err
+	}
+	cfg, err := bootstrapConfig.SyncConfig(snapshot)
+	if err != nil {
 		return err
 	}
 	client := matrix.New(matrix.Config{

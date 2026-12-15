@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func setMinimalConfigEnv(t *testing.T) {
@@ -118,16 +119,14 @@ func TestAuthorizationClaimsMode(t *testing.T) {
 	if cfg.Token.AuthorizationClaims != AuthorizationClaimsAlways {
 		t.Fatalf("default mode = %q", cfg.Token.AuthorizationClaims)
 	}
-	t.Setenv("ATRIUM_AUTHORIZATION_CLAIMS", AuthorizationClaimsScope)
-	cfg, err = Load()
+	cfg, err = LoadWith(map[string]string{"ATRIUM_AUTHORIZATION_CLAIMS": AuthorizationClaimsScope})
 	if err != nil {
 		t.Fatalf("load scope mode: %v", err)
 	}
 	if cfg.Token.AuthorizationClaims != AuthorizationClaimsScope {
 		t.Fatalf("scope mode = %q", cfg.Token.AuthorizationClaims)
 	}
-	t.Setenv("ATRIUM_AUTHORIZATION_CLAIMS", "sometimes")
-	if _, err := Load(); err == nil {
+	if _, err := LoadWith(map[string]string{"ATRIUM_AUTHORIZATION_CLAIMS": "sometimes"}); err == nil {
 		t.Fatal("invalid claims mode accepted")
 	}
 }
@@ -147,19 +146,16 @@ func TestValidateSyncReplayBatchLimit(t *testing.T) {
 
 func TestLoadRejectsInvalidReplayBatchLimit(t *testing.T) {
 	setMinimalConfigEnv(t)
-	t.Setenv("ATRIUM_SYNC_REPLAY_BATCH_LIMIT", "1001")
-	if _, err := Load(); err == nil {
+	if _, err := LoadWith(map[string]string{"ATRIUM_SYNC_REPLAY_BATCH_LIMIT": "1001"}); err == nil {
 		t.Fatal("invalid replay batch limit accepted")
 	}
-	t.Setenv("ATRIUM_SYNC_REPLAY_BATCH_LIMIT", "250")
-	cfg, err := Load()
+	cfg, err := LoadWith(map[string]string{"ATRIUM_SYNC_REPLAY_BATCH_LIMIT": "250"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if cfg.Sync.ReplayBatchLimit != 250 {
 		t.Fatalf("limit = %d", cfg.Sync.ReplayBatchLimit)
 	}
-	t.Setenv("ATRIUM_SYNC_REPLAY_BATCH_LIMIT", "")
 	cfg, err = Load()
 	if err != nil {
 		t.Fatal(err)
@@ -179,8 +175,7 @@ func TestPlatformEmailLinkPolicy(t *testing.T) {
 		t.Fatalf("default policy = %q", cfg.PlatformEmailLinkPolicy)
 	}
 	for _, policy := range []string{PlatformEmailLinkAll, PlatformEmailLinkVerified, PlatformEmailLinkManual} {
-		t.Setenv("ATRIUM_PLATFORM_EMAIL_LINK_POLICY", policy)
-		cfg, err = Load()
+		cfg, err = LoadWith(map[string]string{"ATRIUM_PLATFORM_EMAIL_LINK_POLICY": policy})
 		if err != nil {
 			t.Fatalf("load %q: %v", policy, err)
 		}
@@ -188,8 +183,7 @@ func TestPlatformEmailLinkPolicy(t *testing.T) {
 			t.Fatalf("policy = %q, want %q", cfg.PlatformEmailLinkPolicy, policy)
 		}
 	}
-	t.Setenv("ATRIUM_PLATFORM_EMAIL_LINK_POLICY", "sometimes")
-	if _, err := Load(); err == nil {
+	if _, err := LoadWith(map[string]string{"ATRIUM_PLATFORM_EMAIL_LINK_POLICY": "sometimes"}); err == nil {
 		t.Fatal("invalid email link policy accepted")
 	}
 }
@@ -340,10 +334,13 @@ func TestMatrixControlConfig(t *testing.T) {
 	t.Run("sync service ignores control plane", func(t *testing.T) {
 		setMinimalConfigEnv(t)
 		setMatrixControlEnv(t, "as-token", "hs-token", "true")
-		t.Setenv("ATRIUM_MATRIX_HOMESERVER_URL", "http://127.0.0.1:8008")
 		t.Setenv("ATRIUM_MATRIX_DEPLOY_DIR", "/")
 		t.Setenv("ATRIUM_MATRIX_CONTROL_SCRIPT", "/")
-		if _, err := LoadSync(); err != nil {
+		if _, err := LoadSyncWith(map[string]string{
+			"ATRIUM_MATRIX_HOMESERVER_URL": "http://127.0.0.1:8008",
+			"ATRIUM_MATRIX_AS_TOKEN":       "as-token",
+			"ATRIUM_MATRIX_HS_TOKEN":       "hs-token",
+		}); err != nil {
 			t.Fatalf("LoadSync rejected matrix control settings: %v", err)
 		}
 	})
@@ -539,4 +536,87 @@ func TestMatrixRemoteControlConfig(t *testing.T) {
 			t.Fatal("ATRIUM_MATRIX_MANAGE=false was ignored for remote control")
 		}
 	})
+}
+
+func TestDefaultsIgnoreRuntimeEnvironment(t *testing.T) {
+	setMinimalConfigEnv(t)
+	t.Setenv("ATRIUM_SMTP_HOST", "env.example.com")
+	t.Setenv("ATRIUM_SESSION_IDLE_TTL", "99m")
+	t.Setenv("ATRIUM_DEFAULT_LOCALE", "en-US")
+	t.Setenv("ATRIUM_RATE_LIMIT_LOGIN_IP", "999")
+	t.Setenv("ATRIUM_MATRIX_HOMESERVER_URL", "https://env.example.com")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("minimal bootstrap rejected: %v", err)
+	}
+	if cfg.SMTP.Host != "" {
+		t.Fatalf("runtime environment leaked into SMTP host: %q", cfg.SMTP.Host)
+	}
+	if cfg.Session.IdleTTL.String() != "30m0s" {
+		t.Fatalf("idle TTL = %s", cfg.Session.IdleTTL)
+	}
+	if cfg.DefaultLocale != "zh-CN" {
+		t.Fatalf("default locale = %q", cfg.DefaultLocale)
+	}
+	if cfg.RateLimit.LoginPerIP != 20 {
+		t.Fatalf("login rate limit = %d", cfg.RateLimit.LoginPerIP)
+	}
+	if cfg.Matrix.HomeserverURL != "" {
+		t.Fatalf("Matrix environment leaked into runtime config: %q", cfg.Matrix.HomeserverURL)
+	}
+}
+
+func TestDatabaseSnapshotOverridesDefaults(t *testing.T) {
+	setMinimalConfigEnv(t)
+	values := map[string]string{
+		"ATRIUM_SMTP_HOST":                  "mail.example.com",
+		"ATRIUM_SMTP_PORT":                  "2525",
+		"ATRIUM_SESSION_IDLE_TTL":           "45m",
+		"ATRIUM_SESSION_ABSOLUTE_TTL":       "8h",
+		"ATRIUM_RATE_LIMIT_LOGIN_IP":        "7",
+		"ATRIUM_DEFAULT_LOCALE":             "en-US",
+		"ATRIUM_REGISTRATION_TENANT":        "acme",
+		"ATRIUM_PLATFORM_EMAIL_LINK_POLICY": PlatformEmailLinkManual,
+		"ATRIUM_TRUSTED_PROXIES":            "10.0.0.0/8,127.0.0.1/32",
+		"ATRIUM_CORS_ORIGINS":               "https://app.example.com",
+		"ATRIUM_AUTHORIZATION_CLAIMS":       AuthorizationClaimsScope,
+		"ATRIUM_RATE_LIMIT_WINDOW":          "2m",
+		"ATRIUM_MATRIX_REDIRECT_URI":        "https://matrix.example.com/upstream/callback/01J2Z5R8Y6X4W2V0T8S6Q4P2N1",
+		"ATRIUM_MATRIX_BACKCHANNEL_URI":     "https://matrix.example.com/upstream/backchannel-logout/01J2Z5R8Y6X4W2V0T8S6Q4P2N1",
+		"ATRIUM_SYNC_BATCH":                 "50",
+		"ATRIUM_ALERT_TIMEOUT":              "3s",
+		"ATRIUM_ARCHIVE_MESSAGE_RETENTION":  "720h",
+		"ATRIUM_JML_REPLAY_WINDOW":          "2m",
+	}
+	cfg, err := LoadWith(values)
+	if err != nil {
+		t.Fatalf("snapshot rejected: %v", err)
+	}
+	if cfg.SMTP.Host != "mail.example.com" || cfg.SMTP.Port != 2525 {
+		t.Fatalf("SMTP = %q/%d", cfg.SMTP.Host, cfg.SMTP.Port)
+	}
+	if cfg.Session.IdleTTL.String() != "45m0s" || cfg.Session.AbsoluteTTL.String() != "8h0m0s" {
+		t.Fatalf("session = %s/%s", cfg.Session.IdleTTL, cfg.Session.AbsoluteTTL)
+	}
+	if cfg.RateLimit.LoginPerIP != 7 || cfg.RateLimit.Window.String() != "2m0s" {
+		t.Fatalf("rate limit = %d/%s", cfg.RateLimit.LoginPerIP, cfg.RateLimit.Window)
+	}
+	if cfg.DefaultLocale != "en-US" || cfg.RegistrationTenant != "acme" {
+		t.Fatalf("general = %q/%q", cfg.DefaultLocale, cfg.RegistrationTenant)
+	}
+	if cfg.PlatformEmailLinkPolicy != PlatformEmailLinkManual || cfg.Token.AuthorizationClaims != AuthorizationClaimsScope {
+		t.Fatalf("policy = %q claims = %q", cfg.PlatformEmailLinkPolicy, cfg.Token.AuthorizationClaims)
+	}
+	if len(cfg.TrustedProxies) != 2 || len(cfg.CORSOrigins) != 1 {
+		t.Fatalf("network = %#v / %#v", cfg.TrustedProxies, cfg.CORSOrigins)
+	}
+	if cfg.Matrix.RedirectURI == "" || cfg.Matrix.BackchannelURI == "" {
+		t.Fatal("Matrix redirect URIs were not loaded")
+	}
+	if cfg.Sync.Batch != 50 || cfg.Alert.Timeout != 3*time.Second || cfg.ArchiveMessageRetention.String() != "720h0m0s" {
+		t.Fatalf("tuning = %d/%s/%s", cfg.Sync.Batch, cfg.Alert.Timeout, cfg.ArchiveMessageRetention)
+	}
+	if cfg.JMLReplayWindow.String() != "2m0s" {
+		t.Fatalf("JML replay window = %s", cfg.JMLReplayWindow)
+	}
 }

@@ -14,7 +14,7 @@
 
 1. 在目录中新增一把密钥文件，时间戳晚于现有全部密钥，例如 `20270101T000000Z-signing.pem`。
 2. 以平台服务凭据调用 `POST /admin/v1/signing-keys/reload`，可携带 `{"active_kid":"<新密钥标识>"}` 立即切换签名密钥。接口从磁盘重新读取密钥，并把新密钥并入内存密钥环；旧密钥继续出现在 JWKS 中用于验签，不会因文件删除而立即丢失。未指定 kid 时保持当前活跃密钥。
-3. 等待旧密钥签发的全部令牌自然过期（最长 `ATRIUM_REFRESH_TOKEN_TTL`）。
+3. 等待旧密钥签发的全部令牌自然过期（最长 刷新令牌有效期）。
 4. 删除旧密钥文件并再次调用重载接口，然后滚动重启以释放旧密钥。
 
 `ATRIUM_SIGNING_ACTIVE_KID` 可显式指定启动时的签名密钥标识，用于固定活跃密钥或回滚。
@@ -65,7 +65,6 @@ X-Vault-Namespace: <ATRIUM_VAULT_NAMESPACE>   # 仅非空时发送
 ATRIUM_FIELD_KEY=...
 ATRIUM_ADMIN_TOKEN_SHA256=...
 ATRIUM_JML_SECRET=...
-ATRIUM_SMTP_PASSWORD=...
 ```
 
 Vault 示例：
@@ -88,13 +87,13 @@ ATRIUM_SECRETS_COMMAND='aws secretsmanager get-secret-value --secret-id atrium/p
 
 该命令的 `SecretString` 是包含 `ATRIUM_FIELD_KEY` 等键的 JSON 对象，可直接解析。GCP Secret Manager 或层级化的本地 KMS 代理若输出层级结构，需要一个只输出扁平 `KEY=VALUE`/JSON 的包装程序。命令在服务启动时执行一次，环境变量按原样继承。
 
-可由提供者解析的键：`ATRIUM_DATABASE_URL`、`ATRIUM_DATABASE_AUTH_TOKEN`、`ATRIUM_ADMIN_TOKEN_SHA256`、`ATRIUM_METRICS_TOKEN_SHA256`、`ATRIUM_FIELD_KEY`、`ATRIUM_SIGNING_KEY_DIR`、`ATRIUM_SIGNING_KEY_FILE`、`ATRIUM_SMTP_USERNAME`、`ATRIUM_SMTP_PASSWORD`、`ATRIUM_JML_SECRET`、`ATRIUM_MATRIX_AS_TOKEN`、`ATRIUM_MATRIX_HS_TOKEN`、`ATRIUM_MATRIX_ADMIN_TOKEN`、`ATRIUM_UPSTREAM_CLIENT_SECRET`、`ATRIUM_GITHUB_CLIENT_SECRET`、`ATRIUM_QQ_APP_KEY`、`ATRIUM_WECHAT_APP_SECRET`、`ATRIUM_ALERT_WEBHOOK_SECRET`。其余配置仍是普通环境变量。
+可由提供者解析的引导密钥：`ATRIUM_DATABASE_URL`、`ATRIUM_DATABASE_AUTH_TOKEN`、`ATRIUM_ADMIN_TOKEN_SHA256`、`ATRIUM_METRICS_TOKEN_SHA256`、`ATRIUM_FIELD_KEY`、`ATRIUM_SIGNING_KEY_DIR`、`ATRIUM_SIGNING_KEY_FILE`、`ATRIUM_JML_SECRET`，以及 Matrix 控制面令牌。SMTP、第三方登录、上游 OIDC、告警等运行时设置在数据库 `app_setting` 中维护；首次启动会对目录中缺失的项读取旧环境或秘密提供者补种一次，用于已有部署迁移，之后数据库中的值始终优先。部署生成的 `.env` 不要求这些运行时值；Matrix 与 SMTP 的镜像值仅供 MAS、`deploy/matrix` 与 Compose 读取。
 
 密钥值不会写入日志或错误消息；失败只报告来源路径、键名或命令退出状态。使用 `ATRIUM_SIGNING_KEY_FILE` 时只加载单个 PEM，优先于目录。容器部署需把密钥文件挂载进容器，例如 `./secrets/atrium-secrets:/run/secrets/atrium-secrets:ro`，再设置 `ATRIUM_SECRETS_FILE=/run/secrets/atrium-secrets`。
 
 ## 时钟同步
 
-所有节点启用 NTP，节点间偏差控制在 1 秒以内；`node_timex_offset_seconds` 绝对值超过 0.5 秒即告警。令牌校验允许 `ATRIUM_CLOCK_SKEW`（默认 5 秒）的偏差，该余量只吸收网络与调度抖动，不能替代时钟同步。
+所有节点启用 NTP，节点间偏差控制在 1 秒以内；`node_timex_offset_seconds` 绝对值超过 0.5 秒即告警。令牌校验允许 时钟偏移容忍（默认 5 秒）的偏差，该余量只吸收网络与调度抖动，不能替代时钟同步。
 
 ## 降级策略
 
@@ -110,8 +109,8 @@ ATRIUM_SECRETS_COMMAND='aws secretsmanager get-secret-value --secret-id atrium/p
 
 ## 认证防护
 
-- 登录、自助注册、找回密码、令牌、内省与撤销接口按来源地址、账号或客户端施加固定窗口速率限制，计数保存在数据库的 `request_rate_limit` 表中，窗口由 `ATRIUM_RATE_LIMIT_WINDOW` 配置，各接口上限见 `.env.example` 的 `ATRIUM_RATE_LIMIT_*`。超限返回 429 与 `Retry-After`；限流存储不可达时请求直接返回 503，不会放行。健康检查与内嵌静态资源不参与限流。
-- 设置 `ATRIUM_PASSWORD_MAX_AGE` 后，超过该期限的本地口令在登录时先完成口令校验，随后被拒绝并提示通过找回密码重置；通行密钥与第三方登录不受口令年龄限制。`ATRIUM_PASSWORD_MAX_AGE=0` 关闭过期检查。
+- 登录、自助注册、找回密码、令牌、内省与撤销接口按来源地址、账号或客户端施加固定窗口速率限制，计数保存在数据库的 `request_rate_limit` 表中，窗口与各接口上限在管理控制台“应用配置”的“访问频率限制”分组中维护。超限返回 429 与 `Retry-After`；限流存储不可达时请求直接返回 503，不会放行。健康检查与内嵌静态资源不参与限流。
+- 在“应用配置”中设置口令最长有效期后，超过该期限的本地口令在登录时先完成口令校验，随后被拒绝并提示通过找回密码重置；通行密钥与第三方登录不受口令年龄限制。该值为 `0` 时关闭过期检查。
 - 同一平台身份的关联账号共用一个凭据主账号（`platform_identity.credential_user_id`）：口令、密码历史、TOTP、WebAuthn、恢复码与锁定状态都以主账号为准，但会话、角色、权限与账号状态仍属于本次登录的目标租户账号。主账号选择优先有可用本地口令的 active 关联账号；只有全部关联账号都没有口令时才回退到无口令账号，此时口令登录会失败，直到管理员设置口令。自助修改密码或重置密码会撤销该身份下所有关联账号的旧会话与刷新令牌；停用/归档主账号会自动转移到最早的、有口令的 active 关联账号（其次才是无口令账号）。
 - 管理员为任一关联账号设置新口令使用 `POST /admin/v1/users/{userID}/password`，请求体为 `{"password":"..."}`，需要 `identity.user.modify`（服务凭据可操作任意租户）。服务端只更新该身份的凭据主账号，撤销所有关联账号的会话与刷新令牌，并在审计 `identity.password.admin_reset` 中同时记录目标账号与 `credential_user_id`；不会写入目标租户账号自己的哈希。
 - 通行密钥只有在断言完成用户验证（UV，AMR 含 `mfa`）时才满足租户的多因素策略；未经 UV 的断言仍可登录，但不能通过需要 MFA 的授权或控制台写入检查。通行密钥登录同样记录设备与地理位置观测，并参与 `new_device`、`geo_anomaly` 触发。WebAuthn user handle 固定为凭据主账号，因此在关联账号（包括其他租户）登录时仍能验证既有注册；会话随后属于目标租户账号。
@@ -121,11 +120,11 @@ ATRIUM_SECRETS_COMMAND='aws secretsmanager get-secret-value --secret-id atrium/p
 
 ## 数据保留
 
-- 审计日志保留期由 `ATRIUM_AUDIT_RETENTION` 配置，默认 365 天，设为 `0` 表示永久保留。守护任务每 5 分钟删除超过保留期的记录，并在 `audit_prune_anchor` 中保存最后一条被删除记录的序号与哈希；剩余审计链从该锚点继续校验。
+- 审计日志保留期在管理控制台“应用配置”中设置，默认 365 天，设为 `0` 表示永久保留。守护任务每 5 分钟删除超过保留期的记录，并在 `audit_prune_anchor` 中保存最后一条被删除记录的序号与哈希；剩余审计链从该锚点继续校验。
 - 审计表对 `UPDATE` 与普通 `DELETE` 仍由触发器拒绝。保留期清理仅允许按时间前缀删除：PostgreSQL 在同一事务内设置事务级 `atrium.audit_prune=on`，libSQL 在同一事务内写入 `audit_prune_permit` 许可行；两者都在事务提交后清除，普通业务连接不能使用这些标记绕过触发器。
 - 合规要求覆盖完整历史时，必须在清理前导出审计记录；被删除前缀无法再从数据库恢复。
-- 归档账号在 `ATRIUM_ARCHIVE_PURGE_AFTER`（默认 90 天）后被匿名化：用户名与邮箱替换为不可反查值，口令置为不可验证明文，其他个人资料清空。审计日志中指向该账号的记录保持可读。
-- `archive_message` 与 `archive_attachment` 共用 `ATRIUM_ARCHIVE_MESSAGE_RETENTION` 保留期，默认 `0` 表示永久保留。守护任务每 5 分钟按 `sent_at` 和 `id` 分批删除超过保留期的消息与附件字节（每批 500 条），并分别记录删除总数与截止时间；该任务只删除归档消息与附件，不删除审计日志。归档内容被删除后无法从数据库恢复，需要更长历史时必须在删除前导出。
+- 归档账号在 归档清理期限（默认 90 天）后被匿名化：用户名与邮箱替换为不可反查值，口令置为不可验证明文，其他个人资料清空。审计日志中指向该账号的记录保持可读。
+- `archive_message` 与 `archive_attachment` 共用 归档消息保留期 保留期，默认 `0` 表示永久保留。守护任务每 5 分钟按 `sent_at` 和 `id` 分批删除超过保留期的消息与附件字节（每批 500 条），并分别记录删除总数与截止时间；该任务只删除归档消息与附件，不删除审计日志。归档内容被删除后无法从数据库恢复，需要更长历史时必须在删除前导出。
 - 租户法律保留由 `archive_legal_hold` 记录。启用后守护任务同时跳过该租户的归档消息与附件清理，直到显式解除；启用与解除都要求提供原因并写入审计。管理接口为 `GET|PUT /admin/v1/archive/legal-hold?tenant_id=<uuid>`，服务凭据可操作任意租户，租户管理员只能操作本租户并需要 `archive.legal_hold.manage` 权限。请求体为 `{"enabled":true|false,"reason":"..."}`。租户管理员也可在控制台 `/console/archive` 查看当前状态并启用或解除，页面复用控制台 CSRF、多因素与审计流程。
 - 过期授权请求、授权码、刷新令牌与 WebAuthn 会话由守护任务定期清理。
 
@@ -143,14 +142,14 @@ ATRIUM_SECRETS_COMMAND='aws secretsmanager get-secret-value --secret-id atrium/p
 
 - 所有应用节点使用同一份 `secrets/oidc-keys`、同一个 `ATRIUM_FIELD_KEY` 与 `ATRIUM_ADMIN_TOKEN_SHA256`；密钥不一致会导致验签失败与多因素材料不可解密。
 - 数据库是共享状态的核心：PostgreSQL 使用受管主备或自建主备承担故障切换；多节点也可共享远程 Turso/libSQL，由数据库端协调写事务与租约；本地 libSQL 文件仅支持单节点。连接池上限按节点数量分摊，节点时钟保持一致。
-- 前置负载均衡器时，把其网段写入 `ATRIUM_TRUSTED_PROXIES`，否则来源地址与地理信息头不可信。
+- 前置负载均衡器时，把其网段写入 可信反向代理，否则来源地址与地理信息头不可信。
 - 同步服务保持一个活动实例；并行实例依靠事件幂等键收敛，但会放大矩阵侧调用。
 - 节点全部启用 NTP 并监控偏移；审计链校验与令牌时间判断都依赖一致的时钟。
 - 指标按节点抓取并以 `instance` 区分，告警规则在聚合层去重。
 
 ## 归档参与者
 
-归档参与者的设备密钥与 SQLite 状态存储位于 `ATRIUM_ARCHIVER_STORE_PATH`，存储口令由 `ATRIUM_ARCHIVER_STORE_PASSPHRASE` 注入，二者必须一并备份：丢失任一者都无法恢复已接收的 Megolm 会话。
+归档参与者的设备密钥与 SQLite 状态存储位于 `ATRIUM_ARCHIVER_STORE_PATH`，存储口令由 `ATRIUM_ARCHIVER_STORE_PASSPHRASE` 注入，二者必须一并备份：丢失任一者都无法恢复已接收的 Megolm 会话。归档进程的环境变量由部署方式提供：Docker Compose 使用 `env_file`，Linux systemd 使用 `EnvironmentFile=`；归档二进制本身不解析 `--env-file`。
 
 访问令牌由运维为该账号单独签发，只授予加入加密房间与读取自身同步流所需权限。归档实例以普通成员身份工作，设备被移除后需要重新登录并重新接收房间密钥。
 
@@ -190,12 +189,12 @@ curl -H "Authorization: Bearer $ATRIUM_METRICS_TOKEN" https://id.example.com/met
 | `atrium_sync_dead_letters_total` | 按事件类型与处理器分组的死信计数 | 5 分钟内出现增长 |
 | `atrium_sync_events_total` | 按类型与结果的事件计数 | 用于容量与异常分析 |
 
-单条变更事件的应用受 `ATRIUM_SYNC_EVENT_TIMEOUT`（默认 30 秒）约束。超时或处理失败时，同步服务把事件序号、事件标识、类型、处理器、错误文本、尝试次数与首次/最近失败时间写入 `matrix_dead_letter`，消费游标停在该事件之前，不会跳过事件。服务按指数退避重试同一事件；每次重试增加 `attempts` 并更新 `last_failed_at`。
+单条变更事件的应用受 同步事件处理超时（默认 30 秒）约束。超时或处理失败时，同步服务把事件序号、事件标识、类型、处理器、错误文本、尝试次数与首次/最近失败时间写入 `matrix_dead_letter`，消费游标停在该事件之前，不会跳过事件。服务按指数退避重试同一事件；每次重试增加 `attempts` 并更新 `last_failed_at`。
 
 死信查询为 `GET /admin/v1/sync/dead-letters?after=<id>&limit=100`（服务凭据可加 `tenant_id`，租户管理员按自身租户过滤），返回 `dead_letters` 与 `next_cursor`。运维确认根因后可以重放或清除：
 
 - `POST /admin/v1/sync/dead-letters/{id}/replay` 把同步消费游标回退到该事件之前（如果游标已经更早则保持不动），删除死信行并写入审计。`syncsd` 下一次拉取会重新处理该事件及之后的事件；已应用事件依靠 `matrix_applied_event` 保持幂等，不会重复产生副作用。
-- `POST /admin/v1/sync/dead-letters/replay` 接受 `{"ids":[...]}`，一次回退到所选事件的最小序号，按事件序号顺序删除并逐条审计。任一条不存在、删除失败或审计失败都会回滚整个请求。单次上限由 `ATRIUM_SYNC_REPLAY_BATCH_LIMIT` 配置（默认 100，范围 1..1000）；超过上限或包含重复标识时返回本地化 400 并整体拒绝，不会静默去重或部分执行。
+- `POST /admin/v1/sync/dead-letters/replay` 接受 `{"ids":[...]}`，一次回退到所选事件的最小序号，按事件序号顺序删除并逐条审计。任一条不存在、删除失败或审计失败都会回滚整个请求。单次上限由 同步重放批上限 配置（默认 100，范围 1..1000）；超过上限或包含重复标识时返回本地化 400 并整体拒绝，不会静默去重或部分执行。
 - `DELETE /admin/v1/sync/dead-letters/{id}` 只清除记录，不回退游标；用于确认事件已经成功或决定永久忽略。
 - 重放与清除都需要服务凭据或 `sync.dead_letter.manage` 权限，租户管理员只能操作本租户。
 
@@ -203,8 +202,8 @@ curl -H "Authorization: Bearer $ATRIUM_METRICS_TOKEN" https://id.example.com/met
 
 规则见 `deploy/prometheus/alerts.yaml`。告警通道同时覆盖认证侧的安全信号（暴力破解、凭证填充、多因素失败、异地登录），由账号服务器投递：
 
-- Webhook：`ATRIUM_ALERT_WEBHOOK_URL`，请求体为 JSON，使用 `ATRIUM_ALERT_WEBHOOK_SECRET` 以 HMAC-SHA256 签名。
-- 邮件：配置 `ATRIUM_SMTP_HOST`、`ATRIUM_SMTP_PORT`、`ATRIUM_SMTP_TLS`（`starttls`、`tls`、`plain`）、`ATRIUM_SMTP_USERNAME`、`ATRIUM_SMTP_PASSWORD`、`ATRIUM_SMTP_FROM`、`ATRIUM_SMTP_TO`。`plain` 模式禁止携带用户名，避免明文口令。
+- Webhook：在管理控制台“应用配置”中设置安全告警 Webhook 地址；请求体为 JSON，使用安全告警 Webhook 密钥以 HMAC-SHA256 签名。
+- 邮件：在管理控制台“应用配置”中设置 SMTP 主机、SMTP 端口、SMTP TLS 模式（`starttls`、`tls`、`plain`）、SMTP 用户名、SMTP 密码、SMTP 发件人、SMTP 收件人。`plain` 模式禁止携带用户名，避免明文口令。
 - 邮件正文为纯文本，包含信号类型、账号、来源地址、国家、计数与时间。邮件投递失败写入服务日志，不阻断登录；Webhook 投递失败仍按既有路径返回错误。
 - 告警通道只用于安全信号，不替代工单或账号恢复流程。
 

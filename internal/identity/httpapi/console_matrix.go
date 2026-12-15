@@ -11,7 +11,6 @@ import (
 
 	"github.com/atrium-platform/atrium/internal/federation/matrixctl"
 	"github.com/atrium-platform/atrium/internal/identity/store"
-	"github.com/atrium-platform/atrium/internal/platform/envfile"
 	"github.com/atrium-platform/atrium/internal/platform/i18n"
 )
 
@@ -122,33 +121,31 @@ func (s *Server) newMatrixStatusData(ctx context.Context) matrixStatusData {
 	return data
 }
 
-// matrixUpstreams lists the MAS upstream providers recorded in atrium.env.
-// MAS upstream_oauth2 configuration is written by setup.sh, so this view is
-// deliberately read-only.
+// matrixUpstreams lists the social and OIDC providers the account server exposes to
+// MAS. The runtime settings database is the source of truth; MAS deployment state
+// remains in the environment file.
 func (s *Server) matrixUpstreams() ([]matrixUpstream, string) {
-	if s.cfg.EnvFile == "" {
-		return nil, ""
-	}
-	env, err := envfile.Read(s.cfg.EnvFile)
-	if err != nil {
-		return nil, err.Error()
-	}
 	var upstreams []matrixUpstream
-	if issuer := strings.TrimSpace(env["ATRIUM_UPSTREAM_ISSUER"]); issuer != "" {
-		name := strings.TrimSpace(env["ATRIUM_UPSTREAM_NAME"])
+	if issuer := s.cfg.Upstream.Issuer; issuer != "" {
+		name := s.cfg.Upstream.Name
 		if name == "" {
 			name = "统一身份"
 		}
 		upstreams = append(upstreams, matrixUpstream{Name: name, Issuer: issuer})
 	}
-	for _, provider := range []struct{ label, key string }{
-		{"GitHub", "ATRIUM_GITHUB_CLIENT_ID"},
-		{"QQ", "ATRIUM_QQ_APP_ID"},
-		{"微信", "ATRIUM_WECHAT_APP_ID"},
+	for _, provider := range []struct{ label, clientID, fallback string }{
+		{s.cfg.GitHub.Label, s.cfg.GitHub.ClientID, "GitHub"},
+		{s.cfg.QQ.Label, s.cfg.QQ.ClientID, "QQ"},
+		{s.cfg.WeChat.Label, s.cfg.WeChat.ClientID, "微信"},
 	} {
-		if strings.TrimSpace(env[provider.key]) != "" {
-			upstreams = append(upstreams, matrixUpstream{Name: provider.label})
+		if strings.TrimSpace(provider.clientID) == "" {
+			continue
 		}
+		name := provider.label
+		if name == "" {
+			name = provider.fallback
+		}
+		upstreams = append(upstreams, matrixUpstream{Name: name})
 	}
 	return upstreams, ""
 }

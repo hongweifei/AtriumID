@@ -100,7 +100,8 @@ User=atrium
 Group=atrium
 UMask=0077
 Environment=HOME=$DATA_DIR
-ExecStart=$INSTALL_DIR/archiver --env-file $CONFIG_DIR/atrium.env
+EnvironmentFile=$CONFIG_DIR/atrium.env
+ExecStart=$INSTALL_DIR/archiver
 Restart=on-failure
 RestartSec=5s
 NoNewPrivileges=true

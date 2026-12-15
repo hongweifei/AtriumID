@@ -83,7 +83,9 @@ ssh -L 8090:127.0.0.1:8090 root@server
 - 归档账号、用户标识、访问令牌与检索令牌。
 - 审计保留期与邮件告警：SMTP 主机、端口、加密方式、认证、发件人与收件人；留空关闭邮件，日志仍记录安全信号。
 
-保存后写入环境文件并自动重启账号服务器；Linux 的同步与归档服务通过 `sync.reload`、`archive.reload` 路径单元重启，Windows 由账号服务器直接重启对应服务。当前管理控制台会话保存在数据库，重启后继续可用。
+上述运行时设置保存在数据库 `app_setting` 中，由管理控制台“应用配置”维护。`/etc/atrium/atrium.env` 只保存引导、秘密、安装、部署拓扑、Matrix 部署集成与归档进程所需值；首次启动会把目录中缺失且旧环境仍提供的设置补种一次，之后数据库设置优先。Matrix 与 SMTP 的镜像值会同步写入环境文件，供 `deploy/matrix`、MAS 与 Compose 读取，账号服务器与同步服务运行时以数据库为准。
+
+保存后写入数据库并生效；Linux 的同步与归档服务通过 `sync.reload`、`archive.reload` 路径单元重载，当前管理控制台会话保存在数据库，重启后继续可用。
 
 数据库连接、监听端口、数据目录与部署方式不支持在线修改，需要重新执行首次安装或修改环境文件后重启。
 
@@ -97,6 +99,7 @@ systemctl restart atrium-identityd.service
 
 - 配置：`/etc/atrium/atrium.env`，首次安装成功后写入。
 - 数据：`/var/lib/atrium`，包含证书、签名密钥、`bootstrap.json` 与归档数据。
+- 归档进程：systemd 通过 `EnvironmentFile=/etc/atrium/atrium.env` 向 `atrium-archiver.service` 提供环境变量；`identityd` 与 `syncsd` 使用 `--env-file` 读取同一文件。Docker Compose 对归档容器使用 `env_file`。
 - 升级：替换 `/opt/atrium` 下的可执行文件，重启对应服务；启动时自动执行结构对账，安全增量自动应用，破坏性差异会返回错误与人工操作清单。升级前先运行 `backup-native.sh`，对账失败时按清单处理并使用备份恢复。
 - 重新安装：停止服务，删除 `/etc/atrium/atrium.env`（保留数据目录或一并清理），重启账号服务器进入安装向导。
 - 备份：`./backup-native.sh`；恢复：`./restore-native.sh <备份目录> [--yes]`。PostgreSQL 产物为 `database.sql.gz`；本地 libSQL 在存在 `sqlite3` 时使用 `.backup` 生成 `database.db.gz`，否则停止服务后生成 `database.db.tar.gz`；远程 `libsql://` 由 Turso 托管备份与恢复，脚本会明确拒绝并返回非零。
