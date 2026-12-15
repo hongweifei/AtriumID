@@ -34,7 +34,7 @@ async fn main() -> Result<()> {
         }
     }
     let config = Arc::new(Config::from_env()?);
-    let store = ArchiveStore::connect(&config.database_url)
+    let store = ArchiveStore::connect(&config.database_url, config.database_auth_token.as_deref())
         .await
         .context("归档存储不可用")?;
     let tenant_id = store

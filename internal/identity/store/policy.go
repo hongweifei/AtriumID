@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/atrium-platform/atrium/internal/platform/database"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 
 	"github.com/atrium-platform/atrium/internal/identity/policy"
 	"github.com/atrium-platform/atrium/internal/platform/id"
@@ -82,7 +82,7 @@ func (s *Store) E2EEPolicy(ctx context.Context, tenantID uuid.UUID, spaceID *uui
 	err := s.q().QueryRow(ctx,
 		`SELECT policy FROM e2ee_policy WHERE tenant_id = $1 AND scope_kind = 'tenant'`, tenantID).Scan(&raw)
 	switch {
-	case err == pgx.ErrNoRows:
+	case err == database.ErrNoRows:
 	case err != nil:
 		return "", fmt.Errorf("store: tenant e2ee policy: %w", err)
 	default:
@@ -100,7 +100,7 @@ func (s *Store) E2EEPolicy(ctx context.Context, tenantID uuid.UUID, spaceID *uui
 		`SELECT policy FROM e2ee_policy WHERE tenant_id = $1 AND scope_kind = 'space' AND scope_id = $2`,
 		tenantID, *spaceID).Scan(&override)
 	switch {
-	case err == pgx.ErrNoRows:
+	case err == database.ErrNoRows:
 		return level, nil
 	case err != nil:
 		return "", fmt.Errorf("store: space e2ee policy: %w", err)

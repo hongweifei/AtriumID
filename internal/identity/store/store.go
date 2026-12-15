@@ -1,6 +1,7 @@
-// Package store is the PostgreSQL data access layer shared by the account server and the
-// synchronisation service. Every write that must be atomic with its audit entry or change
-// event runs through InTx.
+// Package store is the unified data access layer shared by the account server and
+// the synchronisation service. Every write that must be atomic with its audit entry
+// or change event runs through InTx. The same methods run on PostgreSQL and
+// libSQL/Turso through internal/platform/database.
 package store
 
 import (
@@ -14,64 +15,60 @@ import (
 	"sort"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/atrium-platform/atrium/internal/platform/database"
 )
 
 // ErrNotFound reports a lookup without a matching row.
 var ErrNotFound = errors.New("store: not found")
 
-// DBTX is satisfied by both a pool and a transaction.
-type DBTX interface {
-	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
-	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
-	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
-}
+// DBTX is satisfied by a database, a transaction or a dedicated connection.
+type DBTX = database.Executor
 
 // Store is a connection pool with optional transaction binding.
 type Store struct {
-	pool *pgxpool.Pool
-	conn DBTX
+	db   *database.DB
+	conn database.Executor
 	log  *slog.Logger
 	// emailLinkPolicy decides how a new tenant account joins the platform directory by
 	// email. The zero value behaves as EmailLinkVerified.
 	emailLinkPolicy EmailLinkPolicy
 }
 
-// Open builds a pool and verifies connectivity.
-func Open(ctx context.Context, dsn string, log *slog.Logger) (*Store, error) {
-	cfg, err := pgxpool.ParseConfig(dsn)
+// Open connects to the configured backend and verifies connectivity.
+func Open(ctx context.Context, cfg database.Config, log *slog.Logger) (*Store, error) {
+	db, err := database.Open(ctx, cfg)
 	if err != nil {
-		return nil, fmt.Errorf("store: parse dsn: %w", err)
+		return nil, fmt.Errorf("store: %w", err)
 	}
-	pool, err := pgxpool.NewWithConfig(ctx, cfg)
-	if err != nil {
-		return nil, fmt.Errorf("store: connect: %w", err)
+	if log == nil {
+		log = slog.Default()
 	}
-	if err := pool.Ping(ctx); err != nil {
-		pool.Close()
-		return nil, fmt.Errorf("store: ping: %w", err)
-	}
-	return &Store{pool: pool, log: log}, nil
+	return &Store{db: db, log: log}, nil
 }
 
 // Close releases the pool.
-func (s *Store) Close() { s.pool.Close() }
+func (s *Store) Close() { _ = s.db.Close() }
 
 // Ping verifies the database is reachable.
-func (s *Store) Ping(ctx context.Context) error { return s.pool.Ping(ctx) }
+func (s *Store) Ping(ctx context.Context) error { return s.db.Ping(ctx) }
+
+// Dialect reports the active database backend.
+func (s *Store) Dialect() database.Dialect { return s.db.Dialect() }
 
 func (s *Store) q() DBTX {
 	if s.conn != nil {
 		return s.conn
 	}
-	return s.pool
+	return s.db
+}
+
+func (s *Store) txStore(conn database.Executor) *Store {
+	return &Store{db: s.db, conn: conn, log: s.log, emailLinkPolicy: s.emailLinkPolicy}
 }
 
 // InTx runs fn inside a transaction, rolling back on error or panic.
 func (s *Store) InTx(ctx context.Context, fn func(tx *Store) error) error {
-	tx, err := s.pool.Begin(ctx)
+	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("store: begin: %w", err)
 	}
@@ -81,7 +78,7 @@ func (s *Store) InTx(ctx context.Context, fn func(tx *Store) error) error {
 			panic(recovered)
 		}
 	}()
-	if err := fn(&Store{pool: s.pool, conn: tx, log: s.log, emailLinkPolicy: s.emailLinkPolicy}); err != nil {
+	if err := fn(s.txStore(tx)); err != nil {
 		_ = tx.Rollback(context.WithoutCancel(ctx))
 		return err
 	}
@@ -119,9 +116,11 @@ func (s *Store) MigrationStatus(ctx context.Context, migrations fs.FS) (Migratio
 		return MigrationStatus{}, err
 	}
 	status := MigrationStatus{Applied: []AppliedMigration{}}
-	if err := s.q().QueryRow(ctx, `SELECT to_regclass('public.schema_migration') IS NOT NULL`).Scan(&status.SchemaInitialized); err != nil {
+	initialized, err := s.db.TableExists(ctx, "public", "schema_migration")
+	if err != nil {
 		return MigrationStatus{}, fmt.Errorf("store: migration state: %w", err)
 	}
+	status.SchemaInitialized = initialized
 	if !status.SchemaInitialized {
 		status.Pending = names
 		return status, nil
@@ -196,10 +195,25 @@ func migrationContents(migrations fs.FS) ([]string, map[string]string, error) {
 	return names, checksums, nil
 }
 
-// Migrate applies every embedded migration in lexical order under an advisory lock. An
-// already applied migration whose checksum changed aborts the whole run.
+// Migrate applies every embedded migration in lexical order under a dialect lock.
+// An already applied migration whose checksum changed aborts the whole run.
 func (s *Store) Migrate(ctx context.Context, migrations fs.FS) error {
-	if _, err := s.pool.Exec(ctx, `
+	names, checksums, err := migrationContents(migrations)
+	if err != nil {
+		return err
+	}
+	switch s.db.Dialect() {
+	case database.DialectPostgres:
+		return s.migratePostgres(ctx, migrations, names, checksums)
+	case database.DialectLibSQL:
+		return s.migrateLibSQL(ctx, migrations, names, checksums)
+	default:
+		return fmt.Errorf("store: unsupported dialect %q", s.db.Dialect())
+	}
+}
+
+func (s *Store) migratePostgres(ctx context.Context, migrations fs.FS, names []string, checksums map[string]string) error {
+	if _, err := s.db.Exec(ctx, `
 		CREATE TABLE IF NOT EXISTS schema_migration (
 			version text PRIMARY KEY,
 			checksum text NOT NULL,
@@ -207,40 +221,35 @@ func (s *Store) Migrate(ctx context.Context, migrations fs.FS) error {
 		)`); err != nil {
 		return fmt.Errorf("store: migration table: %w", err)
 	}
-	conn, err := s.pool.Acquire(ctx)
+	conn, err := s.db.Acquire(ctx)
 	if err != nil {
 		return fmt.Errorf("store: acquire: %w", err)
 	}
-	defer conn.Release()
+	defer conn.Close()
 	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock(hashtext('atrium.migrations'))`); err != nil {
 		return fmt.Errorf("store: migration lock: %w", err)
 	}
 	defer func() {
 		_, _ = conn.Exec(context.WithoutCancel(ctx), `SELECT pg_advisory_unlock(hashtext('atrium.migrations'))`)
 	}()
-	names, checksums, err := migrationContents(migrations)
-	if err != nil {
-		return err
-	}
 	for _, name := range names {
 		var stored string
-		err = conn.QueryRow(ctx, `SELECT checksum FROM schema_migration WHERE version = $1`, name).Scan(&stored)
+		err := conn.QueryRow(ctx, `SELECT checksum FROM schema_migration WHERE version = $1`, name).Scan(&stored)
 		switch {
 		case err == nil:
 			if stored != checksums[name] {
 				return fmt.Errorf("store: migration %s checksum mismatch; refusing to continue", name)
 			}
 			continue
-		case !errors.Is(err, pgx.ErrNoRows):
+		case !errors.Is(err, database.ErrNoRows):
 			return fmt.Errorf("store: migration state: %w", err)
 		}
 		body, err := fs.ReadFile(migrations, name)
 		if err != nil {
 			return fmt.Errorf("store: read %s: %w", name, err)
 		}
-		reader := conn.Conn().PgConn().Exec(ctx, "BEGIN;\n"+string(body)+"\nCOMMIT;")
-		if _, err := reader.ReadAll(); err != nil {
-			_, _ = conn.Conn().PgConn().Exec(ctx, "ROLLBACK").ReadAll()
+		if err := conn.ExecScript(ctx, "BEGIN;\n"+string(body)+"\nCOMMIT;"); err != nil {
+			_ = conn.ExecScript(context.WithoutCancel(ctx), "ROLLBACK")
 			return fmt.Errorf("store: apply %s: %w", name, err)
 		}
 		if _, err := conn.Exec(ctx,
@@ -253,21 +262,78 @@ func (s *Store) Migrate(ctx context.Context, migrations fs.FS) error {
 	return nil
 }
 
+func (s *Store) migrateLibSQL(ctx context.Context, migrations fs.FS, names []string, checksums map[string]string) error {
+	conn, err := s.db.Acquire(ctx)
+	if err != nil {
+		return fmt.Errorf("store: acquire: %w", err)
+	}
+	defer conn.Close()
+	tx, err := conn.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("store: migration lock: %w", err)
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			_ = tx.Rollback(context.WithoutCancel(ctx))
+		}
+	}()
+	if _, err := tx.Exec(ctx, `
+		CREATE TABLE IF NOT EXISTS schema_migration (
+			version TEXT PRIMARY KEY,
+			checksum TEXT NOT NULL,
+			applied_at TEXT NOT NULL
+		)`); err != nil {
+		return fmt.Errorf("store: migration table: %w", err)
+	}
+	for _, name := range names {
+		var stored string
+		err := tx.QueryRow(ctx, `SELECT checksum FROM schema_migration WHERE version = $1`, name).Scan(&stored)
+		switch {
+		case err == nil:
+			if stored != checksums[name] {
+				return fmt.Errorf("store: migration %s checksum mismatch; refusing to continue", name)
+			}
+			continue
+		case !errors.Is(err, database.ErrNoRows):
+			return fmt.Errorf("store: migration state: %w", err)
+		}
+		body, err := fs.ReadFile(migrations, name)
+		if err != nil {
+			return fmt.Errorf("store: read %s: %w", name, err)
+		}
+		statements, err := database.SplitStatements(string(body))
+		if err != nil {
+			return fmt.Errorf("store: split %s: %w", name, err)
+		}
+		for _, statement := range statements {
+			if _, err := tx.Exec(ctx, statement); err != nil {
+				return fmt.Errorf("store: apply %s: %w", name, err)
+			}
+		}
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO schema_migration (version, checksum, applied_at) VALUES ($1, $2, now())`,
+			name, checksums[name]); err != nil {
+			return fmt.Errorf("store: record %s: %w", name, err)
+		}
+		s.log.InfoContext(ctx, "migration applied", "version", name)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("store: commit migrations: %w", err)
+	}
+	committed = true
+	return nil
+}
+
 func notFound(err error) error {
-	if errors.Is(err, pgx.ErrNoRows) {
+	if errors.Is(err, database.ErrNoRows) {
 		return ErrNotFound
 	}
 	return err
 }
 
 // IsUniqueViolation reports a duplicate key error.
-func IsUniqueViolation(err error) bool {
-	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == "23505"
-}
+func IsUniqueViolation(err error) bool { return database.IsUniqueViolation(err) }
 
 // IsForeignKeyViolation reports a reference to a missing row.
-func IsForeignKeyViolation(err error) bool {
-	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == "23503"
-}
+func IsForeignKeyViolation(err error) bool { return database.IsForeignKeyViolation(err) }

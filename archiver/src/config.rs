@@ -18,6 +18,7 @@ pub struct Config {
     pub store_path: PathBuf,
     pub store_passphrase: String,
     pub database_url: String,
+    pub database_auth_token: Option<String>,
     pub tenant_slug: String,
     pub http_addr: SocketAddr,
     pub api_token: String,
@@ -47,6 +48,12 @@ impl Config {
             .context("ATRIUM_ARCHIVER_HTTP_ADDR 不是合法监听地址")?;
         let account_server_url = Url::parse(&required("ATRIUM_ARCHIVER_ACCOUNT_SERVER_URL")?)
             .context("ATRIUM_ARCHIVER_ACCOUNT_SERVER_URL 不是合法地址")?;
+        let database_url = required("ATRIUM_ARCHIVER_DATABASE_URL")?;
+        let database_auth_token = env::var("ATRIUM_ARCHIVER_DATABASE_AUTH_TOKEN")
+            .ok()
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty());
+        crate::archive::DatabaseTarget::parse(&database_url, database_auth_token.as_deref())?;
         Ok(Self {
             homeserver_url,
             user_id,
@@ -58,7 +65,8 @@ impl Config {
             inviter_mxid,
             store_path: PathBuf::from(required("ATRIUM_ARCHIVER_STORE_PATH")?),
             store_passphrase: required("ATRIUM_ARCHIVER_STORE_PASSPHRASE")?,
-            database_url: required("ATRIUM_ARCHIVER_DATABASE_URL")?,
+            database_url,
+            database_auth_token,
             tenant_slug: env::var("ATRIUM_ARCHIVER_TENANT_SLUG")
                 .ok()
                 .filter(|value| !value.trim().is_empty())

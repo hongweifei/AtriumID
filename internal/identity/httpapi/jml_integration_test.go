@@ -14,22 +14,20 @@ import (
 
 	"github.com/atrium-platform/atrium/internal/domain/events"
 	"github.com/atrium-platform/atrium/internal/identity/store"
+	"github.com/atrium-platform/atrium/internal/platform/database/dbtest"
 	"github.com/atrium-platform/atrium/migrations"
 )
 
 func openJMLStore(t *testing.T) *store.Store {
 	t.Helper()
-	dsn := os.Getenv("ATRIUM_TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("ATRIUM_TEST_DATABASE_URL is not set")
-	}
 	ctx := context.Background()
-	st, err := store.Open(ctx, dsn, slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn})))
+	cfg := dbtest.Config(t)
+	st, err := store.Open(ctx, cfg, slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn})))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
 	t.Cleanup(st.Close)
-	if err := st.Migrate(ctx, migrations.FS); err != nil {
+	if err := st.Migrate(ctx, migrations.For(st.Dialect())); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
 	return st

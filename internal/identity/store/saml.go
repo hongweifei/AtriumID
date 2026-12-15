@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/atrium-platform/atrium/internal/platform/database"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 )
 
 // SAMLServiceProvider is one SAML 2.0 relying party trusted by a tenant. The
@@ -32,7 +32,7 @@ type SAMLServiceProvider struct {
 const samlServiceProviderColumns = `id, tenant_id, entity_id, display_name, acs_url, slo_url,
 	sp_certificate_pem, name_id_format, attribute_mapping, enabled, created_at, updated_at`
 
-func scanSAMLServiceProvider(row pgx.Row) (*SAMLServiceProvider, error) {
+func scanSAMLServiceProvider(row database.Row) (*SAMLServiceProvider, error) {
 	var sp SAMLServiceProvider
 	var mapping []byte
 	if err := row.Scan(&sp.ID, &sp.TenantID, &sp.EntityID, &sp.DisplayName, &sp.ACSURL, &sp.SLOURL,

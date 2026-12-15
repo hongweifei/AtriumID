@@ -300,6 +300,9 @@ func windowsEnvironment(a Answers, dataDir, bundleDir string, secrets windowsSec
 		"ATRIUM_WEBAUTHN_RPID":      a.Domain,
 		"ATRIUM_WEBAUTHN_ORIGINS":   PublicOrigin(a.Domain),
 	}
+	if a.DatabaseAuthToken != "" {
+		env["ATRIUM_DATABASE_AUTH_TOKEN"] = a.DatabaseAuthToken
+	}
 	if a.Mode != ModeCore {
 		env["ATRIUM_BOOTSTRAP_CLIENT_ID"] = "matrix"
 		env["ATRIUM_BOOTSTRAP_CLIENT_NAME"] = "Matrix"

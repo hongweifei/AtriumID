@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/atrium-platform/atrium/internal/platform/database"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 )
 
 // IncrementCounter raises a windowed counter and returns its value. A counter whose window
@@ -62,7 +62,7 @@ func (s *Store) LastCountry(ctx context.Context, userID uuid.UUID) (string, bool
 	err := s.q().QueryRow(ctx,
 		`SELECT country FROM detect_location WHERE user_id = $1`, userID).Scan(&country)
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
+		if errors.Is(err, database.ErrNoRows) {
 			return "", false, nil
 		}
 		return "", false, fmt.Errorf("store: last country: %w", err)

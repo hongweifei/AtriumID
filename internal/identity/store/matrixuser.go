@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/atrium-platform/atrium/internal/platform/database"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 )
 
 // MatrixUser maps an account to its homeserver identity.
@@ -21,7 +21,7 @@ type MatrixUser struct {
 
 const matrixUserColumns = `user_id, localpart, matrix_id, state, display_name, synced_at`
 
-func scanMatrixUser(row pgx.Row) (*MatrixUser, error) {
+func scanMatrixUser(row database.Row) (*MatrixUser, error) {
 	var m MatrixUser
 	if err := row.Scan(&m.UserID, &m.Localpart, &m.MatrixID, &m.State, &m.DisplayName, &m.SyncedAt); err != nil {
 		return nil, notFound(err)
@@ -64,7 +64,7 @@ func (s *Store) MatrixUserByMatrixID(ctx context.Context, matrixID string) (*Mat
 // ListMatrixUsers pages provisioned identities.
 func (s *Store) ListMatrixUsers(ctx context.Context, after int, limit int) ([]MatrixUser, error) {
 	rows, err := s.q().Query(ctx,
-		`SELECT `+matrixUserColumns+` FROM matrix_user ORDER BY localpart OFFSET $1 LIMIT $2`, after, limit)
+		`SELECT `+matrixUserColumns+` FROM matrix_user ORDER BY localpart LIMIT $2 OFFSET $1`, after, limit)
 	if err != nil {
 		return nil, fmt.Errorf("store: list matrix users: %w", err)
 	}

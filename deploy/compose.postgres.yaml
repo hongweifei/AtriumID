@@ -1,3 +1,7 @@
+# 内置 PostgreSQL，默认部署使用。up.sh、first-run.sh、backup.sh 与 restore.sh
+# 仅在 ATRIUM_DATABASE_URL/ATRIUM_DEFAULT_DATABASE_URL 为 postgres:// 或
+# postgresql:// 时加载本文件；libSQL（file:/本地路径或 libsql://）不加载，
+# 也不会要求 POSTGRES_PASSWORD。
 services:
   postgres:
     image: postgres:17-alpine

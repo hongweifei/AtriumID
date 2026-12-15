@@ -4,10 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
+	"github.com/atrium-platform/atrium/internal/platform/database"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 
 	"github.com/atrium-platform/atrium/internal/identity/policy"
 )
@@ -17,7 +18,7 @@ const tenantColumns = `id, slug, name, status, brand_name, brand_color, logo_dat
 // DefaultLocale is the tenant fallback when no explicit preference exists.
 const DefaultLocale = "zh-CN"
 
-func scanTenant(row pgx.Row) (*Tenant, error) {
+func scanTenant(row database.Row) (*Tenant, error) {
 	var t Tenant
 	if err := row.Scan(&t.ID, &t.Slug, &t.Name, &t.Status, &t.BrandName, &t.BrandColor, &t.LogoData, &t.SupportEmail, &t.Locale, &t.CreatedAt, &t.UpdatedAt); err != nil {
 		return nil, notFound(err)
@@ -102,7 +103,7 @@ func (s *Store) ListTenants(ctx context.Context) ([]Tenant, error) {
 
 const orgUnitColumns = `id, tenant_id, parent_id, key, name, path, created_at`
 
-func scanOrgUnit(row pgx.Row) (*OrgUnit, error) {
+func scanOrgUnit(row database.Row) (*OrgUnit, error) {
 	var o OrgUnit
 	if err := row.Scan(&o.ID, &o.TenantID, &o.ParentID, &o.Key, &o.Name, &o.Path, &o.CreatedAt); err != nil {
 		return nil, notFound(err)
@@ -261,7 +262,7 @@ const userColumns = `id, tenant_id, username, email, display_name, locale, statu
 	password_updated_at, failed_attempts, locked_until, created_at, updated_at,
 	disabled_at, archived_at, purge_after, email_verified_at`
 
-func scanUser(row pgx.Row) (*User, error) {
+func scanUser(row database.Row) (*User, error) {
 	var u User
 	var locale *string
 	err := row.Scan(&u.ID, &u.TenantID, &u.Username, &u.Email, &u.DisplayName, &locale, &u.Status, &u.PasswordHash,
@@ -291,7 +292,8 @@ func (s *Store) CreateUser(ctx context.Context, u *User) error {
 		return fmt.Errorf("store: create user: %w", err)
 	}
 	if _, err := s.q().Exec(ctx,
-		`INSERT INTO password_history (user_id, password_hash, created_at) VALUES ($1, $2, $3)`,
+		`INSERT INTO password_history (user_id, password_hash, created_at) VALUES ($1, $2, $3)
+		 ON CONFLICT (user_id, created_at) DO UPDATE SET password_hash = EXCLUDED.password_hash`,
 		u.ID, u.PasswordHash, u.PasswordUpdatedAt); err != nil {
 		return fmt.Errorf("store: initial password history: %w", err)
 	}
@@ -360,7 +362,7 @@ func (s *Store) UpdateUserProfile(ctx context.Context, id uuid.UUID, displayName
 	tag, err := s.q().Exec(ctx,
 		`UPDATE app_user SET display_name = $2, email = $3, updated_at = $4,
 		        email_verified_at = CASE
-		            WHEN lower(btrim(email)) = lower(btrim($3)) THEN email_verified_at
+		            WHEN lower(trim(email)) = lower(trim($3)) THEN email_verified_at
 		            ELSE NULL END
 		  WHERE id = $1`,
 		id, displayName, email, at)
@@ -434,7 +436,7 @@ func (s *Store) SetUserStatus(ctx context.Context, id uuid.UUID, status string, 
 			if err := s.reassignPlatformCredentialUser(ctx, identityID); err != nil {
 				return err
 			}
-		} else if !errors.Is(err, pgx.ErrNoRows) {
+		} else if !errors.Is(err, database.ErrNoRows) {
 			return fmt.Errorf("store: resolve credential ownership: %w", err)
 		}
 	}
@@ -492,13 +494,14 @@ func (s *Store) ClearLoginFailures(ctx context.Context, userID uuid.UUID) error 
 // RecordPasswordChange stores the new hash and trims the history to keep entries.
 func (s *Store) RecordPasswordChange(ctx context.Context, userID uuid.UUID, hash string, at time.Time, keep int) error {
 	if _, err := s.q().Exec(ctx,
-		`INSERT INTO password_history (user_id, password_hash, created_at) VALUES ($1, $2, $3)`,
+		`INSERT INTO password_history (user_id, password_hash, created_at) VALUES ($1, $2, $3)
+		 ON CONFLICT (user_id, created_at) DO UPDATE SET password_hash = EXCLUDED.password_hash`,
 		userID, hash, at); err != nil {
 		return fmt.Errorf("store: password history: %w", err)
 	}
 	if _, err := s.q().Exec(ctx,
-		`DELETE FROM password_history WHERE user_id = $1 AND ctid NOT IN (
-			SELECT ctid FROM password_history WHERE user_id = $1 ORDER BY created_at DESC LIMIT $2)`,
+		`DELETE FROM password_history WHERE user_id = $1 AND created_at NOT IN (
+			SELECT created_at FROM password_history WHERE user_id = $1 ORDER BY created_at DESC LIMIT $2)`,
 		userID, keep); err != nil {
 		return fmt.Errorf("store: trim password history: %w", err)
 	}
@@ -544,7 +547,7 @@ func (s *Store) RoleByKey(ctx context.Context, tenantID uuid.UUID, key string) (
 	if err == nil {
 		return &r, nil
 	}
-	if err != pgx.ErrNoRows {
+	if err != database.ErrNoRows {
 		return nil, notFound(err)
 	}
 	err = s.q().QueryRow(ctx,
@@ -769,16 +772,17 @@ func (s *Store) PurgeableUsers(ctx context.Context, at time.Time, limit int) ([]
 
 // AnonymiseUser removes direct identifiers while keeping the row for audit references.
 func (s *Store) AnonymiseUser(ctx context.Context, id uuid.UUID, at time.Time) error {
+	archived := "archived-" + strings.ReplaceAll(id.String(), "-", "")
 	tag, err := s.q().Exec(ctx,
 		`UPDATE app_user
-		    SET username = 'archived-' || replace(id::text, '-', ''),
-		        email = 'archived-' || replace(id::text, '-', '') || '@invalid',
+		    SET username = $3,
+		        email = $4,
 		        display_name = '已归档账号',
 		        password_hash = '!',
 		        password_updated_at = $2,
 		        updated_at = $2,
 		        purge_after = NULL
-		  WHERE id = $1 AND status = 'archived'`, id, at)
+		  WHERE id = $1 AND status = 'archived'`, id, at, archived, archived+"@invalid")
 	if err != nil {
 		return fmt.Errorf("store: anonymise user: %w", err)
 	}

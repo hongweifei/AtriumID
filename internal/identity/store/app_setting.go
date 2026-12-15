@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -63,14 +64,20 @@ func (s *Store) UpsertAppSettings(ctx context.Context, values map[string]AppSett
 		rawValues[index] = values[key].Value
 		secrets[index] = values[key].Secret
 	}
+	args := make([]any, 0, len(keys)*4)
+	rows := make([]string, 0, len(keys))
+	for index, key := range keys {
+		base := len(args)
+		args = append(args, key, rawValues[index], secrets[index], actorID)
+		rows = append(rows, fmt.Sprintf("($%d, $%d, $%d, now(), $%d)", base+1, base+2, base+3, base+4))
+	}
 	_, err := s.q().Exec(ctx, `
 		INSERT INTO app_setting (key, value, secret, updated_at, updated_by)
-		SELECT key, value, secret, now(), $3
-		FROM unnest($1::text[], $2::text[], $4::boolean[]) AS submitted(key, value, secret)
+		VALUES `+strings.Join(rows, ", ")+`
 		ON CONFLICT (key) DO UPDATE
 		SET value = EXCLUDED.value, secret = EXCLUDED.secret,
 		    updated_at = EXCLUDED.updated_at, updated_by = EXCLUDED.updated_by`,
-		keys, rawValues, actorID, secrets)
+		args...)
 	if err != nil {
 		return fmt.Errorf("store: upsert app settings: %w", err)
 	}

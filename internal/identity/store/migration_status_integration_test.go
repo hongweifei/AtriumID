@@ -14,7 +14,7 @@ import (
 func TestMigrationStatusReportsCurrentAndDrift(t *testing.T) {
 	st := openStore(t)
 	ctx := context.Background()
-	status, err := st.MigrationStatus(ctx, migrations.FS)
+	status, err := st.MigrationStatus(ctx, migrations.For(st.Dialect()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -26,7 +26,7 @@ func TestMigrationStatusReportsCurrentAndDrift(t *testing.T) {
 	}
 	applied := len(status.Applied)
 
-	body, err := fs.ReadFile(migrations.FS, status.CurrentVersion)
+	body, err := fs.ReadFile(migrations.For(st.Dialect()), status.CurrentVersion)
 	if err != nil {
 		t.Fatal(err)
 	}

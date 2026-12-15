@@ -13,6 +13,7 @@ import (
 	"github.com/atrium-platform/atrium/internal/identity/bootstrap"
 	"github.com/atrium-platform/atrium/internal/identity/store"
 	"github.com/atrium-platform/atrium/internal/platform/config"
+	"github.com/atrium-platform/atrium/internal/platform/database"
 	"github.com/atrium-platform/atrium/internal/platform/envfile"
 	"github.com/atrium-platform/atrium/migrations"
 )
@@ -141,7 +142,7 @@ func (m *SetupManager) install(ctx context.Context, current *job, a Answers, adm
 
 	if a.DatabaseCreate {
 		current.appendLine("确认数据库存在…")
-		if err := EnsureDatabase(ctx, a.DatabaseURL); err != nil {
+		if err := EnsureDatabase(ctx, a.DatabaseURL, a.DatabaseAuthToken); err != nil {
 			return nil, fmt.Errorf("创建或连接数据库失败：%w", err)
 		}
 	}
@@ -216,13 +217,13 @@ func (m *SetupManager) bootstrap(ctx context.Context, a Answers, adminPassword s
 	if err != nil {
 		return bootstrapDocument{}, err
 	}
-	st, err := store.Open(ctx, cfg.DatabaseURL, m.log)
+	st, err := store.Open(ctx, database.Config{URL: cfg.DatabaseURL, AuthToken: cfg.DatabaseAuthToken}, m.log)
 	if err != nil {
 		return bootstrapDocument{}, err
 	}
 	defer st.Close()
 	st.SetEmailLinkPolicy(store.EmailLinkPolicy(cfg.PlatformEmailLinkPolicy))
-	if err := st.Migrate(ctx, migrations.FS); err != nil {
+	if err := st.Migrate(ctx, migrations.For(st.Dialect())); err != nil {
 		return bootstrapDocument{}, err
 	}
 	params := bootstrap.Params{

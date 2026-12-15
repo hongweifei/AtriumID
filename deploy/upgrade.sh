@@ -10,7 +10,31 @@ ENV_FILE="$DIR/atrium.env"
 [ -f "$ENV_FILE" ] || { echo "缺少 $ENV_FILE：请先完成账号服务器部署" >&2; exit 1; }
 command -v docker >/dev/null 2>&1 || { echo "需要 Docker 与 Compose" >&2; exit 1; }
 
-COMPOSE=(docker compose --env-file "$ENV_FILE" -f "$DIR/compose.yaml" -f "$DIR/compose.postgres.yaml" -f "$DIR/compose.env.yaml")
+set -a
+# shellcheck disable=SC1091
+. "$ENV_FILE"
+set +a
+DB_URL="${ATRIUM_DATABASE_URL:-}"
+case "$DB_URL" in
+  postgres://*|postgresql://*) DB_BACKEND=postgres ;;
+  libsql://*) DB_BACKEND=libsql-remote ;;
+  file://*|file:*|/var/lib/atrium/*) DB_BACKEND=libsql-local ;;
+  *://*)
+    echo "错误：不支持的数据库地址协议：$DB_URL" >&2
+    exit 1
+    ;;
+  '')
+    echo "错误：atrium.env 缺少 ATRIUM_DATABASE_URL" >&2
+    exit 1
+    ;;
+  *) DB_BACKEND=libsql-local ;;
+esac
+
+COMPOSE=(docker compose --env-file "$ENV_FILE" -f "$DIR/compose.yaml")
+if [ "$DB_BACKEND" = "postgres" ]; then
+  COMPOSE+=(-f "$DIR/compose.postgres.yaml")
+fi
+COMPOSE+=(-f "$DIR/compose.env.yaml")
 
 usage() {
   cat >&2 <<EOF
@@ -31,7 +55,9 @@ migrate() {
 }
 
 require_postgres() {
-  "${COMPOSE[@]}" up -d --wait postgres >/dev/null
+  if [ "$DB_BACKEND" = "postgres" ]; then
+    "${COMPOSE[@]}" up -d --wait postgres >/dev/null
+  fi
 }
 
 checksum_manifest() {
@@ -43,12 +69,23 @@ checksum_manifest() {
 }
 
 verify_snapshot() {
-  local snapshot="$1"
+  local snapshot="$1" db_artifact
   [ -d "$snapshot" ] || { echo "快照目录不存在：$snapshot" >&2; exit 1; }
-  for file in database.sql.gz secrets.tar.gz SHA256SUMS; do
+  case "$DB_BACKEND" in
+    postgres) db_artifact=database.sql.gz ;;
+    libsql-local) db_artifact=database.db.tar.gz ;;
+    libsql-remote)
+      echo "远程 libSQL（Turso）由 Turso 托管备份，本脚本没有本地数据库快照可校验。" >&2
+      exit 1
+      ;;
+  esac
+  for file in "$db_artifact" secrets.tar.gz SHA256SUMS; do
     [ -f "$snapshot/$file" ] || { echo "快照缺少 $file" >&2; exit 1; }
   done
-  gzip -t "$snapshot/database.sql.gz"
+  gzip -t "$snapshot/$db_artifact"
+  if [ "$DB_BACKEND" = "libsql-local" ]; then
+    tar -tzf "$snapshot/$db_artifact" >/dev/null
+  fi
   tar -tzf "$snapshot/secrets.tar.gz" >/dev/null
   checksum_manifest "$snapshot"
   echo "快照校验通过：$snapshot"
@@ -59,6 +96,13 @@ snapshot() {
   stamp="$(date -u +%Y%m%dT%H%M%SZ)"
   out="$DIR/backups/upgrade-$stamp"
   SNAPSHOT_DIR="$out"
+  if [ "$DB_BACKEND" = "libsql-remote" ]; then
+    cat >&2 <<'MSG'
+远程 libSQL（Turso）由 Turso 托管备份，upgrade.sh 无法生成升级前快照，不提供回退。
+请先在 Turso 侧完成数据库快照或时间点恢复准备，再按受控流程手动执行迁移与回滚。
+MSG
+    exit 1
+  fi
   umask 077
   mkdir -p "$out"
   require_postgres
@@ -111,13 +155,18 @@ case "${1:-}" in
     verify_snapshot "$2"
     echo "恢复升级前快照；服务将保持停止，避免新二进制重新执行前向迁移。"
     "$DIR/restore.sh" "$2" --yes --no-start
+    compose_hint="docker compose --env-file atrium.env -f compose.yaml"
+    if [ "$DB_BACKEND" = "postgres" ]; then
+      compose_hint="$compose_hint -f compose.postgres.yaml"
+    fi
+    compose_hint="$compose_hint -f compose.env.yaml up -d"
     cat <<INFO
 
 回滚的数据与密钥已恢复，服务未启动。
 
 下一步：
   1. 检出快照对应的代码版本（见 $2/revision.txt），或恢复其镜像。
-  2. 构建并启动：docker compose --env-file atrium.env -f compose.yaml -f compose.postgres.yaml -f compose.env.yaml up -d
+  2. 构建并启动：$compose_hint
   3. 运行 $0 status 确认数据库版本与二进制一致。
 INFO
     ;;

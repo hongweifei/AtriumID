@@ -1703,6 +1703,21 @@
     "上游应用注册的客户端密钥；留空表示保持当前值。": "Client secret registered in the upstream application; leave blank to keep the current value.",
     "STARTTLS（推荐）": "STARTTLS (recommended)",
     "TLS 直连": "TLS (direct)",
-    "明文（不推荐）": "Plain text (not recommended)"
+    "明文（不推荐）": "Plain text (not recommended)",
+    "账号服务器与数据库，含管理控制台与自助服务。": "Account server and database, including administration and self-service.",
+    "数据库连接串": "Database connection string",
+    "高级模式：支持 PostgreSQL、libSQL/Turso 与本地 file: 连接串；不会自动创建数据库。": "Advanced mode: supports PostgreSQL, libSQL/Turso, and local file: connection strings; the database is not created automatically.",
+    "libSQL 访问令牌": "libSQL auth token",
+    "远程 libsql:// 连接必填": "Required for remote libsql:// connections",
+    "本地 file: 与 PostgreSQL 不需要填写。": "Not needed for local file: or PostgreSQL.",
+    "请填写数据库连接串": "Enter a database connection string",
+    "连接成功：": "Connected: ",
+    "无法创建或连接数据库：": "Could not create or connect to the database: ",
+    "无法创建或连接数据库：%s": "Could not create or connect to the database: %s",
+    "无法连接数据库：": "Could not connect to the database: ",
+    "无法连接数据库：%s": "Could not connect to the database: %s",
+    "libsql:// 远程连接需要填写访问令牌": "Remote libsql:// connections require an auth token",
+    "仅支持 postgres://、postgresql://、libsql:// 或本地 file: 路径": "Use a postgres://, postgresql://, libsql:// URL or a local file: path",
+    "需要 libSQL / SQLite 3.35 及以上，当前为：%s": "libSQL / SQLite 3.35 or later is required; current version is %s"
   }
 }

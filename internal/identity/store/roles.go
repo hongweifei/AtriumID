@@ -3,14 +3,15 @@ package store
 import (
 	"context"
 	"fmt"
+	"strings"
 
+	"github.com/atrium-platform/atrium/internal/platform/database"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 )
 
 const managedRoleColumns = `id, tenant_id, key, name, description, platform_managed, created_at`
 
-func scanManagedRole(row pgx.Row) (*Role, error) {
+func scanManagedRole(row database.Row) (*Role, error) {
 	var r Role
 	if err := row.Scan(&r.ID, &r.TenantID, &r.Key, &r.Name, &r.Description, &r.PlatformManaged, &r.CreatedAt); err != nil {
 		return nil, notFound(err)
@@ -129,9 +130,15 @@ func (s *Store) ReplaceRolePermissions(ctx context.Context, roleID uuid.UUID, ke
 	if len(keys) == 0 {
 		return nil
 	}
+	args := make([]any, 0, len(keys)*2)
+	rows := make([]string, 0, len(keys))
+	for _, key := range keys {
+		base := len(args)
+		args = append(args, roleID, key)
+		rows = append(rows, fmt.Sprintf("($%d, $%d)", base+1, base+2))
+	}
 	if _, err := s.q().Exec(ctx,
-		`INSERT INTO role_permission (role_id, permission_key)
-		 SELECT $1, permission_key FROM unnest($2::text[]) AS submission(permission_key)`, roleID, keys); err != nil {
+		`INSERT INTO role_permission (role_id, permission_key) VALUES `+strings.Join(rows, ", "), args...); err != nil {
 		return fmt.Errorf("store: insert role permissions: %w", err)
 	}
 	return nil

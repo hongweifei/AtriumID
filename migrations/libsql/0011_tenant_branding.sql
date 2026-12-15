@@ -1,0 +1,4 @@
+ALTER TABLE app_tenant ADD COLUMN brand_name TEXT NOT NULL DEFAULT '';
+ALTER TABLE app_tenant ADD COLUMN brand_color TEXT NOT NULL DEFAULT '';
+ALTER TABLE app_tenant ADD COLUMN logo_data TEXT NOT NULL DEFAULT '';
+ALTER TABLE app_tenant ADD COLUMN support_email TEXT NOT NULL DEFAULT '';

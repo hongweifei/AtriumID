@@ -22,6 +22,7 @@ import (
 	"github.com/atrium-platform/atrium/internal/identity/store"
 	"github.com/atrium-platform/atrium/internal/platform"
 	"github.com/atrium-platform/atrium/internal/platform/config"
+	"github.com/atrium-platform/atrium/internal/platform/database"
 	"github.com/atrium-platform/atrium/internal/platform/envfile"
 	"github.com/atrium-platform/atrium/internal/platform/id"
 	"github.com/atrium-platform/atrium/internal/platform/settings"
@@ -86,7 +87,7 @@ func run(ctx context.Context) error {
 	if closer != nil {
 		defer closer.Close()
 	}
-	st, err := store.Open(ctx, cfg.DatabaseURL, log)
+	st, err := store.Open(ctx, database.Config{URL: cfg.DatabaseURL, AuthToken: cfg.DatabaseAuthToken}, log)
 	if err != nil {
 		return err
 	}
@@ -97,7 +98,7 @@ func run(ctx context.Context) error {
 		return runMigrate(ctx, st, flags.Args()[1:], log)
 	}
 	if command == "bootstrap" {
-		if err := st.Migrate(ctx, migrations.FS); err != nil {
+		if err := st.Migrate(ctx, migrations.For(st.Dialect())); err != nil {
 			return err
 		}
 		result, err := bootstrap.Run(ctx, st, cfg, bootstrapParams(), log)
@@ -112,7 +113,7 @@ func run(ctx context.Context) error {
 		return nil
 	}
 	if os.Getenv("ATRIUM_AUTO_MIGRATE") != "false" {
-		if err := st.Migrate(ctx, migrations.FS); err != nil {
+		if err := st.Migrate(ctx, migrations.For(st.Dialect())); err != nil {
 			return err
 		}
 	}
@@ -201,13 +202,13 @@ func runMigrate(ctx context.Context, st *store.Store, args []string, log *slog.L
 	}
 	switch action {
 	case "up":
-		if err := st.Migrate(ctx, migrations.FS); err != nil {
+		if err := st.Migrate(ctx, migrations.For(st.Dialect())); err != nil {
 			return err
 		}
 		log.Info("migrations applied")
 		return nil
 	case "status":
-		status, err := st.MigrationStatus(ctx, migrations.FS)
+		status, err := st.MigrationStatus(ctx, migrations.For(st.Dialect()))
 		if err != nil {
 			return err
 		}

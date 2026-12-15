@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/atrium-platform/atrium/internal/platform/database"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 )
 
 // DomainEvent is one immutable entry of the change stream.
@@ -74,7 +74,7 @@ func (s *Store) LatestEventSequence(ctx context.Context) (int64, error) {
 func (s *Store) ConsumerCursor(ctx context.Context, name string) (int64, error) {
 	var seq int64
 	err := s.q().QueryRow(ctx, `SELECT last_seq FROM event_consumer WHERE name = $1`, name).Scan(&seq)
-	if err == pgx.ErrNoRows {
+	if err == database.ErrNoRows {
 		return 0, nil
 	}
 	if err != nil {

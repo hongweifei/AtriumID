@@ -19,7 +19,7 @@ graph LR
     ARCH[archiver 归档参与者]
   end
   subgraph 数据与消息
-    PG[(PostgreSQL 中心存储)]
+    DB[(中心数据库<br/>PostgreSQL 或 libSQL/Turso)]
     HS[Synapse 消息服务]
     MAS[MAS 认证桥接]
   end
@@ -28,32 +28,32 @@ graph LR
   MClient -->|OIDC 委托登录| MAS
   MAS -->|授权码流程| ID
   MAS -->|Matrix 会话| HS
-  ID --> PG
-  SYNC -->|拉取变更流| PG
+  ID --> DB
+  SYNC -->|拉取变更流| DB
   SYNC -->|应用服务 API| HS
   HS -->|应用服务回调| SYNC
   ID -->|后通道登出| MAS
   HS -->|加密房间同步| ARCH
-  ARCH -->|归档写入| PG
+  ARCH -->|归档写入| DB
   ARCH -->|读取审计| ID
   ID -->|Webhook 告警| Alert[告警通道]
 ```
 
-管理控制台由 identityd 直接渲染，与服务端共用会话与权限判定，不引入独立前端构建链。页面模板、样式与脚本位于 `internal/identity/console`，通过 `embed` 打包进服务二进制；控制台代码只负责展示，权限与业务判断留在服务端。跨租户平台身份目录在“平台身份”（`/console/platform/identities`）页展示，复用管理 API 的目录与成员关系操作，并提供前后翻页、批量状态、带审计的 CSV 导出与合并影响预览。Windows 与 Linux 都支持原生服务部署：Linux 使用 systemd 单元，Windows 使用服务管理器。服务首次启动时缺少配置，由 identityd 自身在回环 8090 提供安装向导，完成后同一进程转入账号服务器；PostgreSQL 与 Matrix homeserver 独立部署：
+管理控制台由 identityd 直接渲染，与服务端共用会话与权限判定，不引入独立前端构建链。页面模板、样式与脚本位于 `internal/identity/console`，通过 `embed` 打包进服务二进制；控制台代码只负责展示，权限与业务判断留在服务端。跨租户平台身份目录在“平台身份”（`/console/platform/identities`）页展示，复用管理 API 的目录与成员关系操作，并提供前后翻页、批量状态、带审计的 CSV 导出与合并影响预览。Windows 与 Linux 都支持原生服务部署：Linux 使用 systemd 单元，Windows 使用服务管理器。服务首次启动时缺少配置，由 identityd 自身在回环 8090 提供安装向导，完成后同一进程转入账号服务器；中心数据库（PostgreSQL 或 libSQL/Turso）与 Matrix homeserver 独立部署：
 
 ```mermaid
 graph LR
   Browser[浏览器、管理控制台] --> ID[identityd 原生服务]
-  ID --> PG[(PostgreSQL 本机或外部)]
-  SYNC[syncsd 原生服务] --> PG
+  ID --> DB[(中心数据库)]
+  SYNC[syncsd 原生服务] --> DB
   SYNC -->|应用服务 API| HS[Synapse Linux]
   MAS[MAS] -->|OIDC| ID
   HS -->|应用服务回调| SYNC
 ```
 
-默认形态是一台服务器承载全部组件与数据库；同一套编排去掉内置数据库即可拆分为多节点：应用服务无状态，会话、令牌、变更游标、审计头与安全检测状态全部位于 PostgreSQL，追加节点即分担负载。数据库的可用性由所选部署方式决定，单机没有高可用承诺，分布式使用受管主备或自建主备。
+默认形态是一台服务器承载全部组件与数据库；同一套编排去掉内置数据库即可拆分为多节点：应用服务无状态，会话、令牌、变更游标、审计头与安全检测状态全部位于中心数据库（PostgreSQL 或 libSQL/Turso），追加节点即分担负载。数据库的可用性由所选部署方式决定，单机没有高可用承诺，分布式使用受管 PostgreSQL 主备、自建主备或远程 Turso/libSQL；本地 libSQL 文件部署为单节点形态。两种后端的配置、迁移与行为差异见 [`database.md`](database.md)。
 
-节点之间不共享内存，也不需要广播：审计链头由数据库行锁串行化，变更流游标单调递增，检测计数与设备基线在共享数据库中。签发密钥与字段密钥必须在所有节点保持一致，否则跨节点验签失败、多因素材料不可解密。
+节点之间不共享内存，也不需要广播：审计链头在 PostgreSQL 上由行锁串行化，在 libSQL 上由写事务串行化；变更流游标单调递增，检测计数与设备基线在共享数据库中。签发密钥与字段密钥必须在所有节点保持一致，否则跨节点验签失败、多因素材料不可解密。
 
 ## 授权码登录时序
 
@@ -62,7 +62,7 @@ sequenceDiagram
   participant U as 用户浏览器
   participant C as 下游客户端
   participant ID as identityd
-  participant DB as PostgreSQL
+  participant DB as 中心数据库
   U->>C: 打开应用
   C->>ID: /authorize client_id redirect_uri PKCE S256
   ID->>DB: 载入客户端与租户，写入授权请求
@@ -110,7 +110,7 @@ sequenceDiagram
   participant SYNC as syncsd
   participant HS as 消息服务
   participant AR as archiver
-  participant PG as PostgreSQL
+  participant PG as 中心数据库
   participant ID as identityd
   SYNC->>HS: 邀请归档参与者进入加密房间
   HS-->>AR: 邀请事件

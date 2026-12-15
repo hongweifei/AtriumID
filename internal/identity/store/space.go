@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/atrium-platform/atrium/internal/platform/database"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 
 	"github.com/atrium-platform/atrium/internal/identity/policy"
 )
@@ -34,7 +34,7 @@ type SpaceBinding struct {
 
 const spaceColumns = `id, tenant_id, key, name, COALESCE(matrix_room_id, ''), status, encrypted, created_at, updated_at`
 
-func scanSpace(row pgx.Row) (*Space, error) {
+func scanSpace(row database.Row) (*Space, error) {
 	var sp Space
 	if err := row.Scan(&sp.ID, &sp.TenantID, &sp.Key, &sp.Name, &sp.MatrixRoomID, &sp.Status, &sp.Encrypted, &sp.CreatedAt, &sp.UpdatedAt); err != nil {
 		return nil, notFound(err)

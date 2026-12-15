@@ -22,7 +22,7 @@ import (
 )
 
 func TestTestDatabaseRequiresConnectionString(t *testing.T) {
-	if _, err := TestDatabase(context.Background(), "   "); err == nil {
+	if _, err := TestDatabase(context.Background(), "   ", ""); err == nil {
 		t.Fatal("empty connection string accepted")
 	}
 }
@@ -46,7 +46,7 @@ func TestPasswordPolicyMessage(t *testing.T) {
 }
 
 func TestEnsureDatabaseRequiresConnectionString(t *testing.T) {
-	if err := EnsureDatabase(context.Background(), "   "); err == nil {
+	if err := EnsureDatabase(context.Background(), "   ", ""); err == nil {
 		t.Fatal("empty connection string accepted")
 	}
 }

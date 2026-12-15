@@ -387,22 +387,24 @@ func (s *Server) preflightReport() Report {
 
 func (s *Server) databaseTest(w http.ResponseWriter, r *http.Request) {
 	var request struct {
-		DatabaseURL    string `json:"database_url"`
-		DatabaseCreate bool   `json:"database_create"`
+		DatabaseURL       string `json:"database_url"`
+		DatabaseAuthToken string `json:"database_auth_token"`
+		DatabaseCreate    bool   `json:"database_create"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&request); err != nil {
 		writeError(w, r, http.StatusBadRequest, "请求内容无效："+err.Error())
 		return
 	}
 	databaseURL := strings.TrimSpace(request.DatabaseURL)
+	databaseAuthToken := strings.TrimSpace(request.DatabaseAuthToken)
 	localizer := i18n.FromContext(r.Context())
 	if request.DatabaseCreate {
-		if err := EnsureDatabase(r.Context(), databaseURL); err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": localizer.Tf("无法创建或连接 PostgreSQL：%s", err)})
+		if err := EnsureDatabase(r.Context(), databaseURL, databaseAuthToken); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": localizer.Tf("无法创建或连接数据库：%s", err)})
 			return
 		}
 	}
-	version, err := TestDatabase(r.Context(), databaseURL)
+	version, err := TestDatabase(r.Context(), databaseURL, databaseAuthToken)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": localizer.T(err.Error())})
 		return
@@ -429,6 +431,9 @@ func (s *Server) deploy(w http.ResponseWriter, r *http.Request) {
 		answers.DataDir = filepath.Clean(answers.DataDir)
 	}
 	existing, _ := ReadEnvFile(s.runner.EnvFile())
+	if answers.DatabaseAuthToken == "" {
+		answers.DatabaseAuthToken = strings.TrimSpace(existing["ATRIUM_DATABASE_AUTH_TOKEN"])
+	}
 	if err := answers.EnsureMatrixSecrets(existing); err != nil {
 		writeError(w, r, http.StatusInternalServerError, "生成 Matrix 令牌失败："+err.Error())
 		return
@@ -450,16 +455,16 @@ func (s *Server) deploy(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.target == TargetWindows || s.target == TargetSystemd || s.target == TargetSetup {
 		if answers.DatabaseCreate {
-			if err := EnsureDatabase(r.Context(), answers.DatabaseURL); err != nil {
+			if err := EnsureDatabase(r.Context(), answers.DatabaseURL, answers.DatabaseAuthToken); err != nil {
 				writeJSON(w, http.StatusConflict, map[string]any{
-					"errors": []FieldError{{Field: "database_url", Message: localizer.Tf("无法创建或连接 PostgreSQL：%s", err)}},
+					"errors": []FieldError{{Field: "database_url", Message: localizer.Tf("无法创建或连接数据库：%s", err)}},
 				})
 				return
 			}
 		}
-		if _, err := TestDatabase(r.Context(), answers.DatabaseURL); err != nil {
+		if _, err := TestDatabase(r.Context(), answers.DatabaseURL, answers.DatabaseAuthToken); err != nil {
 			writeJSON(w, http.StatusConflict, map[string]any{
-				"errors": []FieldError{{Field: "database_url", Message: localizer.Tf("无法连接 PostgreSQL：%s", err)}},
+				"errors": []FieldError{{Field: "database_url", Message: localizer.Tf("无法连接数据库：%s", err)}},
 			})
 			return
 		}

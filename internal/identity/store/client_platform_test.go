@@ -5,29 +5,26 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"os"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/atrium-platform/atrium/internal/identity/store"
+	"github.com/atrium-platform/atrium/internal/platform/database/dbtest"
 	"github.com/atrium-platform/atrium/migrations"
 )
 
 func clientPlatformStore(t *testing.T) *store.Store {
 	t.Helper()
-	dsn := os.Getenv("ATRIUM_TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("ATRIUM_TEST_DATABASE_URL is not set")
-	}
 	ctx := context.Background()
-	st, err := store.Open(ctx, dsn, slog.New(slog.DiscardHandler))
+	cfg := dbtest.Config(t)
+	st, err := store.Open(ctx, cfg, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
 	t.Cleanup(st.Close)
-	if err := st.Migrate(ctx, migrations.FS); err != nil {
+	if err := st.Migrate(ctx, migrations.For(st.Dialect())); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
 	return st

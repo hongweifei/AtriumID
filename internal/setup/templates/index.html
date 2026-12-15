@@ -58,7 +58,7 @@
       <div class="modes">
         <label class="mode">
           <input type="radio" name="mode" value="core" checked>
-          <span class="mode-body"><strong>标准部署</strong><small>账号服务器与 PostgreSQL，含管理控制台与自助服务。</small></span>
+          <span class="mode-body"><strong>标准部署</strong><small>账号服务器与数据库，含管理控制台与自助服务。</small></span>
         </label>
         <label class="mode">
           <input type="radio" name="mode" value="matrix">
@@ -104,9 +104,15 @@
       </fieldset>
 
       <label class="field hidden" id="databaseAdvanced">
-        <span>PostgreSQL 连接串</span>
+        <span>数据库连接串</span>
         <input id="database_url" name="database_url" autocomplete="off" spellcheck="false" placeholder="postgres://atrium:口令@127.0.0.1:5432/atrium?sslmode=disable">
-        <small class="hint">高级模式：自行指定数据库名、SSL 与其他连接参数；不会自动创建数据库。</small>
+        <small class="hint">高级模式：支持 PostgreSQL、libSQL/Turso 与本地 file: 连接串；不会自动创建数据库。</small>
+      </label>
+
+      <label class="field hidden" id="databaseAuthTokenField">
+        <span>libSQL 访问令牌</span>
+        <input id="database_auth_token" name="database_auth_token" type="password" autocomplete="off" spellcheck="false" placeholder="远程 libsql:// 连接必填">
+        <small class="hint">本地 file: 与 PostgreSQL 不需要填写。</small>
       </label>
 
       <div class="actions">

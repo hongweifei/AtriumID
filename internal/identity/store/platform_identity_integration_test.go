@@ -678,7 +678,8 @@ func TestPlatformCredentialOwnerLifecycle(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	tenantA := &store.Tenant{ID: uuid.New(), Slug: "credential-a-" + uuid.NewString()[:8], Name: "凭据 A", Status: "active", CreatedAt: now, UpdatedAt: now}
 	tenantB := &store.Tenant{ID: uuid.New(), Slug: "credential-b-" + uuid.NewString()[:8], Name: "凭据 B", Status: "active", CreatedAt: now, UpdatedAt: now}
-	for _, tenant := range []*store.Tenant{tenantA, tenantB} {
+	tenantC := &store.Tenant{ID: uuid.New(), Slug: "credential-c-" + uuid.NewString()[:8], Name: "凭据 C", Status: "active", CreatedAt: now, UpdatedAt: now}
+	for _, tenant := range []*store.Tenant{tenantA, tenantB, tenantC} {
 		if err := st.CreateTenant(ctx, tenant); err != nil {
 			t.Fatalf("tenant: %v", err)
 		}
@@ -747,11 +748,11 @@ func TestPlatformCredentialOwnerLifecycle(t *testing.T) {
 	if _, err := st.PlatformCredentialUser(ctx, identity.ID); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("owner after unlink should be gone: %v", err)
 	}
-	third := createPlatformTestUser(t, st, tenantB.ID, email, now.Add(6*time.Minute))
+	third := createPlatformTestUser(t, st, tenantC.ID, email, now.Add(6*time.Minute))
 	if owner, err = st.PlatformCredentialUser(ctx, identity.ID); err != nil || owner.ID != third.ID {
 		t.Fatalf("relinked owner = %+v, %v", owner, err)
 	}
-	if removed, err := st.UnlinkPlatformIdentityMember(ctx, identity.ID, tenantB.ID, third.ID); err != nil || !removed {
+	if removed, err := st.UnlinkPlatformIdentityMember(ctx, identity.ID, tenantC.ID, third.ID); err != nil || !removed {
 		t.Fatalf("unlink last member: %v, %v", removed, err)
 	}
 	if _, err := st.PlatformCredentialUser(ctx, identity.ID); !errors.Is(err, store.ErrNotFound) {

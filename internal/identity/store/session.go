@@ -5,14 +5,14 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/atrium-platform/atrium/internal/platform/database"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 )
 
 const sessionColumns = `id, tenant_id, user_id, client_id, auth_time, amr, acr, source_ip, user_agent,
 	created_at, last_seen_at, idle_expires_at, absolute_expires_at, revoked_at, revoke_reason`
 
-func scanSession(row pgx.Row) (*Session, error) {
+func scanSession(row database.Row) (*Session, error) {
 	var s Session
 	err := row.Scan(&s.ID, &s.TenantID, &s.UserID, &s.ClientID, &s.AuthTime, &s.AMR, &s.ACR, &s.SourceIP, &s.UserAgent,
 		&s.CreatedAt, &s.LastSeenAt, &s.IdleExpiresAt, &s.AbsoluteExpiresAt, &s.RevokedAt, &s.RevokeReason)
@@ -46,7 +46,7 @@ func (s *Store) SessionByID(ctx context.Context, id uuid.UUID) (*Session, error)
 // TouchSession refreshes the idle deadline.
 func (s *Store) TouchSession(ctx context.Context, id uuid.UUID, seenAt, idleExpiresAt time.Time) error {
 	_, err := s.q().Exec(ctx,
-		`UPDATE auth_session SET last_seen_at = $2, idle_expires_at = LEAST($3, absolute_expires_at) WHERE id = $1`,
+		`UPDATE auth_session SET last_seen_at = $2, idle_expires_at = CASE WHEN $3 < absolute_expires_at THEN $3 ELSE absolute_expires_at END WHERE id = $1`,
 		id, seenAt, idleExpiresAt)
 	if err != nil {
 		return fmt.Errorf("store: touch session: %w", err)
@@ -204,7 +204,7 @@ func (s *Store) ConsumeRecoveryCode(ctx context.Context, userID uuid.UUID, hash 
 const credentialColumns = `id, user_id, credential_id, public_key, attestation_type, transports, aaguid,
 	sign_count, clone_warning, attachment, name, created_at, last_used_at`
 
-func scanCredential(row pgx.Row) (*WebAuthnCredential, error) {
+func scanCredential(row database.Row) (*WebAuthnCredential, error) {
 	var c WebAuthnCredential
 	err := row.Scan(&c.ID, &c.UserID, &c.CredentialID, &c.PublicKey, &c.AttestationType, &c.Transports, &c.AAGUID,
 		&c.SignCount, &c.CloneWarning, &c.Attachment, &c.Name, &c.CreatedAt, &c.LastUsedAt)

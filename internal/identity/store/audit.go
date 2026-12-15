@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/atrium-platform/atrium/internal/platform/database"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 
 	"github.com/atrium-platform/atrium/internal/platform/audit"
 )
@@ -67,7 +67,7 @@ func (s *Store) AppendAudit(ctx context.Context, entry *AuditEntry) error {
 	var prev []byte
 	err := s.q().QueryRow(ctx, `SELECT seq, hash FROM audit_head WHERE singleton = TRUE FOR UPDATE`).Scan(&headSeq, &prev)
 	switch {
-	case errors.Is(err, pgx.ErrNoRows):
+	case errors.Is(err, database.ErrNoRows):
 		prev = audit.GenesisHash[:]
 	case err != nil:
 		return fmt.Errorf("store: audit head: %w", err)
@@ -236,14 +236,14 @@ func (s *Store) AuditHashBefore(ctx context.Context, seq int64) ([]byte, error) 
 	err := s.q().QueryRow(ctx,
 		`SELECT hash FROM audit_log WHERE seq < $1 ORDER BY seq DESC LIMIT 1`, seq).Scan(&hash)
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
+		if errors.Is(err, database.ErrNoRows) {
 			var anchor []byte
 			anchorErr := s.q().QueryRow(ctx,
 				`SELECT cutoff_hash FROM audit_prune_anchor WHERE singleton = TRUE`).Scan(&anchor)
 			if anchorErr == nil {
 				return anchor, nil
 			}
-			if errors.Is(anchorErr, pgx.ErrNoRows) {
+			if errors.Is(anchorErr, database.ErrNoRows) {
 				return nil, nil
 			}
 			return nil, fmt.Errorf("store: audit anchor: %w", anchorErr)
@@ -266,15 +266,21 @@ type AuditPruneResult struct {
 func (s *Store) PruneAudit(ctx context.Context, before time.Time) (*AuditPruneResult, error) {
 	result := &AuditPruneResult{PrunedAt: time.Now().UTC()}
 	err := s.InTx(ctx, func(tx *Store) error {
-		if _, err := tx.q().Exec(ctx, `SELECT set_config('atrium.audit_prune', 'on', true)`); err != nil {
+		if err := tx.beginAuditPrune(ctx); err != nil {
 			return err
 		}
+		permit := true
+		defer func() {
+			if permit {
+				_ = tx.endAuditPrune(context.WithoutCancel(ctx))
+			}
+		}()
 		var cutoffSeq int64
 		var cutoffHash []byte
 		err := tx.q().QueryRow(ctx,
 			`SELECT seq, hash FROM audit_log WHERE occurred_at < $1 ORDER BY seq DESC LIMIT 1`, before).
 			Scan(&cutoffSeq, &cutoffHash)
-		if errors.Is(err, pgx.ErrNoRows) {
+		if errors.Is(err, database.ErrNoRows) {
 			return nil
 		}
 		if err != nil {
@@ -292,6 +298,10 @@ func (s *Store) PruneAudit(ctx context.Context, before time.Time) (*AuditPruneRe
 		if err != nil {
 			return fmt.Errorf("store: prune audit: %w", err)
 		}
+		if err := tx.endAuditPrune(ctx); err != nil {
+			return fmt.Errorf("store: clear audit prune permit: %w", err)
+		}
+		permit = false
 		result.Count = tag.RowsAffected()
 		result.CutoffSeq = cutoffSeq
 		result.CutoffHash = cutoffHash
@@ -301,4 +311,26 @@ func (s *Store) PruneAudit(ctx context.Context, before time.Time) (*AuditPruneRe
 		return nil, err
 	}
 	return result, nil
+}
+
+func (s *Store) beginAuditPrune(ctx context.Context) error {
+	switch s.db.Dialect() {
+	case database.DialectPostgres:
+		_, err := s.q().Exec(ctx, `SELECT set_config('atrium.audit_prune', 'on', true)`)
+		return err
+	case database.DialectLibSQL:
+		_, err := s.q().Exec(ctx,
+			`INSERT INTO audit_prune_permit (singleton) VALUES (1) ON CONFLICT (singleton) DO NOTHING`)
+		return err
+	default:
+		return fmt.Errorf("store: unsupported dialect %q", s.db.Dialect())
+	}
+}
+
+func (s *Store) endAuditPrune(ctx context.Context) error {
+	if s.db.Dialect() != database.DialectLibSQL {
+		return nil
+	}
+	_, err := s.q().Exec(ctx, `DELETE FROM audit_prune_permit WHERE singleton = 1`)
+	return err
 }

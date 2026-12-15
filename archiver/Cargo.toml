@@ -11,6 +11,9 @@ chrono = { version = "0.4", features = ["serde"] }
 subtle = "2"
 uuid = { version = "1", features = ["serde"] }
 matrix-sdk = { version = "0.16", default-features = false, features = ["e2e-encryption", "automatic-room-key-forwarding", "bundled-sqlite", "rustls-tls"] }
+libsql = { version = "0.10", default-features = false, features = ["core", "remote", "tls"] }
+# 启用 in_gecko 让 rusqlite 复用 libsql-ffi 内嵌的同一份 SQLite 符号，避免链接阶段重复定义。
+libsqlite3-sys = { version = "0.35", default-features = false, features = ["in_gecko"] }
 mime = "0.3"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 serde = { version = "1", features = ["derive"] }

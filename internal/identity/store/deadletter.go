@@ -4,10 +4,12 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"strconv"
+	"strings"
 	"time"
 
+	"github.com/atrium-platform/atrium/internal/platform/database"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 )
 
 // MatrixDeadLetter records one event handler that could not be applied to the homeserver.
@@ -26,7 +28,7 @@ type MatrixDeadLetter struct {
 
 const matrixDeadLetterColumns = `id, event_seq, event_id, tenant_id, kind, handler, last_error, attempts, first_failed_at, last_failed_at`
 
-func scanMatrixDeadLetter(row pgx.Row) (*MatrixDeadLetter, error) {
+func scanMatrixDeadLetter(row database.Row) (*MatrixDeadLetter, error) {
 	var d MatrixDeadLetter
 	if err := row.Scan(&d.ID, &d.EventSeq, &d.EventID, &d.TenantID, &d.Kind, &d.Handler,
 		&d.LastError, &d.Attempts, &d.FirstFailedAt, &d.LastFailedAt); err != nil {
@@ -92,10 +94,20 @@ func (s *Store) CountMatrixDeadLetters(ctx context.Context) (int64, error) {
 
 // MatrixDeadLettersByIDs resolves a set of recorded failures, optionally scoped to a tenant.
 func (s *Store) MatrixDeadLettersByIDs(ctx context.Context, ids []int64, tenantID *uuid.UUID) ([]MatrixDeadLetter, error) {
+	if len(ids) == 0 {
+		return []MatrixDeadLetter{}, nil
+	}
+	args := make([]any, 0, len(ids)+1)
+	placeholders := make([]string, 0, len(ids))
+	for _, id := range ids {
+		args = append(args, id)
+		placeholders = append(placeholders, fmt.Sprintf("$%d", len(args)))
+	}
+	args = append(args, tenantID)
 	rows, err := s.q().Query(ctx,
 		`SELECT `+matrixDeadLetterColumns+`
 		   FROM matrix_dead_letter
-		  WHERE id = ANY($1) AND ($2::uuid IS NULL OR tenant_id = $2)`, ids, tenantID)
+		  WHERE id IN (`+strings.Join(placeholders, ",")+`) AND ($`+strconv.Itoa(len(args))+`::uuid IS NULL OR tenant_id = $`+strconv.Itoa(len(args))+`)`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("store: list matrix dead letters by id: %w", err)
 	}

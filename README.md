@@ -34,12 +34,13 @@ atrium/
   internal/identity/httpapi     OIDC、登录、自助服务与管理接口
   internal/identity/oidc        签名密钥环、令牌签发与校验
   internal/identity/policy      授权、多因素与加密策略决策
-  internal/identity/store       PostgreSQL 数据访问
+  internal/identity/store       统一数据访问（PostgreSQL 与 libSQL/Turso）
   internal/identity/upstream     GitHub、QQ、微信与通用 OIDC 登录
   internal/platform             日志、HTTP 中间件、问题响应
   internal/platform/mail        交易邮件与告警邮件投递
   internal/platform/audit       审计哈希链
   internal/platform/config      环境配置加载与校验
+  internal/platform/database    统一数据库适配、迁移锁与连接管理
   internal/platform/crypto      字段级封装加密
   internal/platform/envfile     环境文件读取与合并
   internal/platform/i18n        语言协商、消息目录与本地化中间件
@@ -77,7 +78,7 @@ Linux 原生服务部署：执行 `make build-linux`，把 `dist/atrium-linux-am
 
 Windows 服务器：在仓库根目录执行 `.\build-windows.ps1`，把 `dist/atrium-windows-amd64` 复制到服务器，以管理员身份运行 `install-service.ps1`，浏览器完成首次安装。`-Zip` 同时生成压缩包。详见 `deploy/windows.md`。
 
-一条命令完成密钥生成、数据库启动、迁移、租户与管理员创建、账号服务器启动。启用 Matrix 使用 `./up.sh matrix`，启用归档使用 `./up.sh archive`，具体字段见 `deploy/README.md`。Matrix 层同时提供品牌化 Web 客户端，入口为 `https://<matrix 域名>/app/`；MAS 的登录、注册、恢复、同意、设备码与错误页由仓库内完整模板与翻译直接渲染为 Atrium 品牌界面；账号 React 页面保留上游应用；所有 MAS 页面加载同一同源受控脚本，把动态可见文案与整段原始 Matrix ID 行归一化为组织账号，协议属性不变。客户端安全面板支持 SAS 设备验证与恢复密钥/密钥备份，时间线支持加密图片、文件、音频与视频附件（上限 200 MiB），并可新建私密加密会话；详见 `client/README.md` 与 `deploy/matrix/README.md`。
+一条命令完成密钥生成、数据库启动、迁移、租户与管理员创建、账号服务器启动。默认使用 PostgreSQL；也可在 `deploy/atrium.env` 中把 `ATRIUM_DATABASE_URL` 与归档对应连接改为远程 `libsql://` 或本地 `file:` 路径，详见 `deploy/README.md` 与 [`docs/database.md`](docs/database.md)。启用 Matrix 使用 `./up.sh matrix`，启用归档使用 `./up.sh archive`，具体字段见 `deploy/README.md`。Matrix 层同时提供品牌化 Web 客户端，入口为 `https://<matrix 域名>/app/`；MAS 的登录、注册、恢复、同意、设备码与错误页由仓库内完整模板与翻译直接渲染为 Atrium 品牌界面；账号 React 页面保留上游应用；所有 MAS 页面加载同一同源受控脚本，把动态可见文案与整段原始 Matrix ID 行归一化为组织账号，协议属性不变。客户端安全面板支持 SAS 设备验证与恢复密钥/密钥备份，时间线支持加密图片、文件、音频与视频附件（上限 200 MiB），并可新建私密加密会话；详见 `client/README.md` 与 `deploy/matrix/README.md`。
 
 配置 `ATRIUM_REGISTRATION_TENANT` 后，登录页提供自助注册与找回密码入口。GitHub、QQ 与微信登录可在管理后台“安装配置”页填写，回调地址由站点域名自动生成；通用 OIDC 使用 `ATRIUM_UPSTREAM_*` 环境变量配置。管理后台“品牌”页可以为每个租户设置独立的登录品牌。部署完成后，浏览器打开 `https://<域名>/console/`；站点域名为 `localhost` 时使用 `https://localhost:8443/console/`。使用 `bootstrap.json` 中的租户标识与管理员账号登录管理控制台。用户、组织单元、组、角色、加密与多因素策略、OIDC 客户端、空间与审计日志都可以在控制台完成。
 
@@ -120,7 +121,7 @@ curl -sS -X POST https://id.example.com/admin/v1/clients \
 ## 关键不变量
 
 - 审计日志只追加：数据库触发器拒绝 `UPDATE` 与 `DELETE`，每条记录以长度前缀编码链接到前一条的哈希。
-- 状态集中于 PostgreSQL：会话、令牌、检测状态与游标都在其中，没有额外缓存层；单机与多节点使用同一套代码与配置。
+- 状态集中于中心数据库（PostgreSQL 或 libSQL/Turso）：会话、令牌、检测状态与游标都在其中，没有额外缓存层；两种后端共用同一套数据访问代码与配置，细节见 [`docs/database.md`](docs/database.md)。
 - 令牌与会话即时生效：会话撤销后，内省端点立即返回 `active: false`；刷新令牌轮换检测重用并撤销整个令牌族。
 - 加密策略只在创建房间时生效：策略变更不重写存量房间的 `m.room.encryption`，变更事件是解释明文与密文的权威依据。
 - 同步幂等：事件标识与处理器的组合唯一，重复消费不产生重复副作用。

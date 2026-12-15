@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/atrium-platform/atrium/internal/identity/auth"
+	"github.com/atrium-platform/atrium/internal/platform/database"
 	"github.com/atrium-platform/atrium/internal/platform/envfile"
 )
 
@@ -53,9 +54,10 @@ type Answers struct {
 	TLSPFXBase64     string `json:"tls_pfx_base64"`
 	TLSPFXPassword   string `json:"tls_pfx_password"`
 
-	DatabaseURL    string `json:"database_url"`
-	DatabaseCreate bool   `json:"database_create"`
-	DataDir        string `json:"data_dir"`
+	DatabaseURL       string `json:"database_url"`
+	DatabaseAuthToken string `json:"database_auth_token"`
+	DatabaseCreate    bool   `json:"database_create"`
+	DataDir           string `json:"data_dir"`
 
 	TenantSlug    string `json:"tenant_slug"`
 	TenantName    string `json:"tenant_name"`
@@ -154,6 +156,7 @@ func (a *Answers) Normalise() {
 	a.AdminUsername = strings.ToLower(strings.TrimSpace(a.AdminUsername))
 	a.AdminEmail = strings.TrimSpace(a.AdminEmail)
 	a.DatabaseURL = strings.TrimSpace(a.DatabaseURL)
+	a.DatabaseAuthToken = strings.TrimSpace(a.DatabaseAuthToken)
 	if trimmed := strings.TrimSpace(a.DataDir); trimmed != "" {
 		a.DataDir = filepath.Clean(trimmed)
 	}
@@ -254,8 +257,10 @@ func (a *Answers) Validate() []FieldError {
 	}
 
 	if a.Target == TargetWindows || a.Target == TargetSystemd || a.Target == TargetSetup {
-		if !strings.HasPrefix(a.DatabaseURL, "postgres://") && !strings.HasPrefix(a.DatabaseURL, "postgresql://") {
-			add("database_url", "请填写 postgres:// 或 postgresql:// 连接串")
+		if strings.TrimSpace(a.DatabaseURL) == "" {
+			add("database_url", "请填写数据库连接串")
+		} else if _, err := database.ParseConfig(a.DatabaseURL, a.DatabaseAuthToken); err != nil {
+			add("database_url", databaseConfigError(err))
 		}
 		root := filepath.VolumeName(a.DataDir) + string(filepath.Separator)
 		if a.DataDir == "" || !filepath.IsAbs(a.DataDir) || root == a.DataDir {
@@ -427,6 +432,9 @@ func (a *Answers) EnvUpdates() map[string]string {
 		updates["ATRIUM_MATRIX_ARCHIVER_MXID"] = a.ArchiveMXID
 		updates["ATRIUM_ARCHIVER_USER_ID"] = a.ArchiveUserID
 		updates["ATRIUM_ARCHIVER_ACCESS_TOKEN"] = a.ArchiveAccessToken
+	}
+	if a.DatabaseAuthToken != "" {
+		updates["ATRIUM_DATABASE_AUTH_TOKEN"] = a.DatabaseAuthToken
 	}
 	return updates
 }

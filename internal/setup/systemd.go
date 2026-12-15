@@ -368,6 +368,9 @@ func systemdEnvironment(a Answers, dataDir, bundleDir string, secrets serverSecr
 		"ATRIUM_WEBAUTHN_RPID":      a.Domain,
 		"ATRIUM_WEBAUTHN_ORIGINS":   PublicOrigin(a.Domain),
 	}
+	if a.DatabaseAuthToken != "" {
+		env["ATRIUM_DATABASE_AUTH_TOKEN"] = a.DatabaseAuthToken
+	}
 	if a.Mode != ModeCore {
 		env["ATRIUM_BOOTSTRAP_CLIENT_ID"] = "matrix"
 		env["ATRIUM_BOOTSTRAP_CLIENT_NAME"] = "Matrix"
@@ -395,6 +398,9 @@ func applyArchiveEnvironment(env map[string]string, a Answers, dataDir string, a
 	}
 	env["ATRIUM_MATRIX_ARCHIVER_MXID"] = a.ArchiveMXID
 	env["ATRIUM_ARCHIVER_DATABASE_URL"] = a.DatabaseURL
+	if a.DatabaseAuthToken != "" {
+		env["ATRIUM_ARCHIVER_DATABASE_AUTH_TOKEN"] = a.DatabaseAuthToken
+	}
 	env["ATRIUM_ARCHIVER_TENANT_SLUG"] = a.TenantSlug
 	env["ATRIUM_ARCHIVER_ACCOUNT_SERVER_URL"] = PublicOrigin(a.Domain)
 	env["ATRIUM_ARCHIVER_AUDIT_TOKEN"] = archive.AuditToken

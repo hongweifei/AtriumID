@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/atrium-platform/atrium/internal/platform/database"
 	"github.com/atrium-platform/atrium/internal/platform/secrets"
 )
 
@@ -24,6 +25,7 @@ type Config struct {
 	HTTPAddr                string
 	Issuer                  *url.URL
 	DatabaseURL             string
+	DatabaseAuthToken       string
 	TLSCertFile             string
 	TLSKeyFile              string
 	InsecureHTTP            bool
@@ -465,6 +467,10 @@ func Load() (*Config, error) {
 	if cfg.DatabaseURL, err = requireSecret(resolver, secrets.DatabaseURL); err != nil {
 		return nil, err
 	}
+	cfg.DatabaseAuthToken = resolver.Get(secrets.DatabaseAuthToken)
+	if _, err := database.ParseConfig(cfg.DatabaseURL, cfg.DatabaseAuthToken); err != nil {
+		return nil, fmt.Errorf("config: %w", err)
+	}
 	if cfg.InsecureHTTP, err = envBool("ATRIUM_INSECURE_HTTP", false); err != nil {
 		return nil, err
 	}
@@ -861,12 +867,13 @@ func validateMatrixControlURL(raw string) error {
 
 // SyncConfig carries only what the synchronisation service needs.
 type SyncServiceConfig struct {
-	Environment string
-	LogLevel    string
-	LogFile     string
-	DatabaseURL string
-	Matrix      MatrixConfig
-	Sync        SyncConfig
+	Environment       string
+	LogLevel          string
+	LogFile           string
+	DatabaseURL       string
+	DatabaseAuthToken string
+	Matrix            MatrixConfig
+	Sync              SyncConfig
 }
 
 // LoadSync reads the environment for the synchronisation service.
@@ -876,13 +883,17 @@ func LoadSync() (*SyncServiceConfig, error) {
 		return nil, err
 	}
 	cfg := &SyncServiceConfig{
-		Environment: envOr("ATRIUM_ENV", "production"),
-		LogLevel:    envOr("ATRIUM_LOG_LEVEL", "info"),
-		LogFile:     envOr("ATRIUM_SYNC_LOG_FILE", env("ATRIUM_LOG_FILE")),
-		DatabaseURL: resolver.Get(secrets.DatabaseURL),
+		Environment:       envOr("ATRIUM_ENV", "production"),
+		LogLevel:          envOr("ATRIUM_LOG_LEVEL", "info"),
+		LogFile:           envOr("ATRIUM_SYNC_LOG_FILE", env("ATRIUM_LOG_FILE")),
+		DatabaseURL:       resolver.Get(secrets.DatabaseURL),
+		DatabaseAuthToken: resolver.Get(secrets.DatabaseAuthToken),
 	}
 	if cfg.DatabaseURL == "" {
 		return nil, fmt.Errorf("config: %s is required", secrets.EnvName(secrets.DatabaseURL))
+	}
+	if _, err := database.ParseConfig(cfg.DatabaseURL, cfg.DatabaseAuthToken); err != nil {
+		return nil, fmt.Errorf("config: %w", err)
 	}
 	cfg.Matrix.HomeserverURL = env("ATRIUM_MATRIX_HOMESERVER_URL")
 	cfg.Matrix.ServerName = envOr("ATRIUM_MATRIX_SERVER_NAME", "matrix.local")

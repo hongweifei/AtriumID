@@ -15,6 +15,7 @@ import (
 	"github.com/atrium-platform/atrium/internal/identity/store"
 	"github.com/atrium-platform/atrium/internal/platform"
 	"github.com/atrium-platform/atrium/internal/platform/config"
+	"github.com/atrium-platform/atrium/internal/platform/database"
 	"github.com/atrium-platform/atrium/internal/platform/envfile"
 )
 
@@ -75,7 +76,7 @@ func run(ctx context.Context) error {
 	if closer != nil {
 		defer closer.Close()
 	}
-	st, err := store.Open(ctx, cfg.DatabaseURL, log)
+	st, err := store.Open(ctx, database.Config{URL: cfg.DatabaseURL, AuthToken: cfg.DatabaseAuthToken}, log)
 	if err != nil {
 		return err
 	}

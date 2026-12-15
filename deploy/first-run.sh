@@ -72,17 +72,136 @@ ensure_env_value() {
 
 umask 077
 touch "$ENV_FILE"
-if ! grep -q '^POSTGRES_PASSWORD=' "$ENV_FILE"; then
-  echo "POSTGRES_PASSWORD=$(openssl rand -hex 24)" >> "$ENV_FILE"
-  echo "已生成数据库口令"
-fi
+
+# 读取现有 .env 中的键值，不执行文件内容。
+env_file_get() {
+  local name="$1" file="$2" line
+  [ -r "$file" ] || return 0
+  line="$(grep -m1 "^$name=" "$file" 2>/dev/null || true)"
+  [ -n "$line" ] || return 0
+  line="${line#*=}"
+  case "$line" in
+    \"*\") line="${line#\"}"; line="${line%\"}" ;;
+    \'*\') line="${line#\'}"; line="${line%\'}" ;;
+  esac
+  printf '%s' "$line"
+}
+
+database_backend() {
+  local url="$1" prefix
+  case "$url" in
+    postgres://*|postgresql://*) printf 'postgres' ;;
+    libsql://*) printf 'libsql-remote' ;;
+    file://*|file:*) printf 'libsql-local' ;;
+    *://*) return 1 ;;
+    '') return 1 ;;
+    [A-Za-z]:[\\/]*) printf 'libsql-local' ;;
+    *:*)
+      prefix="${url%%:*}"
+      case "$prefix" in
+        [A-Za-z]) printf 'libsql-local' ;;
+        *) return 1 ;;
+      esac
+      ;;
+    *) printf 'libsql-local' ;;
+  esac
+}
+
+local_libsql_path() {
+  local url="$1"
+  case "$url" in
+    file://*) printf '%s' "${url#file://}" ;;
+    file:*) printf '%s' "${url#file:}" ;;
+    *) printf '%s' "$url" ;;
+  esac
+}
+
+validate_docker_local_path() {
+  local url="$1" path
+  path="$(local_libsql_path "$url")"
+  case "$path" in
+    /var/lib/atrium/*) ;;
+    *)
+      echo "错误：Docker 部署的本地 libSQL 文件必须位于持久化卷 /var/lib/atrium 内（例如 file:/var/lib/atrium/atrium.db）：$url" >&2
+      exit 1
+      ;;
+  esac
+  case "$path" in
+    *'/../'*|*'/./'*|*/..|*/.)
+      echo "错误：本地 libSQL 文件路径不能包含 . 或 .. 段：$url" >&2
+      exit 1
+      ;;
+  esac
+}
+
 if ! grep -q '^ATRIUM_SETUP_TOKEN=' "$ENV_FILE"; then
   echo "ATRIUM_SETUP_TOKEN=$(openssl rand -hex 16)" >> "$ENV_FILE"
 fi
-PASSWORD="$(grep '^POSTGRES_PASSWORD=' "$ENV_FILE" | cut -d= -f2-)"
-if ! grep -q '^ATRIUM_DEFAULT_DATABASE_URL=' "$ENV_FILE"; then
-  echo "ATRIUM_DEFAULT_DATABASE_URL=postgres://atrium:$PASSWORD@postgres:5432/atrium?sslmode=disable" >> "$ENV_FILE"
+
+FILE_URL="$(env_file_get ATRIUM_DEFAULT_DATABASE_URL "$ENV_FILE")"
+PRESET_URL="$FILE_URL"
+[ -n "$PRESET_URL" ] || PRESET_URL="${ATRIUM_DEFAULT_DATABASE_URL:-}"
+[ -n "$PRESET_URL" ] || PRESET_URL="${ATRIUM_DATABASE_URL:-}"
+FILE_TOKEN="$(env_file_get ATRIUM_DATABASE_AUTH_TOKEN "$ENV_FILE")"
+PRESET_TOKEN="$FILE_TOKEN"
+[ -n "$PRESET_TOKEN" ] || PRESET_TOKEN="${ATRIUM_DATABASE_AUTH_TOKEN:-}"
+
+if [ -z "$PRESET_URL" ]; then
+  DB_BACKEND=postgres
+else
+  DB_BACKEND="$(database_backend "$PRESET_URL")" || {
+    echo "错误：不支持的数据库地址协议：$PRESET_URL" >&2
+    echo "仅支持 postgres://、postgresql://、libsql://、file: 或本地文件路径。" >&2
+    exit 1
+  }
 fi
+
+case "$DB_BACKEND" in
+  postgres)
+    if [[ "$PRESET_URL" =~ ^postgres(ql)?://[^:/@]+:([^@/]+)@postgres([:/]|$) ]]; then
+      ensure_env_value POSTGRES_PASSWORD "${BASH_REMATCH[2]}" "$ENV_FILE"
+    fi
+    if ! grep -q '^POSTGRES_PASSWORD=' "$ENV_FILE"; then
+      ensure_env_value POSTGRES_PASSWORD "$(openssl rand -hex 24)" "$ENV_FILE"
+      echo "已生成数据库口令"
+    fi
+    PASSWORD="$(env_file_get POSTGRES_PASSWORD "$ENV_FILE")"
+    if [ -z "$FILE_URL" ]; then
+      if [ -n "$PRESET_URL" ]; then
+        ensure_env_value ATRIUM_DEFAULT_DATABASE_URL "$PRESET_URL" "$ENV_FILE"
+      else
+        ensure_env_value ATRIUM_DEFAULT_DATABASE_URL "postgres://atrium:$PASSWORD@postgres:5432/atrium?sslmode=disable" "$ENV_FILE"
+      fi
+    fi
+    ;;
+  libsql-remote)
+    REMOTE_HOST="${PRESET_URL#libsql://}"
+    REMOTE_HOST="${REMOTE_HOST%%/*}"
+    if [ -z "$REMOTE_HOST" ] || [ "$REMOTE_HOST" = "$PRESET_URL" ]; then
+      echo "错误：libsql:// 地址必须包含主机名：$PRESET_URL" >&2
+      exit 1
+    fi
+    case "$PRESET_URL" in
+      *\?*)
+        echo "错误：libsql:// 地址不能携带查询参数，访问令牌请通过 ATRIUM_DATABASE_AUTH_TOKEN 提供：$PRESET_URL" >&2
+        exit 1
+        ;;
+    esac
+    [ -n "$PRESET_TOKEN" ] || {
+      echo "错误：远程 libsql:// 连接必须设置 ATRIUM_DATABASE_AUTH_TOKEN" >&2
+      exit 1
+    }
+    ensure_env_value ATRIUM_DEFAULT_DATABASE_URL "$PRESET_URL" "$ENV_FILE"
+    ensure_env_value ATRIUM_DATABASE_AUTH_TOKEN "$PRESET_TOKEN" "$ENV_FILE"
+    ;;
+  libsql-local)
+    validate_docker_local_path "$PRESET_URL"
+    ensure_env_value ATRIUM_DEFAULT_DATABASE_URL "$PRESET_URL" "$ENV_FILE"
+    if [ -n "$PRESET_TOKEN" ]; then
+      ensure_env_value ATRIUM_DATABASE_AUTH_TOKEN "$PRESET_TOKEN" "$ENV_FILE"
+    fi
+    ;;
+esac
 set -a
 # shellcheck disable=SC1090
 . "$ENV_FILE"
@@ -105,7 +224,12 @@ set -a
 . "$ENV_FILE"
 set +a
 
-COMPOSE=(docker compose --env-file "$ENV_FILE" -f "$DIR/compose.yaml" -f "$DIR/compose.postgres.yaml")
+COMPOSE=(docker compose --env-file "$ENV_FILE" -f "$DIR/compose.yaml")
+POSTGRES_COMPOSE=()
+if [ "$DB_BACKEND" = "postgres" ]; then
+  POSTGRES_COMPOSE=(-f "$DIR/compose.postgres.yaml")
+  COMPOSE+=("${POSTGRES_COMPOSE[@]}")
+fi
 
 # matrix-manager 没有 profile，因此上面的 core compose up 已启动它，并使用
 # 本脚本在 .env 中确保过的令牌与部署路径。导出 atrium.env 后只需一次有界
@@ -201,11 +325,11 @@ provision_first_run_matrix() {
   # control.sh 的 enable 会先重跑 setup.sh 再启动 syncsd；apply 已经完成收敛，
   # 这里只复现 enable 的主 compose 启动步骤（幂等），避免第二次完整收敛。
   # 同时启动 matrix-manager，让管理控制台在首次安装后即可远程管理 Matrix。
-  local -a main_compose=(docker compose --env-file "$env_file" -f "$DIR/compose.yaml" -f "$DIR/compose.postgres.yaml")
+  local -a main_compose=(docker compose --env-file "$env_file" -f "$DIR/compose.yaml" "${POSTGRES_COMPOSE[@]}")
   echo "启动 syncsd 与 matrix-manager（profile matrix）…"
   if ! "${main_compose[@]}" --profile matrix up -d syncsd matrix-manager; then
     echo "错误：syncsd 或 matrix-manager 启动失败，Matrix 自动开通未完成。" >&2
-    echo "手动执行：docker compose --env-file deploy/atrium.env -f deploy/compose.yaml -f deploy/compose.postgres.yaml --profile matrix up -d syncsd matrix-manager" >&2
+    echo "手动执行：$(printf '%s ' "${main_compose[@]}")--profile matrix up -d syncsd matrix-manager" >&2
     return 1
   fi
   local deadline=$((SECONDS + 30)) id state
@@ -221,11 +345,15 @@ provision_first_run_matrix() {
     sleep 1
   done
   echo "错误：syncsd 未在 30 秒内进入 running 状态。" >&2
-  echo "手动检查：docker compose --env-file deploy/atrium.env -f deploy/compose.yaml -f deploy/compose.postgres.yaml --profile matrix ps syncsd" >&2
+  echo "手动检查：$(printf '%s ' "${main_compose[@]}")--profile matrix ps syncsd" >&2
   return 1
 }
 
-"${COMPOSE[@]}" up -d --wait postgres
+if [ "$DB_BACKEND" = "postgres" ]; then
+  "${COMPOSE[@]}" up -d --wait postgres
+else
+  echo "使用已配置的 libSQL 数据库（${DB_BACKEND}），跳过内置 PostgreSQL…"
+fi
 "${COMPOSE[@]}" up -d
 
 # 安装向导把配置写入容器数据卷 /var/lib/atrium/atrium.env。deploy/atrium.env
@@ -275,7 +403,7 @@ if [ "$EXPORTED" -eq 1 ]; then
   if ! reconcile_matrix_manager; then
     CONTROL_STATUS=1
     echo "错误：matrix-manager 未能启动；管理控制台的 Matrix 开关不可用。" >&2
-    echo "手动执行：docker compose --env-file deploy/.env -f deploy/compose.yaml -f deploy/compose.postgres.yaml up -d matrix-manager" >&2
+    echo "手动执行：$(printf '%s ' "${COMPOSE[@]}")up -d matrix-manager" >&2
   fi
 fi
 
@@ -301,8 +429,17 @@ cat <<INFO
 ${SUMMARY}
 
 首次安装：$SCHEME://$ADDRESS:8090/?token=$ATRIUM_SETUP_TOKEN
-数据库连接串已预填为容器内地址；如安装页未自动带入，请填入：
-  postgres://atrium:$POSTGRES_PASSWORD@postgres:5432/atrium?sslmode=disable
+数据库连接串已预填为容器内地址；如安装页未自动带入，请按以下值填写：
+INFO
+if [ "$DB_BACKEND" = "postgres" ]; then
+  printf '  %s\n' "postgres://atrium:$PASSWORD@postgres:5432/atrium?sslmode=disable"
+else
+  printf '  %s\n' "$PRESET_URL"
+  if [ "$DB_BACKEND" = "libsql-remote" ]; then
+    printf '  访问令牌：使用 ATRIUM_DATABASE_AUTH_TOKEN 中预置的令牌\n'
+  fi
+fi
+cat <<INFO
 
 安装完成后控制台：https://<站点域名>/console/
 配置导出：安装完成后本脚本会把容器内配置复制到 deploy/atrium.env 与 deploy/bootstrap.json。

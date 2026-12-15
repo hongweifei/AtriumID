@@ -10,38 +10,35 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 
 	"github.com/atrium-platform/atrium/internal/domain/events"
 	"github.com/atrium-platform/atrium/internal/identity/scim"
 	"github.com/atrium-platform/atrium/internal/identity/store"
 	"github.com/atrium-platform/atrium/internal/platform/config"
+	"github.com/atrium-platform/atrium/internal/platform/database"
+	"github.com/atrium-platform/atrium/internal/platform/database/dbtest"
 	"github.com/atrium-platform/atrium/migrations"
 )
 
-func openSCIMStore(t *testing.T) (*store.Store, string) {
+func openSCIMStore(t *testing.T) (*store.Store, database.Config) {
 	t.Helper()
-	dsn := os.Getenv("ATRIUM_TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("ATRIUM_TEST_DATABASE_URL is not set")
-	}
 	ctx := context.Background()
-	st, err := store.Open(ctx, dsn, slog.New(slog.DiscardHandler))
+	cfg := dbtest.Config(t)
+	st, err := store.Open(ctx, cfg, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
 	t.Cleanup(st.Close)
-	if err := st.Migrate(ctx, migrations.FS); err != nil {
+	if err := st.Migrate(ctx, migrations.For(st.Dialect())); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	return st, dsn
+	return st, cfg
 }
 
 func scimTestServer(st *store.Store) *Server {
@@ -154,7 +151,7 @@ func scimErrorType(t *testing.T, recorder *httptest.ResponseRecorder) string {
 }
 
 func TestSCIMProvisioning(t *testing.T) {
-	st, dsn := openSCIMStore(t)
+	st, cfg := openSCIMStore(t)
 	server := scimTestServer(st)
 	router := scimTestRouter(server)
 	ctx := context.Background()
@@ -544,12 +541,12 @@ func TestSCIMProvisioning(t *testing.T) {
 			t.Fatalf("revoked token = %d", recorder.Code)
 		}
 
-		conn, err := pgx.Connect(ctx, dsn)
+		db, err := database.Open(ctx, cfg)
 		if err != nil {
 			t.Fatalf("connect for tenant status: %v", err)
 		}
-		defer conn.Close(ctx)
-		if _, err := conn.Exec(ctx, `UPDATE app_tenant SET status = 'suspended' WHERE id = $1`, tenantB.ID); err != nil {
+		defer db.Close()
+		if _, err := db.Exec(ctx, `UPDATE app_tenant SET status = 'suspended' WHERE id = $1`, tenantB.ID); err != nil {
 			t.Fatalf("suspend tenant: %v", err)
 		}
 		if recorder := scimRequest(t, router, tokenB, http.MethodGet, tenantB.Slug, "/Users", ""); recorder.Code != http.StatusForbidden {

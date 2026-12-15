@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -16,22 +15,20 @@ import (
 	"github.com/atrium-platform/atrium/internal/identity/ratelimit"
 	"github.com/atrium-platform/atrium/internal/identity/store"
 	"github.com/atrium-platform/atrium/internal/platform/config"
+	"github.com/atrium-platform/atrium/internal/platform/database/dbtest"
 	"github.com/atrium-platform/atrium/migrations"
 )
 
 func dynamicRegistrationServer(t *testing.T) (*Server, *store.Store, time.Time) {
 	t.Helper()
-	dsn := os.Getenv("ATRIUM_TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("ATRIUM_TEST_DATABASE_URL is not set")
-	}
 	ctx := context.Background()
-	st, err := store.Open(ctx, dsn, slog.New(slog.DiscardHandler))
+	cfg := dbtest.Config(t)
+	st, err := store.Open(ctx, cfg, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
 	t.Cleanup(st.Close)
-	if err := st.Migrate(ctx, migrations.FS); err != nil {
+	if err := st.Migrate(ctx, migrations.For(st.Dialect())); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
 	now := time.Now().UTC().Truncate(time.Microsecond)

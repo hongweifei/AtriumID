@@ -85,7 +85,7 @@ func TestConsoleMatrixUnavailable(t *testing.T) {
 	server, _, session := matrixIntegrationServer(t, st, nil, now)
 
 	recorder := consolePlatformServe(server, consolePlatformRequest(server, session, http.MethodGet, "/console/matrix", nil))
-	if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), "Matrix 控制面未启用") {
+	if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), "Matrix control plane is disabled") {
 		t.Fatalf("unavailable page = %d: %s", recorder.Code, recorder.Body.String())
 	}
 

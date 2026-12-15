@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/atrium-platform/atrium/internal/platform/database"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 )
 
 // ArchiveLegalHold is a tenant-level block on archive retention pruning.
@@ -28,7 +28,7 @@ func (s *Store) ArchiveLegalHold(ctx context.Context, tenantID uuid.UUID) (*Arch
 		   FROM archive_legal_hold WHERE tenant_id = $1`, tenantID).
 		Scan(&hold.TenantID, &hold.Enabled, &hold.Reason, &hold.ActorType, &hold.ActorID, &hold.CreatedAt, &hold.UpdatedAt)
 	if err != nil {
-		if err == pgx.ErrNoRows {
+		if err == database.ErrNoRows {
 			return nil, ErrNotFound
 		}
 		return nil, fmt.Errorf("store: archive legal hold: %w", err)

@@ -36,6 +36,7 @@ const (
 // these names or their canonical environment names (ATRIUM_FIELD_KEY, ...).
 const (
 	DatabaseURL          = "database_url"
+	DatabaseAuthToken    = "database_auth_token"
 	AdminTokenSHA256     = "admin_token_sha256"
 	MetricsTokenSHA256   = "metrics_token_sha256"
 	FieldKey             = "field_key"

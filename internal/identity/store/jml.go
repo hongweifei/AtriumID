@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/atrium-platform/atrium/internal/platform/database"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 )
 
 // JMLEvent is the idempotency record of one accepted Joiner/Mover/Leaver event.
@@ -55,7 +55,7 @@ func (s *Store) JMLEventByID(ctx context.Context, eventID string) (*JMLEvent, er
 		Scan(&event.EventID, &event.TenantID, &event.EventType, &event.OccurredAt, &event.ReceivedAt,
 			&userID, &payload, &result)
 	if err != nil {
-		if err == pgx.ErrNoRows {
+		if err == database.ErrNoRows {
 			return nil, ErrNotFound
 		}
 		return nil, fmt.Errorf("store: read jml event: %w", err)

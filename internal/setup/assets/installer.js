@@ -74,6 +74,7 @@
     el("matrix_server_name").value = answers.matrix_server_name || "";
     el("data_dir").value = answers.data_dir || "";
     fillDatabase(answers.database_url || "");
+    el("database_auth_token").value = answers.database_auth_token || "";
     el("matrix_homeserver_url").value = answers.matrix_homeserver_url || "";
     el("matrix_admin_url").value = answers.matrix_admin_url || "";
     el("tenant_slug").value = answers.tenant_slug || "default";
@@ -96,7 +97,10 @@
     if (!value) { return; }
     try {
       var parsed = new URL(value);
-      if (parsed.protocol !== "postgres:" && parsed.protocol !== "postgresql:") { return; }
+      if (parsed.protocol !== "postgres:" && parsed.protocol !== "postgresql:") {
+        el("database_advanced").checked = true;
+        return;
+      }
       el("db_host").value = parsed.hostname;
       el("db_port").value = parsed.port || "5432";
       el("db_user").value = decodeURIComponent(parsed.username || "postgres");
@@ -155,6 +159,7 @@
     var databaseAdvanced = el("database_advanced").checked;
     el("databaseSimple").classList.toggle("hidden", databaseAdvanced);
     el("databaseAdvanced").classList.toggle("hidden", !databaseAdvanced);
+    el("databaseAuthTokenField").classList.toggle("hidden", !databaseAdvanced);
   }
 
   function checkState(check) {
@@ -277,6 +282,7 @@
       target: state.target,
       data_dir: answerValue("data_dir"),
       database_url: currentDatabaseURL(),
+      database_auth_token: el("database_auth_token").value.trim(),
       database_create: databaseAutoCreate(),
       tls_pfx_base64: "",
       tls_pfx_password: el("tls_pfx_password").value,
@@ -540,7 +546,7 @@
       var result = el("dbResult");
       var databaseURL = currentDatabaseURL();
       if (!databaseURL) {
-        result.textContent = el("database_advanced").checked ? AtriumT("请填写 PostgreSQL 连接串") : AtriumT("请填写管理员账号与口令");
+        result.textContent = el("database_advanced").checked ? AtriumT("请填写数据库连接串") : AtriumT("请填写管理员账号与口令");
         result.className = "db-fail";
         return;
       }
@@ -550,11 +556,15 @@
         var response = await api("/api/database/test", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ database_url: databaseURL, database_create: databaseAutoCreate() })
+          body: JSON.stringify({
+            database_url: databaseURL,
+            database_auth_token: el("database_auth_token").value.trim(),
+            database_create: databaseAutoCreate()
+          })
         });
         var data = await response.json();
         if (!response.ok) { throw new Error(data.error || AtriumT("连接失败")); }
-        result.textContent = AtriumT("连接成功，PostgreSQL ") + data.version;
+        result.textContent = AtriumT("连接成功：") + data.version;
         result.className = "db-ok";
       } catch (error) {
         result.textContent = String(error.message || error);

@@ -120,7 +120,7 @@ func (s *Store) UpdateUserSCIMProfile(ctx context.Context, id uuid.UUID, usernam
 	tag, err := s.q().Exec(ctx,
 		`UPDATE app_user SET username = $2, email = $3, display_name = $4, updated_at = $5,
 		        email_verified_at = CASE
-		            WHEN lower(btrim(email)) = lower(btrim($3)) THEN email_verified_at
+		            WHEN lower(trim(email)) = lower(trim($3)) THEN email_verified_at
 		            ELSE NULL END
 		  WHERE id = $1`,
 		id, username, email, displayName, at)
@@ -176,8 +176,8 @@ func (s *Store) ListSCIMUsers(ctx context.Context, tenantID uuid.UUID, filter SC
 	}
 	pageArgs := append(append([]any{}, args...), offset, limit)
 	rows, err := s.q().Query(ctx,
-		fmt.Sprintf(`SELECT %s FROM app_user WHERE %s ORDER BY id OFFSET $%d LIMIT $%d`,
-			userColumns, clause, len(pageArgs)-1, len(pageArgs)), pageArgs...)
+		fmt.Sprintf(`SELECT %s FROM app_user WHERE %s ORDER BY id LIMIT $%d OFFSET $%d`,
+			userColumns, clause, len(pageArgs), len(pageArgs)-1), pageArgs...)
 	if err != nil {
 		return nil, 0, fmt.Errorf("store: list scim users: %w", err)
 	}
@@ -315,8 +315,8 @@ func (s *Store) ListSCIMGroups(ctx context.Context, tenantID uuid.UUID, filter S
 	}
 	pageArgs := append(append([]any{}, args...), offset, limit)
 	rows, err := s.q().Query(ctx,
-		fmt.Sprintf(`SELECT id, tenant_id, key, name, created_at FROM user_group WHERE %s ORDER BY id OFFSET $%d LIMIT $%d`,
-			clause, len(pageArgs)-1, len(pageArgs)), pageArgs...)
+		fmt.Sprintf(`SELECT id, tenant_id, key, name, created_at FROM user_group WHERE %s ORDER BY id LIMIT $%d OFFSET $%d`,
+			clause, len(pageArgs), len(pageArgs)-1), pageArgs...)
 	if err != nil {
 		return nil, 0, fmt.Errorf("store: list scim groups: %w", err)
 	}

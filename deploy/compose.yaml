@@ -1,7 +1,12 @@
 name: atrium
 
-# 应用服务编排。数据库既可以由 compose.postgres.yaml 在同一台机器提供，
-# 也可以指向外部受管的 PostgreSQL；两者使用同一份 atrium.env。
+# 应用服务编排。数据库由 ATRIUM_DATABASE_URL 决定：
+#   - postgres:// / postgresql://：由 compose.postgres.yaml 在同一台机器提供，
+#     或指向外部受管的 PostgreSQL；两种部署共用同一份 atrium.env。
+#   - libsql://：远程 Turso/libSQL，需同时设置 ATRIUM_DATABASE_AUTH_TOKEN（及归档对应令牌）。
+#   - file:/var/lib/atrium/atrium.db 或 /var/lib/atrium/atrium.db：本地 libSQL 文件，
+#     必须位于命名卷 atrium-data（容器内 /var/lib/atrium），由 permissions 统一调整属主。
+#     identityd、syncsd 与 archiver 共享该卷与同一份数据库配置。
 services:
   permissions:
     image: alpine:3.20
@@ -25,6 +30,8 @@ services:
       ATRIUM_SETUP_TLS_KEY_FILE: ${ATRIUM_SETUP_TLS_KEY_FILE:-}
       ATRIUM_SETUP_TLS_REVERSE_PROXY: ${ATRIUM_SETUP_TLS_REVERSE_PROXY:-}
       ATRIUM_DEFAULT_DATABASE_URL: ${ATRIUM_DEFAULT_DATABASE_URL:-}
+      # 首次安装与显式配置都允许通过环境提供远程 libSQL 访问令牌；本地 libSQL 忽略该值。
+      ATRIUM_DATABASE_AUTH_TOKEN: ${ATRIUM_DATABASE_AUTH_TOKEN:-}
       # 一键 Matrix 管理由 matrix-manager sidecar 执行（该服务无 profile，core 也
       # 会启动）。identityd 是 distroless 镜像，既不挂载 docker.sock 也不包含
       # control.sh。远程管理在 ControlURL 与 ControlToken 同时存在时自动启用，
@@ -44,6 +51,8 @@ services:
       - "8443:8443"
       - "8090:8090"
     volumes:
+      # 本地 libSQL 文件存放在该命名卷的 /var/lib/atrium 下（例如 atrium.db），
+      # 由 permissions 服务递归调整属主为 65532；syncsd/archiver 同样挂载本卷。
       - atrium-data:/var/lib/atrium
       - ./secrets/oidc-keys:/run/secrets/oidc-keys:ro
       - ./secrets/tls:/run/secrets/tls:ro
@@ -149,12 +158,15 @@ services:
     command: ["/usr/local/bin/archiver"]
     environment:
       ATRIUM_ARCHIVER_WAIT_MARKER: /var/lib/atrium/archive.enabled
+    # env_file 同时提供 ATRIUM_ARCHIVER_DATABASE_URL/ATRIUM_ARCHIVER_DATABASE_AUTH_TOKEN；
+    # 该配置与 identityd/syncsd 的 ATRIUM_DATABASE_URL 保持一致。
     env_file:
       - path: ./atrium.env
         required: false
     ports:
       - "127.0.0.1:8082:8082"
     volumes:
+      # 与 identityd 共享 atrium-data，以便本地 libSQL 文件可被归档服务访问。
       - atrium-data:/var/lib/atrium
       - ./data/archiver:/var/lib/atrium-archiver
     extra_hosts:

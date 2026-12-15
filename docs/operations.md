@@ -88,7 +88,7 @@ ATRIUM_SECRETS_COMMAND='aws secretsmanager get-secret-value --secret-id atrium/p
 
 该命令的 `SecretString` 是包含 `ATRIUM_FIELD_KEY` 等键的 JSON 对象，可直接解析。GCP Secret Manager 或层级化的本地 KMS 代理若输出层级结构，需要一个只输出扁平 `KEY=VALUE`/JSON 的包装程序。命令在服务启动时执行一次，环境变量按原样继承。
 
-可由提供者解析的键：`ATRIUM_DATABASE_URL`、`ATRIUM_ADMIN_TOKEN_SHA256`、`ATRIUM_METRICS_TOKEN_SHA256`、`ATRIUM_FIELD_KEY`、`ATRIUM_SIGNING_KEY_DIR`、`ATRIUM_SIGNING_KEY_FILE`、`ATRIUM_SMTP_USERNAME`、`ATRIUM_SMTP_PASSWORD`、`ATRIUM_JML_SECRET`、`ATRIUM_MATRIX_AS_TOKEN`、`ATRIUM_MATRIX_HS_TOKEN`、`ATRIUM_MATRIX_ADMIN_TOKEN`、`ATRIUM_UPSTREAM_CLIENT_SECRET`、`ATRIUM_GITHUB_CLIENT_SECRET`、`ATRIUM_QQ_APP_KEY`、`ATRIUM_WECHAT_APP_SECRET`、`ATRIUM_ALERT_WEBHOOK_SECRET`。其余配置仍是普通环境变量。
+可由提供者解析的键：`ATRIUM_DATABASE_URL`、`ATRIUM_DATABASE_AUTH_TOKEN`、`ATRIUM_ADMIN_TOKEN_SHA256`、`ATRIUM_METRICS_TOKEN_SHA256`、`ATRIUM_FIELD_KEY`、`ATRIUM_SIGNING_KEY_DIR`、`ATRIUM_SIGNING_KEY_FILE`、`ATRIUM_SMTP_USERNAME`、`ATRIUM_SMTP_PASSWORD`、`ATRIUM_JML_SECRET`、`ATRIUM_MATRIX_AS_TOKEN`、`ATRIUM_MATRIX_HS_TOKEN`、`ATRIUM_MATRIX_ADMIN_TOKEN`、`ATRIUM_UPSTREAM_CLIENT_SECRET`、`ATRIUM_GITHUB_CLIENT_SECRET`、`ATRIUM_QQ_APP_KEY`、`ATRIUM_WECHAT_APP_SECRET`、`ATRIUM_ALERT_WEBHOOK_SECRET`。其余配置仍是普通环境变量。
 
 密钥值不会写入日志或错误消息；失败只报告来源路径、键名或命令退出状态。使用 `ATRIUM_SIGNING_KEY_FILE` 时只加载单个 PEM，优先于目录。容器部署需把密钥文件挂载进容器，例如 `./secrets/atrium-secrets:/run/secrets/atrium-secrets:ro`，再设置 `ATRIUM_SECRETS_FILE=/run/secrets/atrium-secrets`。
 
@@ -100,8 +100,8 @@ ATRIUM_SECRETS_COMMAND='aws secretsmanager get-secret-value --secret-id atrium/p
 
 | 故障 | 认证服务行为 | 说明 |
 |---|---|---|
-| PostgreSQL 不可达 | 拒绝服务，健康检查返回 503 | 凭证、会话、审计与检测状态都在这里，没有本地副本，无法安全降级 |
-| 告警通道不可达 | 登录继续，错误写入日志 | 检测状态保留在 PostgreSQL，恢复后继续计数 |
+| 数据库不可达（PostgreSQL 或 libSQL/Turso） | 拒绝服务，健康检查返回 503 | 凭证、会话、审计与检测状态都在这里，没有本地副本，无法安全降级 |
+| 告警通道不可达 | 登录继续，错误写入日志 | 检测状态保留在数据库，恢复后继续计数 |
 | Matrix 房间服务不可达 | 账号服务器继续工作，同步服务按指数退避重试 | 变更事件持久化在中心存储，恢复后按游标追赶 |
 | 归档参与者不可达 | 账号服务器与同步服务继续工作 | 加密房间继续收发，归档从参与者恢复后开始，期间消息无法补录 |
 | 后通道登出对端不可达 | 本地会话已撤销，投递失败写入日志 | 对端必须以内省结果为准，不能仅依赖后通道通知 |
@@ -110,7 +110,7 @@ ATRIUM_SECRETS_COMMAND='aws secretsmanager get-secret-value --secret-id atrium/p
 
 ## 认证防护
 
-- 登录、自助注册、找回密码、令牌、内省与撤销接口按来源地址、账号或客户端施加固定窗口速率限制，计数保存在 PostgreSQL 的 `request_rate_limit` 表中，窗口由 `ATRIUM_RATE_LIMIT_WINDOW` 配置，各接口上限见 `.env.example` 的 `ATRIUM_RATE_LIMIT_*`。超限返回 429 与 `Retry-After`；限流存储不可达时请求直接返回 503，不会放行。健康检查与内嵌静态资源不参与限流。
+- 登录、自助注册、找回密码、令牌、内省与撤销接口按来源地址、账号或客户端施加固定窗口速率限制，计数保存在数据库的 `request_rate_limit` 表中，窗口由 `ATRIUM_RATE_LIMIT_WINDOW` 配置，各接口上限见 `.env.example` 的 `ATRIUM_RATE_LIMIT_*`。超限返回 429 与 `Retry-After`；限流存储不可达时请求直接返回 503，不会放行。健康检查与内嵌静态资源不参与限流。
 - 设置 `ATRIUM_PASSWORD_MAX_AGE` 后，超过该期限的本地口令在登录时先完成口令校验，随后被拒绝并提示通过找回密码重置；通行密钥与第三方登录不受口令年龄限制。`ATRIUM_PASSWORD_MAX_AGE=0` 关闭过期检查。
 - 同一平台身份的关联账号共用一个凭据主账号（`platform_identity.credential_user_id`）：口令、密码历史、TOTP、WebAuthn、恢复码与锁定状态都以主账号为准，但会话、角色、权限与账号状态仍属于本次登录的目标租户账号。主账号选择优先有可用本地口令的 active 关联账号；只有全部关联账号都没有口令时才回退到无口令账号，此时口令登录会失败，直到管理员设置口令。自助修改密码或重置密码会撤销该身份下所有关联账号的旧会话与刷新令牌；停用/归档主账号会自动迁移到最早的、有口令的 active 关联账号（其次才是无口令账号）。
 - 管理员为任一关联账号设置新口令使用 `POST /admin/v1/users/{userID}/password`，请求体为 `{"password":"..."}`，需要 `identity.user.modify`（服务凭据可操作任意租户）。服务端只更新该身份的凭据主账号，撤销所有关联账号的会话与刷新令牌，并在审计 `identity.password.admin_reset` 中同时记录目标账号与 `credential_user_id`；不会写入目标租户账号自己的哈希。
@@ -122,7 +122,7 @@ ATRIUM_SECRETS_COMMAND='aws secretsmanager get-secret-value --secret-id atrium/p
 ## 数据保留
 
 - 审计日志保留期由 `ATRIUM_AUDIT_RETENTION` 配置，默认 365 天，设为 `0` 表示永久保留。守护任务每 5 分钟删除超过保留期的记录，并在 `audit_prune_anchor` 中保存最后一条被删除记录的序号与哈希；剩余审计链从该锚点继续校验。
-- 审计表对 `UPDATE` 与普通 `DELETE` 仍由触发器拒绝。保留期清理在同一事务内设置 `atrium.audit_prune=on`，仅允许按时间前缀删除；该会话标记不应授予日常业务连接。
+- 审计表对 `UPDATE` 与普通 `DELETE` 仍由触发器拒绝。保留期清理仅允许按时间前缀删除：PostgreSQL 在同一事务内设置事务级 `atrium.audit_prune=on`，libSQL 在同一事务内写入 `audit_prune_permit` 许可行；两者都在事务提交后清除，普通业务连接不能使用这些标记绕过触发器。
 - 合规要求覆盖完整历史时，必须在清理前导出审计记录；被删除前缀无法再从数据库恢复。
 - 归档账号在 `ATRIUM_ARCHIVE_PURGE_AFTER`（默认 90 天）后被匿名化：用户名与邮箱替换为不可反查值，口令置为不可验证明文，其他个人资料清空。审计日志中指向该账号的记录保持可读。
 - `archive_message` 与 `archive_attachment` 共用 `ATRIUM_ARCHIVE_MESSAGE_RETENTION` 保留期，默认 `0` 表示永久保留。守护任务每 5 分钟按 `sent_at` 和 `id` 分批删除超过保留期的消息与附件字节（每批 500 条），并分别记录删除总数与截止时间；该任务只删除归档消息与附件，不删除审计日志。归档内容被删除后无法从数据库恢复，需要更长历史时必须在删除前导出。
@@ -142,7 +142,7 @@ ATRIUM_SECRETS_COMMAND='aws secretsmanager get-secret-value --secret-id atrium/p
 ## 分布式部署
 
 - 所有应用节点使用同一份 `secrets/oidc-keys`、同一个 `ATRIUM_FIELD_KEY` 与 `ATRIUM_ADMIN_TOKEN_SHA256`；密钥不一致会导致验签失败与多因素材料不可解密。
-- 数据库是共享状态的核心：连接池上限按节点数量分摊，数据库使用受管主备或自建主备承担故障切换。
+- 数据库是共享状态的核心：PostgreSQL 使用受管主备或自建主备承担故障切换；多节点也可共享远程 Turso/libSQL，由数据库端协调写事务与租约；本地 libSQL 文件仅支持单节点。连接池上限按节点数量分摊，节点时钟保持一致。
 - 前置负载均衡器时，把其网段写入 `ATRIUM_TRUSTED_PROXIES`，否则来源地址与地理信息头不可信。
 - 同步服务保持一个活动实例；并行实例依靠事件幂等键收敛，但会放大矩阵侧调用。
 - 节点全部启用 NTP 并监控偏移；审计链校验与令牌时间判断都依赖一致的时钟。
@@ -154,7 +154,7 @@ ATRIUM_SECRETS_COMMAND='aws secretsmanager get-secret-value --secret-id atrium/p
 
 访问令牌由运维为该账号单独签发，只授予加入加密房间与读取自身同步流所需权限。归档实例以普通成员身份工作，设备被移除后需要重新登录并重新接收房间密钥。
 
-检索接口要求 `Authorization: Bearer <ATRIUM_ARCHIVER_API_TOKEN>`，每次检索先向账号服务器写入 `archive.search` 审计记录，写入失败时返回 502 且不返回内容。检索优先使用 `archive_message.search_vector` 的 GIN 全文索引与 `websearch_to_tsquery('simple', ...)`，同时保留 `body ILIKE` 子串回退以覆盖中文等不被 simple 分词器拆分的文本；空查询不添加过滤条件，结果仍按 `limit` 限制在 1 到 500 条。跨大时间范围的关键词检索应配合 `from`、`to` 与 `room_id` 收窄。
+检索接口要求 `Authorization: Bearer <ATRIUM_ARCHIVER_API_TOKEN>`，每次检索先向账号服务器写入 `archive.search` 审计记录，写入失败时返回 502 且不返回内容。检索优先使用 `archive_message.search_vector` 的全文索引：PostgreSQL 使用 GIN 索引与 `websearch_to_tsquery('simple', ...)`，同时保留 `body ILIKE` 子串回退以覆盖中文等不被 simple 分词器拆分的文本；libSQL 的 `search_vector` 为小写正文生成列与普通索引，检索使用大小写无关的标记匹配与正文子串匹配。空查询不添加过滤条件，结果仍按 `limit` 限制在 1 到 500 条。跨大时间范围的关键词检索应配合 `from`、`to` 与 `room_id` 收窄。
 
 图片、音频、视频与文件消息在归档正文之外下载并用同一设备密钥解密，字节写入 `archive_attachment`；下载失败、超过 100 MiB、5 分钟未完成或解密失败时写入 `status=failed` 与错误原因，不保存外部 URL 作为替代。读取接口 `GET /archive/attachment/{event_id}` 同样要求 Bearer 令牌，按归档租户隔离，并在返回字节前写入 `archive.attachment.read` 审计；失败记录返回 409，不返回内容。附件与正文共享保留期截止时间和法律保留判定；处于法律保留的租户在解除前不会删除消息或附件。
 
@@ -199,7 +199,7 @@ curl -H "Authorization: Bearer $ATRIUM_METRICS_TOKEN" https://id.example.com/met
 - `DELETE /admin/v1/sync/dead-letters/{id}` 只清除记录，不回退游标；用于确认事件已经成功或决定永久忽略。
 - 重放与清除都需要服务凭据或 `sync.dead_letter.manage` 权限，租户管理员只能操作本租户。
 
-`syncsd` 的每次 `Drain` 与重放/清除共用 PostgreSQL advisory lock。`syncsd` 获取不到锁时跳过本轮并按轮询间隔重试；管理请求会等待当前批次结束，若请求超时则返回 `409 sync_busy`。该锁把原有的“单一活动实例”约束落实为跨进程互斥，但多实例同时消费仍会放大 Matrix 调用，生产环境应只运行一个活动 `syncsd`。
+`syncsd` 的每次 `Drain` 与重放/清除共用数据库运行锁：PostgreSQL 使用咨询锁，libSQL 使用 `runtime_lock` 中的租约行。`syncsd` 获取不到锁时跳过本轮并按轮询间隔重试；管理请求会等待当前批次结束，若请求超时则返回 `409 sync_busy`。该锁把原有的“单一活动实例”约束落实为跨进程互斥，但多实例同时消费仍会放大 Matrix 调用，生产环境应只运行一个活动 `syncsd`。
 
 规则见 `deploy/prometheus/alerts.yaml`。告警通道同时覆盖认证侧的安全信号（暴力破解、凭证填充、多因素失败、异地登录），由账号服务器投递：
 
@@ -210,15 +210,29 @@ curl -H "Authorization: Bearer $ATRIUM_METRICS_TOKEN" https://id.example.com/met
 
 ## 数据库连接
 
-`ATRIUM_DATABASE_URL` 支持 libpq 参数。连接池规模由 `pool_max_conns` 控制，默认跟随 CPU 数量，生产环境按实例数与数据库上限显式设定。
+`ATRIUM_DATABASE_URL` 的协议决定后端，归档参与者使用等价的 `ATRIUM_ARCHIVER_DATABASE_URL` 与 `ATRIUM_ARCHIVER_DATABASE_AUTH_TOKEN`：
 
-经过 PgBouncer 事务池连接时，必须追加 `default_query_exec_mode=simple_protocol`（或为连接设置 `statement_cache_capacity=0`），否则预处理语句名在共用后端时冲突，表现为 `prepared statement ... already exists`。
+- `postgres://`、`postgresql://`：PostgreSQL，支持 libpq 参数。连接池规模由 `pool_max_conns` 控制，默认跟随 CPU 数量，生产环境按实例数与数据库上限显式设定。
+- `libsql://<主机>`：远程 Turso/libSQL，必须设置 `ATRIUM_DATABASE_AUTH_TOKEN`；地址不能携带查询参数。令牌也可由秘密提供者按逻辑键 `database_auth_token` 提供。多节点部署应保持节点时钟同步，消费锁租约为 30 秒、续期间隔为 10 秒。
+- `file:<路径>` 或本地绝对/相对路径：本地 libSQL/SQLite 文件，自动启用外键、WAL 与 5 秒忙等待。Docker 部署中文件必须位于持久化命名卷 `atrium-data` 的 `/var/lib/atrium` 目录下（例如 `file:/var/lib/atrium/atrium.db`）；`permissions` 服务在启动前把该卷递归归属为 `65532:65532`。原生部署应使用服务账号可读写的绝对路径。
+
+本地 libSQL 为单写者模型，事务以 `BEGIN IMMEDIATE` 开始并持有写锁，长事务会阻塞其他写入；应用层应保持事务短小。本地文件部署只支持单节点，且不能让多个指向不同路径的进程同时迁移同一份文件；多节点共享状态应选择 PostgreSQL 或远程 Turso/libSQL。
+
+经过 PgBouncer 事务池连接 PostgreSQL 时，必须追加 `default_query_exec_mode=simple_protocol`（或为连接设置 `statement_cache_capacity=0`），否则预处理语句名在共用后端时冲突，表现为 `prepared statement ... already exists`。
+
+迁移按后端自动选择：PostgreSQL 使用 `migrations/` 并在咨询锁下逐条应用；libSQL 使用 `migrations/libsql/` 并在 `BEGIN IMMEDIATE` 写锁内整批应用。部署脚本无需指定方言，但升级前必须确认目标后端具备对应的备份能力。两种后端的完整语义差异见 [`database.md`](database.md)。
 
 ## 备份与恢复
 
 单机部署的备份脚本 `deploy/backup.sh` 同时导出数据库、密钥目录与归档参与者状态。三者必须来自同一时间点：缺少字段密钥则多因素认证材料不可解密，缺少归档状态则已接收的会话密钥丢失。
 
-恢复顺序为停止服务、还原密钥与归档目录、恢复数据库、启动服务。恢复后执行审计链校验：`GET /admin/v1/audit/verify` 按窗口复核哈希链。备份归档必须加密存放，因为其中含签名私钥与字段密钥。
+数据库产物按 `ATRIUM_DATABASE_URL` 协议区分：
+
+- PostgreSQL：继续使用 `pg_dump`，产物为 `database.sql.gz`，恢复时删除并重建 `public` 模式后由 `psql` 导入。
+- 本地 libSQL：Docker 部署在停止 `identityd`、`syncsd` 与 `archiver` 后打包数据库文件及其 `-wal`/`-shm`，产物为 `database.db.tar.gz`，备份结束后按原状态重启服务；原生 Linux 部署优先使用 `sqlite3 .backup` 生成一致的 `database.db.gz`，缺少 `sqlite3` 时停止服务后生成 `database.db.tar.gz`；Windows 部署优先使用 `sqlite3`（`database.db.gz`），否则停止服务后打包 `database.db.tar.gz`。恢复脚本按同样后端与产物名恢复，并清除旧的 WAL/SHM 文件、恢复属主与权限。
+- 远程 `libsql://`（Turso）：数据库备份、恢复与时间点恢复由 Turso 统一管理，本地脚本不提供回退或伪造导出。脚本会输出中文说明并以非零状态退出；请使用 Turso 控制台、计划备份或 `turso db dump` 处理数据库，再单独备份 `deploy/secrets`（或原生配置目录）与归档状态。
+
+恢复顺序为停止服务、还原密钥与归档目录、恢复数据库、启动服务。恢复后执行审计链校验：`GET /admin/v1/audit/verify` 按窗口复核哈希链。备份归档必须加密存放，因为其中含签名私钥与字段密钥。本地 libSQL 的 `database.db.tar.gz`/`database.db.gz` 含完整数据库内容，同样按敏感文件保管。
 
 脚本：
 
@@ -254,9 +268,9 @@ cd deploy
 
 `apply` 在任何步骤失败都会保留快照路径。`rollback` 只恢复升级前的数据，不会把新二进制重新指向恢复前的数据库；恢复后必须部署快照 `revision.txt` 对应的二进制或镜像，再启动服务并执行 `./upgrade.sh status --require-current`。否则新二进制启动时的自动迁移会再次把数据库推进到新版本。
 
-`upgrade.sh` 假定数据库由 `compose.postgres.yaml` 提供。使用外部托管 PostgreSQL 时，用云厂商的快照、时间点恢复或 `pg_dump` 完成同样的“先验证、再恢复”流程，并把迁移状态与快照时间一起记录；恢复后同样先部署与快照匹配的二进制。`deploy/distributed.md` 的多节点部署不会自动执行本脚本。
+`upgrade.sh` 根据 `ATRIUM_DATABASE_URL` 决定是否启动 `compose.postgres.yaml` 的 `postgres` 服务与服务等待。PostgreSQL 内置部署由脚本直接快照；外部托管 PostgreSQL 与远程 Turso 不由脚本创建数据库服务：外部 PostgreSQL 的数据库快照应由云厂商或 `pg_dump` 完成，远程 Turso 由 Turso 托管备份，`upgrade.sh snapshot`/`apply` 会明确拒绝并停止，需要先在 Turso 侧完成快照与恢复准备。本地 libSQL 部署的快照包含数据库文件与 WAL/SHM（Docker）或 sqlite3 在线备份（原生），完成同样的“先验证、再恢复”流程，并把迁移状态与快照时间一起记录；恢复后同样先部署与快照匹配的二进制。`deploy/distributed.md` 的多节点部署不会自动执行本脚本。
 
-原生部署对等流程：`backup-native.sh` → 停止服务 → 部署与快照匹配的二进制 → `restore-native.sh <目录> --yes` → 启动 → `identityd migrate status --require-current`。Windows 使用 `backup-native.ps1`/`restore-native.ps1 -Backup <目录>`。备份脚本现在会校验 gzip/tar 并生成 `SHA256SUMS`，恢复脚本在删除 schema 前再次校验。
+原生部署对等流程：`backup-native.sh` → 停止服务 → 部署与快照匹配的二进制 → `restore-native.sh <目录> --yes` → 启动 → `identityd migrate status --require-current`。Windows 使用 `backup-native.ps1`/`restore-native.ps1 -Backup <目录>`。Linux 备份脚本会校验 gzip/tar 并生成 `SHA256SUMS`，恢复脚本在删除 schema 或覆盖本地数据库文件前再次校验；Windows 脚本校验归档可读性与数据库产物非空，恢复前同样完成校验。
 
 能回滚与不能回滚的边界：
 

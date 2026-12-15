@@ -92,6 +92,94 @@ ensure_env_value() {
   export "$key=$value"
 }
 
+database_backend() {
+  local url="$1" prefix
+  case "$url" in
+    postgres://*|postgresql://*) printf 'postgres' ;;
+    libsql://*) printf 'libsql-remote' ;;
+    file://*|file:*) printf 'libsql-local' ;;
+    *://*) return 1 ;;
+    [A-Za-z]:[\\/]*) printf 'libsql-local' ;;
+    *:*)
+      prefix="${url%%:*}"
+      case "$prefix" in
+        [A-Za-z]) printf 'libsql-local' ;;
+        *) return 1 ;;
+      esac
+      ;;
+    *) printf 'libsql-local' ;;
+  esac
+}
+
+local_libsql_path() {
+  local url="$1"
+  case "$url" in
+    file://*) printf '%s' "${url#file://}" ;;
+    file:*) printf '%s' "${url#file:}" ;;
+    *) printf '%s' "$url" ;;
+  esac
+}
+
+DB_URL="${ATRIUM_DATABASE_URL:-}"
+[ -n "$DB_URL" ] || { echo "错误：atrium.env 缺少 ATRIUM_DATABASE_URL" >&2; exit 1; }
+DB_BACKEND="$(database_backend "$DB_URL")" || {
+  echo "错误：不支持的数据库地址协议：$DB_URL" >&2
+  echo "仅支持 postgres://、postgresql://、libsql://、file: 或本地文件路径。" >&2
+  exit 1
+}
+case "$DB_BACKEND" in
+  libsql-remote)
+    REMOTE_HOST="${DB_URL#libsql://}"
+    REMOTE_HOST="${REMOTE_HOST%%/*}"
+    if [ -z "$REMOTE_HOST" ] || [ "$REMOTE_HOST" = "$DB_URL" ]; then
+      echo "错误：libsql:// 地址必须包含主机名：$DB_URL" >&2
+      exit 1
+    fi
+    case "$DB_URL" in
+      *\?*)
+        echo "错误：libsql:// 地址不能携带查询参数，访问令牌请通过 ATRIUM_DATABASE_AUTH_TOKEN 提供：$DB_URL" >&2
+        exit 1
+        ;;
+    esac
+    [ -n "${ATRIUM_DATABASE_AUTH_TOKEN:-}" ] || {
+      echo "错误：远程 libsql:// 连接必须设置 ATRIUM_DATABASE_AUTH_TOKEN" >&2
+      exit 1
+    }
+    ;;
+  libsql-local)
+    LOCAL_PATH="$(local_libsql_path "$DB_URL")"
+    case "$LOCAL_PATH" in
+      /var/lib/atrium/*) ;;
+      *)
+        echo "错误：Docker 部署的本地 libSQL 文件必须位于持久化卷 /var/lib/atrium 内（例如 file:/var/lib/atrium/atrium.db）：$DB_URL" >&2
+        exit 1
+        ;;
+    esac
+    case "$LOCAL_PATH" in
+      *'/../'*|*'/./'*|*/..|*/.)
+        echo "错误：本地 libSQL 文件路径不能包含 . 或 .. 段：$DB_URL" >&2
+        exit 1
+        ;;
+    esac
+    ;;
+esac
+
+# syncsd 与 archiver 通过同一个 atrium.env 读取数据库配置；归档连接必须与主连接一致。
+if [ -z "${ATRIUM_ARCHIVER_DATABASE_URL:-}" ]; then
+  ensure_env_value ATRIUM_ARCHIVER_DATABASE_URL "$DB_URL" "$ENV_FILE"
+elif [ "$ATRIUM_ARCHIVER_DATABASE_URL" != "$DB_URL" ]; then
+  echo "错误：ATRIUM_ARCHIVER_DATABASE_URL 必须与 ATRIUM_DATABASE_URL 一致：$ATRIUM_ARCHIVER_DATABASE_URL" >&2
+  exit 1
+fi
+if [ "$DB_BACKEND" = "libsql-remote" ]; then
+  if [ -z "${ATRIUM_ARCHIVER_DATABASE_AUTH_TOKEN:-}" ]; then
+    ensure_env_value ATRIUM_ARCHIVER_DATABASE_AUTH_TOKEN "$ATRIUM_DATABASE_AUTH_TOKEN" "$ENV_FILE"
+  elif [ "$ATRIUM_ARCHIVER_DATABASE_AUTH_TOKEN" != "$ATRIUM_DATABASE_AUTH_TOKEN" ]; then
+    echo "错误：ATRIUM_ARCHIVER_DATABASE_AUTH_TOKEN 必须与 ATRIUM_DATABASE_AUTH_TOKEN 一致" >&2
+    exit 1
+  fi
+fi
+
 if [ -z "${ATRIUM_MATRIX_MANAGER_TOKEN:-}" ]; then
   command -v openssl >/dev/null 2>&1 || {
     echo "错误：缺少 openssl，无法生成 ATRIUM_MATRIX_MANAGER_TOKEN" >&2
@@ -109,7 +197,11 @@ if command -v chown >/dev/null 2>&1; then
   chown 65532:65532 "$ENV_FILE" 2>/dev/null || true
 fi
 
-COMPOSE=(docker compose --env-file "$ENV_FILE" -f "$DIR/compose.yaml" -f "$DIR/compose.postgres.yaml" -f "$DIR/compose.env.yaml")
+COMPOSE=(docker compose --env-file "$ENV_FILE" -f "$DIR/compose.yaml")
+if [ "$DB_BACKEND" = "postgres" ]; then
+  COMPOSE+=(-f "$DIR/compose.postgres.yaml")
+fi
+COMPOSE+=(-f "$DIR/compose.env.yaml")
 
 PROFILES=()
 case "$MODE" in
@@ -204,7 +296,11 @@ fi
 
 if [ "${ATRIUM_DRY_RUN:-0}" = "1" ]; then
   echo "将执行："
-  echo "  ${COMPOSE[*]} up -d --wait postgres"
+  if [ "$DB_BACKEND" = "postgres" ]; then
+    echo "  ${COMPOSE[*]} up -d --wait postgres"
+  else
+    echo "  已配置 libSQL（${DB_BACKEND}），跳过内置 PostgreSQL 服务"
+  fi
   echo "  ${COMPOSE[*]} run --rm ${BOOTSTRAP[*]} identityd /usr/local/bin/identityd bootstrap"
   echo "  ${COMPOSE[*]} ${PROFILES[*]} up -d"
   if [ "$MODE" != "core" ] && [ -f "$DIR/matrix/control.sh" ]; then
@@ -215,8 +311,12 @@ if [ "${ATRIUM_DRY_RUN:-0}" = "1" ]; then
   exit 0
 fi
 
-echo "启动数据库…"
-"${COMPOSE[@]}" up -d --wait postgres
+if [ "$DB_BACKEND" = "postgres" ]; then
+  echo "启动数据库…"
+  "${COMPOSE[@]}" up -d --wait postgres
+else
+  echo "使用已配置的 libSQL 数据库（${DB_BACKEND}），跳过内置 PostgreSQL…"
+fi
 
 echo "初始化租户与管理员…"
 if [ -f "$DIR/bootstrap.json" ]; then

@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/atrium-platform/atrium/internal/platform/database"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 )
 
 // ClientRegistrationToken is a tenant-scoped bearer credential that allows RFC 7591
@@ -39,7 +39,7 @@ type ClientRoleBinding struct {
 
 const registrationTokenColumns = `id, tenant_id, label, created_by, created_at, revoked_at`
 
-func scanRegistrationToken(row pgx.Row) (*ClientRegistrationToken, error) {
+func scanRegistrationToken(row database.Row) (*ClientRegistrationToken, error) {
 	var t ClientRegistrationToken
 	if err := row.Scan(&t.ID, &t.TenantID, &t.Label, &t.CreatedBy, &t.CreatedAt, &t.RevokedAt); err != nil {
 		return nil, notFound(err)
@@ -102,7 +102,7 @@ func (s *Store) RevokeClientRegistrationToken(ctx context.Context, tenantID, tok
 
 const clientRoleColumns = `id, client_id, key, name, description, created_at`
 
-func scanClientRole(row pgx.Row) (*ClientRole, error) {
+func scanClientRole(row database.Row) (*ClientRole, error) {
 	var r ClientRole
 	if err := row.Scan(&r.ID, &r.ClientID, &r.Key, &r.Name, &r.Description, &r.CreatedAt); err != nil {
 		return nil, notFound(err)
@@ -167,6 +167,7 @@ func (s *Store) CreateClientRoleBinding(ctx context.Context, tenantID uuid.UUID,
 		 )
 		 INSERT INTO client_role_binding (user_id, client_role_id, created_at)
 		 SELECT $2, id, $4 FROM target
+		 WHERE TRUE
 		 ON CONFLICT (user_id, client_role_id) DO UPDATE SET created_at = client_role_binding.created_at`,
 		tenantID, userID, clientID, at, roleID)
 	if err != nil {
@@ -181,10 +182,9 @@ func (s *Store) CreateClientRoleBinding(ctx context.Context, tenantID uuid.UUID,
 // DeleteClientRoleBinding removes one account's application role in a client.
 func (s *Store) DeleteClientRoleBinding(ctx context.Context, clientID string, userID, roleID uuid.UUID) error {
 	_, err := s.q().Exec(ctx,
-		`DELETE FROM client_role_binding b
-		  USING client_role cr
-		  WHERE b.client_role_id = $3 AND b.user_id = $2
-		    AND cr.id = b.client_role_id AND cr.client_id = $1`,
+		`DELETE FROM client_role_binding
+		  WHERE client_role_id = $3 AND user_id = $2
+		    AND client_role_id IN (SELECT id FROM client_role WHERE client_id = $1)`,
 		clientID, userID, roleID)
 	if err != nil {
 		return fmt.Errorf("store: unbind client role: %w", err)

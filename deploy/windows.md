@@ -49,7 +49,7 @@ Windows 使用原生服务；首次启动由账号服务器本身提供安装向
 http://127.0.0.1:8090/
 ```
 
-向导填写站点域名、PostgreSQL 连接（简单模式自动创建数据库，高级模式使用完整连接串）、证书（自签名、PEM 或 PFX）、管理员与 Matrix 参数。完成后同一进程转入账号服务器，安装端口关闭，显示控制台地址与一次性凭据。域名使用 localhost 时控制台地址为 `https://localhost:8443/console/`。
+向导填写站点域名、数据库连接（PostgreSQL 简单模式自动创建数据库、高级模式使用完整连接串；也可填写 `libsql://` 远程地址与访问令牌，或本地 `file:`/绝对路径文件）、证书（自签名、PEM 或 PFX）、管理员与 Matrix 参数。完成后同一进程转入账号服务器，安装端口关闭，显示控制台地址与一次性凭据。域名使用 localhost 时控制台地址为 `https://localhost:8443/console/`。
 
 ## 安装后调整
 
@@ -64,7 +64,11 @@ http://127.0.0.1:8090/
 
 数据库连接、监听端口、数据目录与部署方式不支持在线修改，需要重新执行首次安装或修改环境文件后重启。
 
-## PostgreSQL 连接
+## 数据库连接
+
+`atrium.env` 中的 `ATRIUM_DATABASE_URL` 决定数据库后端；归档参与者使用等价的 `ATRIUM_ARCHIVER_DATABASE_URL` 与 `ATRIUM_ARCHIVER_DATABASE_AUTH_TOKEN`。
+
+### PostgreSQL
 
 默认使用简单模式，只需要填写：
 
@@ -91,6 +95,27 @@ lc_messages = 'C'
 
 重启 PostgreSQL 服务后错误文本使用 ASCII，客户端可以正常显示。
 
+### 远程 Turso/libSQL
+
+在安装向导或 `atrium.env` 中填写：
+
+```text
+ATRIUM_DATABASE_URL=libsql://atrium-example.turso.io
+ATRIUM_DATABASE_AUTH_TOKEN=<访问令牌>
+```
+
+远程地址必须同时提供访问令牌且不能携带查询参数。安装程序只检查连通性与版本，不会尝试创建数据库；归档启用时，`ATRIUM_ARCHIVER_DATABASE_URL` 与 `ATRIUM_ARCHIVER_DATABASE_AUTH_TOKEN` 写入相同值。
+
+### 本地 libSQL 文件
+
+使用 `file:` 地址或绝对文件路径，例如：
+
+```text
+ATRIUM_DATABASE_URL=file:C:/ProgramData/Atrium/atrium.db
+```
+
+服务账号需要对数据库文件及父目录具有读写权限；安装程序会创建缺失的父目录与文件。本地 libSQL 为单写者模型，事务开始即获取写锁，长事务会阻塞其他写入，适合单节点小规模部署；多节点共享状态应选择 PostgreSQL 或远程 Turso/libSQL。
+
 ## 服务与配置
 
 ```powershell
@@ -103,7 +128,7 @@ sc.exe start atrium-identityd
 - 日志：数据目录下的 `logs\identityd.log`、`syncsd.log`。
 - 升级：替换可执行文件并重启服务。
 - 重新安装：停止服务，删除 `atrium.env`，重启服务进入安装向导。
-- 备份：`backup-native.ps1 -DataDir <数据目录>`；恢复：`restore-native.ps1 -Backup <目录> -DataDir <数据目录>`。
+- 备份：`backup-native.ps1 -DataDir <数据目录>`；恢复：`restore-native.ps1 -Backup <目录> -DataDir <数据目录>`。PostgreSQL 产物为 `database.sql`；本地 libSQL 在存在 `sqlite3` 时使用 `.backup` 生成 `database.db.gz`，否则停止服务后生成 `database.db.tar.gz`；远程 `libsql://` 由 Turso 托管备份与恢复，脚本会明确拒绝。
 - 卸载：`uninstall-service.ps1 -DataDir <数据目录>`，默认保留数据；`-Purge` 一并删除。
 - 日志超过 20 MiB 自动轮转为 `.log.1`；安装配置页提供配置回滚。
 

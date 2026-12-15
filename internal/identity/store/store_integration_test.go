@@ -6,33 +6,30 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"os"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 
 	"github.com/atrium-platform/atrium/internal/domain/events"
 	"github.com/atrium-platform/atrium/internal/identity/policy"
 	"github.com/atrium-platform/atrium/internal/identity/store"
 	"github.com/atrium-platform/atrium/internal/platform/audit"
+	"github.com/atrium-platform/atrium/internal/platform/database"
+	"github.com/atrium-platform/atrium/internal/platform/database/dbtest"
 	"github.com/atrium-platform/atrium/migrations"
 )
 
 func openStore(t *testing.T) *store.Store {
 	t.Helper()
-	dsn := os.Getenv("ATRIUM_TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("ATRIUM_TEST_DATABASE_URL is not set")
-	}
 	ctx := context.Background()
-	st, err := store.Open(ctx, dsn, testLogger())
+	cfg := dbtest.Config(t)
+	st, err := store.Open(ctx, cfg, testLogger())
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
 	t.Cleanup(st.Close)
-	if err := st.Migrate(ctx, migrations.FS); err != nil {
+	if err := st.Migrate(ctx, migrations.For(st.Dialect())); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
 	return st
@@ -662,20 +659,20 @@ func TestArchivePurgeHonoursLegalHold(t *testing.T) {
 	if err := st.CreateTenant(ctx, free); err != nil {
 		t.Fatalf("create free tenant: %v", err)
 	}
-	conn, err := pgx.Connect(ctx, os.Getenv("ATRIUM_TEST_DATABASE_URL"))
+	fixture, err := database.Open(ctx, dbtest.Config(t))
 	if err != nil {
 		t.Fatalf("connect fixture: %v", err)
 	}
-	defer conn.Close(ctx)
+	defer fixture.Close()
 	old := now.Add(-48 * time.Hour)
 	for _, id := range []uuid.UUID{tenant.ID, free.ID} {
-		if _, err := conn.Exec(ctx,
+		if _, err := fixture.Exec(ctx,
 			`INSERT INTO archive_message (tenant_id, room_id, event_id, sender, sent_at, body, message_type, received_at)
 			 VALUES ($1, '!room:test', $2, '@alice:test', $3, '旧消息', 'text', $4)`,
 			id, "$hold-"+id.String(), old, now); err != nil {
 			t.Fatalf("insert archive message: %v", err)
 		}
-		if _, err := conn.Exec(ctx,
+		if _, err := fixture.Exec(ctx,
 			`INSERT INTO archive_attachment
 			     (tenant_id, room_id, event_id, sender, sent_at, message_type, filename, content_type,
 			      size_bytes, status, content, received_at)
@@ -707,7 +704,7 @@ func TestArchivePurgeHonoursLegalHold(t *testing.T) {
 	for id, want := range map[uuid.UUID]int{tenant.ID: 1, free.ID: 0} {
 		for table, target := range map[string]string{"archive_message": "messages", "archive_attachment": "attachments"} {
 			var count int
-			if err := conn.QueryRow(ctx, `SELECT count(*) FROM `+table+` WHERE tenant_id = $1`, id).Scan(&count); err != nil {
+			if err := fixture.QueryRow(ctx, `SELECT count(*) FROM `+table+` WHERE tenant_id = $1`, id).Scan(&count); err != nil {
 				t.Fatalf("count %s: %v", target, err)
 			}
 			if count != want {

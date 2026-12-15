@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/atrium-platform/atrium/internal/platform/database"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 )
 
 // ErrRefreshReuse reports a refresh token presented after it was rotated.
@@ -81,7 +81,7 @@ const clientColumns = `id, tenant_id, client_id, name, secret_hash, is_public, r
 	post_logout_redirect_uris, grant_types, scopes, require_pkce, backchannel_logout_uri,
 	backchannel_logout_session_required, created_at`
 
-func scanClient(row pgx.Row) (*Client, error) {
+func scanClient(row database.Row) (*Client, error) {
 	var c Client
 	err := row.Scan(&c.ID, &c.TenantID, &c.ClientID, &c.Name, &c.SecretHash, &c.IsPublic, &c.RedirectURIs,
 		&c.PostLogoutRedirectURIs, &c.GrantTypes, &c.Scopes, &c.RequirePKCE, &c.BackchannelLogoutURI,
@@ -212,7 +212,7 @@ const authRequestColumns = `id, tenant_id, client_id, redirect_uri, scopes, stat
 	code_challenge_method, prompt, max_age_seconds, created_at, expires_at, user_id, session_id, auth_time,
 	amr, acr, pending_totp_secret, code_hash, code_issued_at, consumed_at`
 
-func scanAuthRequest(row pgx.Row) (*AuthRequest, error) {
+func scanAuthRequest(row database.Row) (*AuthRequest, error) {
 	var a AuthRequest
 	err := row.Scan(&a.ID, &a.TenantID, &a.ClientID, &a.RedirectURI, &a.Scopes, &a.State, &a.Nonce, &a.CodeChallenge,
 		&a.CodeChallengeMethod, &a.Prompt, &a.MaxAgeSeconds, &a.CreatedAt, &a.ExpiresAt, &a.UserID, &a.SessionID,
@@ -306,7 +306,7 @@ func (s *Store) DeleteExpiredAuthRequests(ctx context.Context, before time.Time)
 const refreshColumns = `token_hash, id, family_id, client_id, tenant_id, user_id, session_id, scopes, amr,
 	auth_time, created_at, expires_at, rotated_at, replaced_by, revoked_at, revoked_reason`
 
-func scanRefresh(row pgx.Row) (*RefreshToken, error) {
+func scanRefresh(row database.Row) (*RefreshToken, error) {
 	var t RefreshToken
 	err := row.Scan(&t.TokenHash, &t.ID, &t.FamilyID, &t.ClientID, &t.TenantID, &t.UserID, &t.SessionID, &t.Scopes,
 		&t.AMR, &t.AuthTime, &t.CreatedAt, &t.ExpiresAt, &t.RotatedAt, &t.ReplacedBy, &t.RevokedAt, &t.RevokedReason)

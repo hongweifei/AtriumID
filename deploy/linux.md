@@ -9,7 +9,7 @@ Linux 使用 systemd 原生服务；首次启动由账号服务器本身提供�
 | `identityd` | `atrium-identityd.service` | 账号服务器、OIDC、管理控制台、自助服务；首次启动提供安装向导 |
 | `syncsd` | `atrium-syncsd.service` + `.path` | 选择接入 Matrix 后自动启动，监听 `127.0.0.1:8081` |
 | `archiver` | `atrium-archiver.service` + `.path` | 选择归档后自动启动，监听 `127.0.0.1:8082` |
-| PostgreSQL | 本机或外部 | 12 及以上 |
+| 数据库 | 本机 PostgreSQL、远程 Turso/libSQL 或本地 libSQL 文件 | PostgreSQL 12 及以上（默认） |
 
 ## 构建
 
@@ -48,7 +48,7 @@ http://127.0.0.1:8090/
 向导依次完成：
 
 1. 环境检查：配置目录、数据目录、端口与安装状态。
-2. 安装选项：站点域名、PostgreSQL 连接（简单模式自动创建数据库，高级模式使用完整连接串）、证书（自签名或 PEM）、管理员、Matrix 与归档参数。
+2. 安装选项：站点域名、数据库连接（PostgreSQL 简单模式自动创建数据库、高级模式使用完整连接串；也可填写 `libsql://` 远程地址与访问令牌，或 `file:/var/lib/atrium/atrium.db` 本地路径）、证书（自签名或 PEM）、管理员、Matrix 与归档参数。
 3. 执行：生成字段密钥、管理令牌、RSA 签名密钥与证书，执行数据库迁移与租户初始化。
 4. 完成：同一进程转入账号服务器，关闭安装端口，提供控制台地址与一次性凭据。
 
@@ -61,6 +61,16 @@ ssh -L 8090:127.0.0.1:8090 root@server
 ```
 
 安装完成后控制台使用 `https://<域名>/console/`；站点域名为 `localhost` 时使用 `https://localhost:8443/console/`。
+
+## 数据库选择
+
+`/etc/atrium/atrium.env` 中的 `ATRIUM_DATABASE_URL` 决定后端，归档参与者使用等价的 `ATRIUM_ARCHIVER_DATABASE_URL` 与 `ATRIUM_ARCHIVER_DATABASE_AUTH_TOKEN`：
+
+- PostgreSQL（默认）：`postgres://…` 或 `postgresql://…`。安装程序在目标库不存在时自动创建数据库；本地或外部 PostgreSQL 均可。
+- 远程 Turso/libSQL：`libsql://<主机>`，必须同时设置 `ATRIUM_DATABASE_AUTH_TOKEN`（远程地址不得携带查询参数）。安装程序只检查连通性与版本，不尝试创建数据库。
+- 本地 libSQL 文件：`file:/var/lib/atrium/atrium.db` 或 `/var/lib/atrium/atrium.db`。服务用户 `atrium` 必须能读写数据库文件及其父目录；推荐放在 `/var/lib/atrium` 下，与数据目录一并迁移与备份。
+
+本地 libSQL 为单写者模型，事务开始即获取写锁，长事务会阻塞其他写操作，应用层应保持事务短小。本地文件只适合单节点部署；多节点共享同一数据库时应选择 PostgreSQL 或远程 Turso/libSQL。
 
 ## 安装后调整
 
@@ -87,7 +97,7 @@ systemctl restart atrium-identityd.service
 - 数据：`/var/lib/atrium`，包含证书、签名密钥、`bootstrap.json` 与归档数据。
 - 升级：替换 `/opt/atrium` 下的可执行文件，重启对应服务；不需要重新安装。
 - 重新安装：停止服务，删除 `/etc/atrium/atrium.env`（保留数据目录或一并清理），重启账号服务器进入安装向导。
-- 备份：`./backup-native.sh`；恢复：`./restore-native.sh <备份目录> [--yes]`。
+- 备份：`./backup-native.sh`；恢复：`./restore-native.sh <备份目录> [--yes]`。PostgreSQL 产物为 `database.sql.gz`；本地 libSQL 在存在 `sqlite3` 时使用 `.backup` 生成 `database.db.gz`，否则停止服务后生成 `database.db.tar.gz`；远程 `libsql://` 由 Turso 托管备份与恢复，脚本会明确拒绝并返回非零。
 - 卸载：`./uninstall-service.sh`，默认保留数据；`--purge` 一并删除。
 - 日志轮转由 `/etc/logrotate.d/atrium` 管理。
 - 安装配置页提供“回滚上一版配置”。

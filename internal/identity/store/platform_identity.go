@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/atrium-platform/atrium/internal/platform/database"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 
 	"github.com/atrium-platform/atrium/internal/platform/id"
 )
@@ -73,7 +73,7 @@ func ArchivedEmailPlaceholder(email string) bool {
 
 const platformIdentityColumns = `id, primary_email, display_name, status, merged_into, created_at, updated_at`
 
-func scanPlatformIdentity(row pgx.Row) (*PlatformIdentity, error) {
+func scanPlatformIdentity(row database.Row) (*PlatformIdentity, error) {
 	var identity PlatformIdentity
 	err := row.Scan(&identity.ID, &identity.PrimaryEmail, &identity.DisplayName, &identity.Status,
 		&identity.MergedInto, &identity.CreatedAt, &identity.UpdatedAt)
@@ -229,7 +229,7 @@ func (s *Store) oldestActivePlatformCredentialUser(ctx context.Context, identity
 		   FROM platform_identity_member member
 		   JOIN app_user user_row ON user_row.id = member.user_id
 		  WHERE member.platform_identity_id = $1 AND user_row.status = 'active'
-		  ORDER BY (btrim(user_row.password_hash) <> '') DESC, member.linked_at, member.user_id
+		  ORDER BY (trim(user_row.password_hash) <> '') DESC, member.linked_at, member.user_id
 		  LIMIT 1`, identityID))
 }
 
@@ -349,7 +349,7 @@ func (s *Store) reassignPlatformCredentialUser(ctx context.Context, identityID u
 const platformIdentityMemberColumns = `m.platform_identity_id, m.tenant_id, t.slug, t.name,
 	m.user_id, u.username, u.email, u.status, m.link_source, m.linked_at`
 
-func scanPlatformIdentityMember(row pgx.Row) (*PlatformIdentityMember, error) {
+func scanPlatformIdentityMember(row database.Row) (*PlatformIdentityMember, error) {
 	var member PlatformIdentityMember
 	err := row.Scan(&member.PlatformIdentityID, &member.TenantID, &member.TenantSlug,
 		&member.TenantName, &member.UserID, &member.Username, &member.Email,
@@ -402,7 +402,7 @@ type PlatformLinkedAccount struct {
 const activeLinkedAccountColumns = `m.platform_identity_id, m.tenant_id, t.slug, t.name, t.status,
 	m.user_id, u.username, u.email, u.status, m.linked_at`
 
-func scanActiveLinkedAccount(row pgx.Row) (*PlatformLinkedAccount, error) {
+func scanActiveLinkedAccount(row database.Row) (*PlatformLinkedAccount, error) {
 	var account PlatformLinkedAccount
 	if err := row.Scan(&account.PlatformIdentityID, &account.TenantID, &account.TenantSlug,
 		&account.TenantName, &account.TenantStatus, &account.UserID, &account.Username,
@@ -421,7 +421,7 @@ func (s *Store) ActivePlatformLinkedAccounts(ctx context.Context, identityID uui
 		   JOIN app_tenant t ON t.id = m.tenant_id
 		   JOIN app_user u ON u.id = m.user_id
 		  WHERE m.platform_identity_id = $1 AND t.status = 'active' AND u.status = 'active'
-		  ORDER BY t.name, t.slug, u.username, u.user_id`, identityID)
+		  ORDER BY t.name, t.slug, u.username, u.id`, identityID)
 	if err != nil {
 		return nil, fmt.Errorf("store: active platform linked accounts: %w", err)
 	}
@@ -460,7 +460,7 @@ func (s *Store) ActivePlatformLinkedAccountForTenant(ctx context.Context, identi
 		   JOIN app_user u ON u.id = m.user_id
 		  WHERE m.platform_identity_id = $1 AND m.tenant_id = $2
 		    AND t.status = 'active' AND u.status = 'active'
-		  ORDER BY u.username, u.user_id LIMIT 1`, identityID, tenantID))
+		  ORDER BY u.username, u.id LIMIT 1`, identityID, tenantID))
 }
 
 // PlatformIdentityMembershipCounts counts the accounts linked to each requested directory
@@ -902,10 +902,11 @@ func (s *Store) MergePlatformIdentities(ctx context.Context, sourceID, targetID 
 	}
 	if conflicts > 0 {
 		if _, err := s.q().Exec(ctx,
-			`DELETE FROM platform_identity_member source
-			  USING platform_identity_member target
-			  WHERE source.platform_identity_id = $1 AND target.platform_identity_id = $2
-			    AND target.tenant_id = source.tenant_id AND target.user_id = source.user_id`,
+			`DELETE FROM platform_identity_member
+			  WHERE platform_identity_id = $1
+			    AND (tenant_id, user_id) IN (
+			        SELECT tenant_id, user_id FROM platform_identity_member
+			         WHERE platform_identity_id = $2)`,
 			sourceID, targetID); err != nil {
 			return result, fmt.Errorf("store: resolve merge conflicts: %w", err)
 		}
@@ -1007,13 +1008,13 @@ func (s *Store) syncPlatformIdentityEmail(ctx context.Context, userID uuid.UUID,
 		return nil
 	}
 	rows, err := s.q().Query(ctx,
-		`SELECT lower(btrim(u.email))
+		`SELECT lower(trim(u.email))
 		   FROM platform_identity_member m
 		   JOIN app_user u ON u.id = m.user_id
 		  WHERE m.platform_identity_id = $1 AND m.user_id <> $2
 		    AND u.status <> 'archived'
-		    AND btrim(u.email) <> ''
-		    AND lower(btrim(u.email)) NOT LIKE 'archived-%'`, identity.ID, userID)
+		    AND trim(u.email) <> ''
+		    AND lower(trim(u.email)) NOT LIKE 'archived-%'`, identity.ID, userID)
 	if err != nil {
 		return fmt.Errorf("store: platform identity sibling emails: %w", err)
 	}
@@ -1072,11 +1073,11 @@ func (s *Store) SetPlatformIdentityEmail(ctx context.Context, identityID uuid.UU
 // a relink from leaving an orphan placeholder behind; a merged tombstone is never deleted.
 func (s *Store) DeletePlatformIdentityIfEmpty(ctx context.Context, identityID uuid.UUID) (bool, error) {
 	tag, err := s.q().Exec(ctx,
-		`DELETE FROM platform_identity identity
-		  WHERE identity.id = $1 AND identity.status <> 'merged'
+		`DELETE FROM platform_identity
+		  WHERE id = $1 AND status <> 'merged'
 		    AND NOT EXISTS (
 		        SELECT 1 FROM platform_identity_member member
-		         WHERE member.platform_identity_id = identity.id)`, identityID)
+		         WHERE member.platform_identity_id = $1)`, identityID)
 	if err != nil {
 		return false, fmt.Errorf("store: delete empty platform identity: %w", err)
 	}
@@ -1245,16 +1246,16 @@ func (s *Store) relinkPlatformIdentityMember(ctx context.Context, fromID, toID, 
 // tenants. It returns the revoked sessions so callers can publish per-session events.
 func (s *Store) RevokePlatformCredentialSessions(ctx context.Context, identityID, keep uuid.UUID, reason string, at time.Time) ([]Session, error) {
 	rows, err := s.q().Query(ctx,
-		`UPDATE auth_session session SET revoked_at = $3, revoke_reason = $4
-		   FROM platform_identity_member member
-		  WHERE member.platform_identity_id = $1
-		    AND session.tenant_id = member.tenant_id AND session.user_id = member.user_id
-		    AND session.id <> $2 AND session.revoked_at IS NULL
-		  RETURNING session.id, session.tenant_id, session.user_id, session.client_id,
-		            session.auth_time, session.amr, session.acr, session.source_ip,
-		            session.user_agent, session.created_at, session.last_seen_at,
-		            session.idle_expires_at, session.absolute_expires_at,
-		            session.revoked_at, session.revoke_reason`, identityID, keep, at, reason)
+		`UPDATE auth_session SET revoked_at = $3, revoke_reason = $4
+		  WHERE EXISTS (
+		          SELECT 1 FROM platform_identity_member member
+		           WHERE member.platform_identity_id = $1
+		             AND member.tenant_id = auth_session.tenant_id
+		             AND member.user_id = auth_session.user_id)
+		    AND id <> $2 AND revoked_at IS NULL
+		  RETURNING id, tenant_id, user_id, client_id, auth_time, amr, acr, source_ip,
+		            user_agent, created_at, last_seen_at, idle_expires_at,
+		            absolute_expires_at, revoked_at, revoke_reason`, identityID, keep, at, reason)
 	if err != nil {
 		return nil, fmt.Errorf("store: revoke credential sessions: %w", err)
 	}
@@ -1275,11 +1276,13 @@ func (s *Store) RevokePlatformCredentialSessions(ctx context.Context, identityID
 		return nil, err
 	}
 	if _, err := s.q().Exec(ctx,
-		`UPDATE refresh_token token SET revoked_at = $3, revoked_reason = $4
-		   FROM platform_identity_member member
-		  WHERE member.platform_identity_id = $1
-		    AND token.tenant_id = member.tenant_id AND token.user_id = member.user_id
-		    AND token.session_id <> $2 AND token.revoked_at IS NULL`, identityID, keep, at, reason); err != nil {
+		`UPDATE refresh_token SET revoked_at = $3, revoked_reason = $4
+		  WHERE EXISTS (
+		          SELECT 1 FROM platform_identity_member member
+		           WHERE member.platform_identity_id = $1
+		             AND member.tenant_id = refresh_token.tenant_id
+		             AND member.user_id = refresh_token.user_id)
+		    AND session_id <> $2 AND revoked_at IS NULL`, identityID, keep, at, reason); err != nil {
 		return nil, fmt.Errorf("store: revoke credential refresh tokens: %w", err)
 	}
 	return out, nil
@@ -1304,23 +1307,25 @@ func (s *Store) RevokePlatformIdentityAccess(ctx context.Context, identityID uui
 		return result, fmt.Errorf("store: count platform identity accounts: %w", err)
 	}
 	tag, err := s.q().Exec(ctx,
-		`UPDATE auth_session session SET revoked_at = $2, revoke_reason = $3
-		   FROM platform_identity_member member
-		  WHERE member.platform_identity_id = $1
-		    AND session.tenant_id = member.tenant_id
-		    AND session.user_id = member.user_id
-		    AND session.revoked_at IS NULL`, identityID, at, reason)
+		`UPDATE auth_session SET revoked_at = $2, revoke_reason = $3
+		  WHERE EXISTS (
+		          SELECT 1 FROM platform_identity_member member
+		           WHERE member.platform_identity_id = $1
+		             AND member.tenant_id = auth_session.tenant_id
+		             AND member.user_id = auth_session.user_id)
+		    AND revoked_at IS NULL`, identityID, at, reason)
 	if err != nil {
 		return result, fmt.Errorf("store: revoke platform identity sessions: %w", err)
 	}
 	result.Sessions = int(tag.RowsAffected())
 	tag, err = s.q().Exec(ctx,
-		`UPDATE refresh_token token SET revoked_at = $2, revoked_reason = $3
-		   FROM platform_identity_member member
-		  WHERE member.platform_identity_id = $1
-		    AND token.tenant_id = member.tenant_id
-		    AND token.user_id = member.user_id
-		    AND token.revoked_at IS NULL`, identityID, at, reason)
+		`UPDATE refresh_token SET revoked_at = $2, revoked_reason = $3
+		  WHERE EXISTS (
+		          SELECT 1 FROM platform_identity_member member
+		           WHERE member.platform_identity_id = $1
+		             AND member.tenant_id = refresh_token.tenant_id
+		             AND member.user_id = refresh_token.user_id)
+		    AND revoked_at IS NULL`, identityID, at, reason)
 	if err != nil {
 		return result, fmt.Errorf("store: revoke platform identity refresh tokens: %w", err)
 	}
