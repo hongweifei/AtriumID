@@ -22,11 +22,11 @@
 </section>
 
 <form class="toolbar" method="get" action="/console/clients">
-  <input type="search" name="q" value="{{.Query}}" placeholder="{{T "搜索"}}" aria-label="{{T "OIDC 客户端"}}" autocomplete="off">
+  <input type="search" name="q" value="{{.Query}}" placeholder="{{T "按客户端标识或名称搜索"}}" aria-label="{{T "搜索客户端"}}" autocomplete="off">
   <select name="status" aria-label="{{T "类型"}}">
-    <option value="" {{if eq .Status ""}}selected{{end}}>{{T "全部状态"}}</option>
-    <option value="public" {{if eq .Status "public"}}selected{{end}}>{{T "公共"}}</option>
-    <option value="confidential" {{if eq .Status "confidential"}}selected{{end}}>{{T "机密"}}</option>
+    <option value=""{{if eq .Status ""}} selected{{end}}>{{T "全部类型"}}</option>
+    <option value="public"{{if eq .Status "public"}} selected{{end}}>{{T "公共"}}</option>
+    <option value="confidential"{{if eq .Status "confidential"}} selected{{end}}>{{T "机密"}}</option>
   </select>
   <button class="btn secondary" type="submit">{{T "搜索"}}</button>
   {{if or .Query .Status}}<a class="btn ghost" href="/console/clients">{{T "清除"}}</a>{{end}}

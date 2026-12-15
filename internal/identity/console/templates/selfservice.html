@@ -17,7 +17,7 @@
     </a>
     <div class="topbar-spacer"></div>
     <div class="topbar-user"><span class="avatar">{{initial .Username}}</span><span class="name">{{.Username}}</span></div>
-    <a class="btn ghost" href="/console/">{{T "管理后台"}}</a>
+    {{if .ConsoleAccessible}}<a class="btn ghost" href="/console/">{{T "管理后台"}}</a>{{end}}
   </header>
   <main class="page">
     <div class="page-head">
@@ -80,6 +80,7 @@
             <form id="password-form">
               <label class="field"><span>{{T "当前密码"}}</span><input type="password" name="current_password" autocomplete="current-password" required></label>
               <label class="field"><span>{{T "新密码"}}</span><input type="password" name="new_password" autocomplete="new-password" required></label>
+              <label class="field"><span>{{T "确认新密码"}}</span><input type="password" name="confirm_password" autocomplete="new-password" required></label>
               <p class="muted-block">{{T "新密码需要满足组织口令策略；修改后其他设备上的会话会立即下线。"}}</p>
               <button class="btn primary" type="submit">{{T "修改密码"}}</button>
             </form>

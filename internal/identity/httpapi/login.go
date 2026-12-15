@@ -33,16 +33,19 @@ type pageData struct {
 	CSRF             string
 	MFAChallenge     bool
 	PasskeyAvailable bool
-	Providers        []LoginProvider
-	Secret           string
-	OTPAuthURI       string
-	Message          string
-	Link             string
-	LinkText         string
-	BrandName        string
-	BrandColor       string
-	LogoData         string
-	SupportEmail     string
+	// RegistrationAvailable reports whether the sign-in page should offer
+	// self-registration; it mirrors the check the registration form uses.
+	RegistrationAvailable bool
+	Providers             []LoginProvider
+	Secret                string
+	OTPAuthURI            string
+	Message               string
+	Link                  string
+	LinkText              string
+	BrandName             string
+	BrandColor            string
+	LogoData              string
+	SupportEmail          string
 }
 
 func (d pageData) LocaleCode() string { return d.Locale }
@@ -56,6 +59,13 @@ func (s *Server) renderMessage(w http.ResponseWriter, r *http.Request, status in
 	s.render(w, status, "message", pageData{
 		Locale: localizer.Locale(), Title: localizer.T(title), Message: localizer.T(message),
 	})
+}
+
+// renderLoginPage renders the sign-in and enrollment cards for one authorisation
+// request. Their submission ends at the client callback, so the client origin is an
+// allowed form target; otherwise the browser cancels that redirect.
+func (s *Server) renderLoginPage(w http.ResponseWriter, status int, name string, view pageData, request *store.AuthRequest) {
+	s.console.RenderWithFormAction(w, status, name, view, clientFormActionSource(request.RedirectURI))
 }
 
 // setLoginCSRF binds the authorisation request to this browser.
@@ -118,20 +128,21 @@ func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	localizer := s.localizerForTenant(r, tenant.Locale)
-	s.render(w, http.StatusOK, "login", pageData{
-		Locale:           localizer.Locale(),
-		Title:            localizer.T("登录"),
-		TenantName:       tenant.Name,
-		ClientName:       client.Name,
-		RID:              request.ID.String(),
-		CSRF:             s.setLoginCSRF(w, request.ID.String()),
-		PasskeyAvailable: true,
-		Providers:        s.loginProviders(),
-		BrandName:        firstNonEmpty(tenant.BrandName, tenant.Name),
-		BrandColor:       tenant.BrandColor,
-		LogoData:         tenant.LogoData,
-		SupportEmail:     tenant.SupportEmail,
-	})
+	s.renderLoginPage(w, http.StatusOK, "login", pageData{
+		Locale:                localizer.Locale(),
+		Title:                 localizer.T("登录"),
+		TenantName:            tenant.Name,
+		ClientName:            client.Name,
+		RID:                   request.ID.String(),
+		CSRF:                  s.setLoginCSRF(w, request.ID.String()),
+		PasskeyAvailable:      true,
+		Providers:             s.loginProviders(),
+		BrandName:             firstNonEmpty(tenant.BrandName, tenant.Name),
+		BrandColor:            tenant.BrandColor,
+		LogoData:              tenant.LogoData,
+		SupportEmail:          tenant.SupportEmail,
+		RegistrationAvailable: s.registrationAvailable(r.Context()),
+	}, request)
 }
 
 // LoginProvider is one external login button on the sign-in page.
@@ -191,14 +202,15 @@ func (s *Server) loginSubmit(w http.ResponseWriter, r *http.Request) {
 	otp := strings.TrimSpace(r.PostFormValue("otp"))
 	localizer := s.localizerForTenant(r, tenant.Locale)
 	view := pageData{
-		Locale:           localizer.Locale(),
-		Title:            localizer.T("登录"),
-		TenantName:       tenant.Name,
-		ClientName:       client.Name,
-		Username:         username,
-		RID:              request.ID.String(),
-		CSRF:             s.setLoginCSRF(w, request.ID.String()),
-		PasskeyAvailable: true,
+		Locale:                localizer.Locale(),
+		Title:                 localizer.T("登录"),
+		TenantName:            tenant.Name,
+		ClientName:            client.Name,
+		Username:              username,
+		RID:                   request.ID.String(),
+		CSRF:                  s.setLoginCSRF(w, request.ID.String()),
+		PasskeyAvailable:      true,
+		RegistrationAvailable: s.registrationAvailable(ctx),
 	}
 	user, err := s.st.UserByUsername(ctx, request.TenantID, username)
 	if err != nil {
@@ -211,13 +223,13 @@ func (s *Server) loginSubmit(w http.ResponseWriter, r *http.Request) {
 		s.recordLoginOutcome("invalid_credentials")
 		view.Error = "账号或密码不正确"
 		view.PasskeyAvailable = false
-		s.render(w, http.StatusUnauthorized, "login", view)
+		s.renderLoginPage(w, http.StatusUnauthorized, "login", view, request)
 		return
 	}
 	if user.Status != "active" {
 		s.recordDeniedLogin(ctx, r, user, request, "账号状态为 "+user.Status, uuid.Nil)
 		view.Error = "账号当前不可用，请联系管理员"
-		s.render(w, http.StatusForbidden, "login", view)
+		s.renderLoginPage(w, http.StatusForbidden, "login", view, request)
 		return
 	}
 	owner, identity, err := s.credentialOwnerFor(ctx, user)
@@ -225,7 +237,7 @@ func (s *Server) loginSubmit(w http.ResponseWriter, r *http.Request) {
 		if errors.Is(err, errPlatformCredentialUnavailable) {
 			s.recordDeniedLogin(ctx, r, user, request, "共享凭据主账号不可用", uuid.Nil)
 			view.Error = "账号的共享凭据不可用，请联系管理员"
-			s.render(w, http.StatusForbidden, "login", view)
+			s.renderLoginPage(w, http.StatusForbidden, "login", view, request)
 			return
 		}
 		platform.InternalError(w, r, s.log, err)
@@ -235,14 +247,14 @@ func (s *Server) loginSubmit(w http.ResponseWriter, r *http.Request) {
 	if strings.TrimSpace(owner.PasswordHash) == "" {
 		s.recordDeniedLogin(ctx, r, user, request, "账号尚未设置口令", ownerID)
 		view.Error = "该账号尚未设置口令，请联系管理员设置后再登录"
-		s.render(w, http.StatusForbidden, "login", view)
+		s.renderLoginPage(w, http.StatusForbidden, "login", view, request)
 		return
 	}
 	now := s.now().UTC()
 	if owner.LockedUntil != nil && now.Before(*owner.LockedUntil) {
 		s.recordDeniedLogin(ctx, r, user, request, "账号处于锁定状态", ownerID)
 		view.Error = "连续失败次数过多，账号已被临时锁定"
-		s.render(w, http.StatusLocked, "login", view)
+		s.renderLoginPage(w, http.StatusLocked, "login", view, request)
 		return
 	}
 	matches, err := auth.VerifyPassword(owner.PasswordHash, password)
@@ -261,17 +273,17 @@ func (s *Server) loginSubmit(w http.ResponseWriter, r *http.Request) {
 		if lockedUntil != nil && now.Before(*lockedUntil) {
 			s.recordDeniedLogin(ctx, r, user, request, "账号在连续失败后锁定", ownerID)
 			view.Error = "连续失败次数过多，账号已被临时锁定"
-			s.render(w, http.StatusLocked, "login", view)
+			s.renderLoginPage(w, http.StatusLocked, "login", view, request)
 			return
 		}
 		view.Error = "账号或密码不正确"
-		s.render(w, http.StatusUnauthorized, "login", view)
+		s.renderLoginPage(w, http.StatusUnauthorized, "login", view, request)
 		return
 	}
 	if auth.PasswordExpired(owner.PasswordUpdatedAt, now, s.cfg.Password.MaxAge) {
 		s.recordDeniedLogin(ctx, r, user, request, "密码已过期", ownerID)
 		view.Error = "密码已过期，请通过找回密码重置后再登录"
-		s.render(w, http.StatusForbidden, "login", view)
+		s.renderLoginPage(w, http.StatusForbidden, "login", view, request)
 		return
 	}
 	if err := s.st.ClearLoginFailures(ctx, owner.ID); err != nil {
@@ -320,7 +332,7 @@ func (s *Server) loginSubmit(w http.ResponseWriter, r *http.Request) {
 			view.MFAChallenge = true
 			view.Error = "请输入动态验证码"
 			view.PasskeyAvailable = len(credentials) > 0
-			s.render(w, http.StatusUnauthorized, "login", view)
+			s.renderLoginPage(w, http.StatusUnauthorized, "login", view, request)
 			return
 		}
 		method, err := s.verifySecondFactor(ctx, owner.ID, factor, otp)
@@ -329,20 +341,20 @@ func (s *Server) loginSubmit(w http.ResponseWriter, r *http.Request) {
 			s.recordLoginOutcome("mfa_failure")
 			view.MFAChallenge = true
 			view.Error = "动态验证码无效"
-			s.render(w, http.StatusUnauthorized, "login", view)
+			s.renderLoginPage(w, http.StatusUnauthorized, "login", view, request)
 			return
 		}
 		amr = append(amr, method, "mfa")
 	case decision.Required && len(credentials) > 0:
 		view.Error = "该账号要求通行密钥验证，请使用通行密钥登录"
-		s.render(w, http.StatusUnauthorized, "login", view)
+		s.renderLoginPage(w, http.StatusUnauthorized, "login", view, request)
 		return
 	case decision.Required:
 		if err := s.beginTOTPEnrollment(ctx, w, request, owner, client, tenant, &view); err != nil {
 			platform.InternalError(w, r, s.log, err)
 			return
 		}
-		s.render(w, http.StatusOK, "enroll", view)
+		s.renderLoginPage(w, http.StatusOK, "enroll", view, request)
 		return
 	case hasTOTP && otp != "":
 		method, err := s.verifySecondFactor(ctx, owner.ID, factor, otp)
@@ -350,7 +362,7 @@ func (s *Server) loginSubmit(w http.ResponseWriter, r *http.Request) {
 			s.recordLoginOutcome("mfa_failure")
 			view.MFAChallenge = true
 			view.Error = "动态验证码无效"
-			s.render(w, http.StatusUnauthorized, "login", view)
+			s.renderLoginPage(w, http.StatusUnauthorized, "login", view, request)
 			return
 		}
 		amr = append(amr, method, "mfa")
@@ -567,7 +579,7 @@ func (s *Server) loginEnroll(w http.ResponseWriter, r *http.Request) {
 			Error:      localizer.T("验证码不正确，请核对验证器时间后重试"),
 			Secret:     string(secret),
 		}
-		s.render(w, http.StatusUnauthorized, "enroll", view)
+		s.renderLoginPage(w, http.StatusUnauthorized, "enroll", view, request)
 		return
 	}
 	err = s.st.InTx(ctx, func(tx *store.Store) error {

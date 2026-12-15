@@ -5,5 +5,5 @@
 <div class="login-brand"><span class="brand-mark">A</span><span class="brand-text"><strong>Atrium</strong><small>{{T "账号中心"}}</small></span></div>
 <h1>{{T .Title}}</h1><div class="notice">{{T .Message}}</div>
 <p class="login-foot lang-switch">{{range locales}}<a href="?lang={{.Code}}">{{.Name}}</a>{{end}}</p>
-<p class="login-foot"><a href="/console/login">{{T "管理后台"}}</a></p>
+{{if .Link}}<p class="login-foot"><a href="{{.Link}}">{{T .LinkText}}</a></p>{{end}}
 </div></div></body></html>{{end}}

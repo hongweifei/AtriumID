@@ -122,6 +122,20 @@
           <dt>{{T "邮箱"}}</dt><dd>{{.Target.Email}}</dd>
           <dt>{{T "最近更新"}}</dt><dd>{{timefmt .Target.UpdatedAt}}</dd>
         </dl>
+        {{if .Allow "identity.user.modify"}}
+        <details class="mt">
+          <summary class="muted">{{T "编辑资料"}}</summary>
+          <form method="post" action="/console/users/{{.Target.ID}}/profile" class="mt-sm" data-dirty-guard>
+            <input type="hidden" name="csrf" value="{{.CSRF}}">
+            <div class="form-grid two">
+              <label class="field required"><span>{{T "账号"}}</span><input name="username" value="{{.Target.Username}}" required autocomplete="off"></label>
+              <label class="field required"><span>{{T "姓名"}}</span><input name="display_name" value="{{.Target.DisplayName}}" required autocomplete="off"></label>
+              <label class="field required"><span>{{T "邮箱"}}</span><input name="email" type="email" value="{{.Target.Email}}" required autocomplete="off"></label>
+            </div>
+            <div class="form-actions"><button class="btn" type="submit">{{T "保存资料"}}</button></div>
+          </form>
+        </details>
+        {{end}}
       </div>
     </section>
 

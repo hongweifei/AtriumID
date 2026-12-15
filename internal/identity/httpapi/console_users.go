@@ -296,24 +296,35 @@ func (s *Server) consoleUser(w http.ResponseWriter, r *http.Request) {
 		s.consoleForbidden(w, r, "用户标识无效")
 		return
 	}
-	target, err := s.st.UserByID(ctx, targetID)
-	if err != nil || target.TenantID != state.Tenant.ID {
-		if errors.Is(err, store.ErrNotFound) || target == nil {
+	data, err := s.userPageData(ctx, state, targetID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
 			s.consoleForbidden(w, r, "用户不存在")
 			return
 		}
-		s.consoleForbidden(w, r, "用户不存在")
+		platform.InternalError(w, r, s.log, err)
 		return
+	}
+	data.Notice = i18n.FromContext(ctx).T(r.URL.Query().Get("notice"))
+	s.renderConsole(w, http.StatusOK, "console_user", data)
+}
+
+// userPageData loads everything the user detail page renders.
+func (s *Server) userPageData(ctx context.Context, state *consoleContext, targetID uuid.UUID) (consoleUserData, error) {
+	target, err := s.st.UserByID(ctx, targetID)
+	if err != nil {
+		return consoleUserData{}, err
+	}
+	if target.TenantID != state.Tenant.ID {
+		return consoleUserData{}, store.ErrNotFound
 	}
 	units, err := s.st.ListOrgUnits(ctx, state.Tenant.ID)
 	if err != nil {
-		platform.InternalError(w, r, s.log, err)
-		return
+		return consoleUserData{}, err
 	}
 	userUnits, err := s.st.OrgUnitsForUser(ctx, target.ID)
 	if err != nil {
-		platform.InternalError(w, r, s.log, err)
-		return
+		return consoleUserData{}, err
 	}
 	unitIDs := make([]string, 0, len(userUnits))
 	for _, unit := range userUnits {
@@ -321,36 +332,114 @@ func (s *Server) consoleUser(w http.ResponseWriter, r *http.Request) {
 	}
 	groups, err := s.st.GroupsForUser(ctx, target.ID)
 	if err != nil {
-		platform.InternalError(w, r, s.log, err)
-		return
+		return consoleUserData{}, err
 	}
 	bindings, err := s.st.BindingsForUser(ctx, state.Tenant.ID, target.ID)
 	if err != nil {
-		platform.InternalError(w, r, s.log, err)
-		return
+		return consoleUserData{}, err
 	}
 	permissions, err := s.st.EffectivePermissions(ctx, state.Tenant.ID, target.ID)
 	if err != nil {
-		platform.InternalError(w, r, s.log, err)
-		return
+		return consoleUserData{}, err
 	}
 	sessions, err := s.st.ListSessions(ctx, state.Tenant.ID, target.ID)
 	if err != nil {
-		platform.InternalError(w, r, s.log, err)
-		return
+		return consoleUserData{}, err
 	}
 	roles, err := s.st.ListRoles(ctx, state.Tenant.ID)
 	if err != nil {
+		return consoleUserData{}, err
+	}
+	return consoleUserData{
+		consoleView: s.newConsoleView(ctx, target.Username, "users"),
+		Target:      target, AllUnits: units, UserUnits: userUnits, UserUnitIDs: unitIDs,
+		Groups: groups, Bindings: bindings, Perms: permissions.Sorted(), Sessions: sessions, Roles: roles,
+	}, nil
+}
+
+// consoleUserProfile rewrites the directory attributes of an existing account.
+func (s *Server) consoleUserProfile(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	state := consoleFrom(ctx)
+	if !s.consoleMutation(w, r, state, "identity.user.modify") {
+		return
+	}
+	targetID, err := uuid.Parse(chi.URLParam(r, "userID"))
+	if err != nil {
+		s.consoleForbidden(w, r, "用户标识无效")
+		return
+	}
+	target, err := s.st.UserByID(ctx, targetID)
+	if err != nil || target.TenantID != state.Tenant.ID {
+		s.consoleForbidden(w, r, "用户不存在")
+		return
+	}
+	if target.Status == "archived" {
+		s.renderUserError(w, r, state, targetID, "已归档账号不能修改资料")
+		return
+	}
+	username, err := normalizeAccountName(r.PostFormValue("username"), "账号")
+	if err != nil {
+		s.renderUserError(w, r, state, targetID, err.Error())
+		return
+	}
+	display := strings.TrimSpace(r.PostFormValue("display_name"))
+	if display == "" {
+		s.renderUserError(w, r, state, targetID, "姓名不能为空")
+		return
+	}
+	email, err := normalizeAccountEmail(r.PostFormValue("email"))
+	if err != nil {
+		s.renderUserError(w, r, state, targetID, err.Error())
+		return
+	}
+	if username == target.Username && email == target.Email && display == target.DisplayName {
+		consoleRedirect(w, r, "/console/users/"+target.ID.String(), i18n.FromContext(ctx).T("资料未变化"))
+		return
+	}
+	now := s.now().UTC()
+	err = s.st.InTx(ctx, func(tx *store.Store) error {
+		if err := tx.UpdateUserProfile(ctx, target.ID, username, email, display, now); err != nil {
+			return err
+		}
+		if err := s.appendAudit(ctx, tx, r, auditInput{
+			TenantID: &state.Tenant.ID, ActorType: "user", ActorID: state.User.ID.String(),
+			Action: "identity.user.profile.updated", TargetType: "user", TargetID: target.ID.String(),
+			Outcome: "success",
+			Detail:  map[string]any{"username": username, "email": email, "display_name": display},
+		}); err != nil {
+			return err
+		}
+		return s.publish(tx, events.KindUserProfileUpdated, events.AggregateUser, target.ID, &state.Tenant.ID, events.UserProfileUpdated{
+			UserID: target.ID, TenantID: state.Tenant.ID, DisplayName: display,
+		})
+	})
+	if err != nil {
+		if store.IsUniqueViolation(err) {
+			s.renderUserError(w, r, state, targetID, "账号或邮箱已被占用")
+			return
+		}
 		platform.InternalError(w, r, s.log, err)
 		return
 	}
-	view := s.newConsoleView(ctx, target.Username, "users")
-	view.Notice = i18n.FromContext(ctx).T(r.URL.Query().Get("notice"))
-	s.renderConsole(w, http.StatusOK, "console_user", consoleUserData{
-		consoleView: view, Target: target, AllUnits: units, UserUnits: userUnits,
-		UserUnitIDs: unitIDs, Groups: groups, Bindings: bindings,
-		Perms: permissions.Sorted(), Sessions: sessions, Roles: roles,
-	})
+	consoleRedirect(w, r, "/console/users/"+target.ID.String(), i18n.FromContext(ctx).T("资料已更新"))
+}
+
+// renderUserError answers a rejected user-detail form with the page the operator
+// submitted from so the alert lands next to the fields.
+func (s *Server) renderUserError(w http.ResponseWriter, r *http.Request, state *consoleContext, targetID uuid.UUID, message string) {
+	ctx := r.Context()
+	data, err := s.userPageData(ctx, state, targetID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			s.consoleForbidden(w, r, "用户不存在")
+			return
+		}
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	data.Error = i18n.FromContext(ctx).T(message)
+	s.renderConsole(w, http.StatusBadRequest, "console_user", data)
 }
 
 func (s *Server) consoleGrantCheck(ctx context.Context, state *consoleContext, scopeKind string, scopeID *uuid.UUID, role *store.Role, permissions policy.PermissionSet) error {

@@ -5,6 +5,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"net/http"
 	"net/url"
 	"strings"
@@ -34,7 +35,10 @@ func (s *Server) consentToken(requestID uuid.UUID) string {
 
 // consentGranted reports whether every requested scope was approved.
 func (s *Server) consentGranted(ctx context.Context, request *store.AuthRequest) (bool, error) {
-	granted, err := s.st.ConsentScopes(ctx, request.TenantID, request.ClientID)
+	if request.UserID == nil {
+		return false, nil
+	}
+	granted, err := s.st.ConsentScopes(ctx, *request.UserID, request.ClientID)
 	if err == store.ErrNotFound {
 		return false, nil
 	}
@@ -73,23 +77,32 @@ func (s *Server) authorizeAfterAuthentication(w http.ResponseWriter, r *http.Req
 	return s.issueAuthorization(w, r, request)
 }
 
+// renderConsentNotice answers a consent link that cannot continue. The consent page
+// is opened by a browser, so its failures read as account-center notices rather than
+// problem documents.
+func (s *Server) renderConsentNotice(w http.ResponseWriter, r *http.Request, status int, title, message string) {
+	s.renderAccountPage(w, r, status, "message", accountPageData{Title: title, Message: message})
+}
+
 func (s *Server) loadConsentRequest(w http.ResponseWriter, r *http.Request) *store.AuthRequest {
 	requestID, err := uuid.Parse(strings.TrimSpace(r.FormValue("rid")))
 	if err != nil {
-		platform.WriteProblem(w, r, http.StatusBadRequest, "invalid_request", "授权请求标识无效")
+		s.renderConsentNotice(w, r, http.StatusBadRequest, "授权请求无效", "链接缺少有效的授权请求标识，请重新从应用发起登录。")
 		return nil
 	}
 	request, err := s.st.AuthRequestByID(r.Context(), requestID)
 	if err != nil {
 		if err == store.ErrNotFound {
-			platform.WriteProblem(w, r, http.StatusNotFound, "invalid_request", "授权请求不存在或已过期")
+			s.renderConsentNotice(w, r, http.StatusNotFound, "授权请求不存在", "授权请求不存在或已过期，请重新从应用发起登录。")
 			return nil
 		}
 		platform.InternalError(w, r, s.log, err)
 		return nil
 	}
-	if request.ConsumedAt != nil || request.UserID == nil || request.SessionID == nil {
-		platform.WriteProblem(w, r, http.StatusConflict, "invalid_request", "授权请求已完成或不可用")
+	// A request that already issued a code is spent even before the client redeems it;
+	// re-submitting its consent form must not mint a second response.
+	if request.ConsumedAt != nil || request.CodeIssuedAt != nil || request.UserID == nil || request.SessionID == nil {
+		s.renderConsentNotice(w, r, http.StatusConflict, "授权请求已完成", "该授权请求已经处理，请返回应用继续。")
 		return nil
 	}
 	session, err := s.currentSession(r)
@@ -115,12 +128,12 @@ func (s *Server) consentPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	localizer := i18n.FromContext(r.Context())
-	s.console.Render(w, http.StatusOK, "consent", consentData{
+	s.console.RenderWithFormAction(w, http.StatusOK, "consent", consentData{
 		Locale: localizer.Locale(), ClientName: client.Name,
 		RequestID: request.ID,
 		CSRF:      s.consentToken(request.ID),
 		Scopes:    request.Scopes,
-	})
+	}, clientFormActionSource(request.RedirectURI))
 }
 
 func (s *Server) consentSubmit(w http.ResponseWriter, r *http.Request) {
@@ -133,7 +146,7 @@ func (s *Server) consentSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !hmac.Equal([]byte(r.PostFormValue("csrf")), []byte(s.consentToken(request.ID))) {
-		platform.WriteProblem(w, r, http.StatusForbidden, "invalid_request", "授权确认已过期，请重新登录")
+		s.renderConsentNotice(w, r, http.StatusForbidden, "请求已过期", "页面校验失败，请重新从应用发起登录。")
 		return
 	}
 	if r.PostFormValue("decision") == "deny" {
@@ -145,6 +158,12 @@ func (s *Server) consentSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.issueAuthorization(w, r, request); err != nil {
+		// A parallel submission may have issued this request's code between the form
+		// load and now; the second answer cannot mint another code.
+		if errors.Is(err, store.ErrNotFound) {
+			s.renderConsentNotice(w, r, http.StatusConflict, "授权请求已完成", "该授权请求已经处理，请返回应用继续。")
+			return
+		}
 		platform.InternalError(w, r, s.log, err)
 	}
 }

@@ -241,6 +241,23 @@ func (s *Server) issueAuthorization(w http.ResponseWriter, r *http.Request, requ
 	return nil
 }
 
+// clientFormActionSource returns the CSP source that lets a browser follow a form
+// submission to this client callback: the origin for http(s) redirects, the scheme
+// for native application redirects.
+func clientFormActionSource(raw string) string {
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Scheme == "" {
+		return ""
+	}
+	if parsed.Scheme == "http" || parsed.Scheme == "https" {
+		if parsed.Host == "" {
+			return ""
+		}
+		return parsed.Scheme + "://" + parsed.Host
+	}
+	return parsed.Scheme + ":"
+}
+
 // authorizationRedirect mints the authorisation code and returns the client redirect URL.
 func (s *Server) authorizationRedirect(ctx context.Context, r *http.Request, request *store.AuthRequest) (string, error) {
 	code, err := randomToken()

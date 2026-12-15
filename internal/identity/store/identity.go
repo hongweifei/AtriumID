@@ -350,22 +350,22 @@ func (s *Store) LocalePreferences(ctx context.Context, tenantID, userID uuid.UUI
 	return userLocale, tenantLocale, nil
 }
 
-// UpdateUserProfile rewrites display name and email. Changing the address clears the
-// verified timestamp; the platform directory follows the new address only when the active
-// email-link policy allows it and the account is verified, so a shared person identity
-// never silently discards another tenant account's canonical email.
-func (s *Store) UpdateUserProfile(ctx context.Context, id uuid.UUID, displayName, email string, at time.Time) error {
+// UpdateUserProfile rewrites the account's directory attributes. Changing the address
+// clears the verified timestamp; the platform directory follows the new address only when
+// the active email-link policy allows it and the account is verified, so a shared person
+// identity never silently discards another tenant account's canonical email.
+func (s *Store) UpdateUserProfile(ctx context.Context, id uuid.UUID, username, email, displayName string, at time.Time) error {
 	var previous string
 	if err := s.q().QueryRow(ctx, `SELECT email FROM app_user WHERE id = $1`, id).Scan(&previous); err != nil {
 		return notFound(err)
 	}
 	tag, err := s.q().Exec(ctx,
-		`UPDATE app_user SET display_name = $2, email = $3, updated_at = $4,
+		`UPDATE app_user SET username = $2, email = $3, display_name = $4, updated_at = $5,
 		        email_verified_at = CASE
 		            WHEN lower(trim(email)) = lower(trim($3)) THEN email_verified_at
 		            ELSE NULL END
 		  WHERE id = $1`,
-		id, displayName, email, at)
+		id, username, email, displayName, at)
 	if err != nil {
 		return fmt.Errorf("store: update profile: %w", err)
 	}

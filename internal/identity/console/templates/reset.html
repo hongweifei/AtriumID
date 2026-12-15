@@ -8,6 +8,7 @@
 <form method="post" action="/reset-password">
 <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="token" value="{{.Token}}">
 <label class="field"><span>{{T "新密码"}}</span><input name="password" type="password" required autocomplete="new-password" autofocus></label>
+<label class="field"><span>{{T "确认新密码"}}</span><input name="confirm_password" type="password" required autocomplete="new-password"></label>
 <button class="btn primary" type="submit">{{T "更新密码"}}</button>
 </form>
 <p class="login-foot lang-switch">{{range locales}}<a href="?lang={{.Code}}">{{.Name}}</a>{{end}}</p><p class="login-foot"><a href="/login">{{T "返回登录"}}</a></p>

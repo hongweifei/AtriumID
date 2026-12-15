@@ -145,6 +145,13 @@ func (s *Server) requireSession(w http.ResponseWriter, r *http.Request) (*store.
 		platform.WriteProblem(w, r, http.StatusUnauthorized, "login_required", "需要先登录")
 		return nil, false
 	}
+	return s.resolveSession(w, r, session)
+}
+
+// resolveSession enforces the account and platform-identity state on a session
+// the caller already resolved, then records that it was used. It answers with a
+// problem response only for states an HTML page must not paper over.
+func (s *Server) resolveSession(w http.ResponseWriter, r *http.Request, session *store.Session) (*store.Session, bool) {
 	if !s.requirePlatformIdentityActive(w, r, session.TenantID, session.UserID) {
 		return nil, false
 	}

@@ -112,10 +112,26 @@ func (r *Renderer) templateFor(data any) *template.Template {
 
 // Render writes one page with the console security headers.
 func (r *Renderer) Render(w http.ResponseWriter, status int, name string, data any) {
+	r.render(w, status, name, data, "")
+}
+
+// RenderWithFormAction renders one page that may also submit a form whose response
+// redirects to formActionOrigin, as the account center does when it answers an OAuth
+// client after sign-in or consent. Without that origin the browser applies the
+// form-action directive to the redirect and cancels the navigation.
+func (r *Renderer) RenderWithFormAction(w http.ResponseWriter, status int, name string, data any, formActionOrigin string) {
+	r.render(w, status, name, data, formActionOrigin)
+}
+
+func (r *Renderer) render(w http.ResponseWriter, status int, name string, data any, formActionOrigin string) {
+	csp := "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self' data:; " +
+		"connect-src 'self'; form-action 'self'"
+	if formActionOrigin != "" {
+		csp += " " + formActionOrigin
+	}
+	csp += "; base-uri 'none'; frame-ancestors 'none'"
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Content-Security-Policy",
-		"default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self' data:; "+
-			"connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
+	w.Header().Set("Content-Security-Policy", csp)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	var body bytes.Buffer

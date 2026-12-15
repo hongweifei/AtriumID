@@ -282,14 +282,25 @@ func TestSelfServicePasswordChangeRevokesLinkedSessions(t *testing.T) {
 
 	cookieRecorder := httptest.NewRecorder()
 	server.setSessionCookie(cookieRecorder, current, time.Hour)
-	form := url.Values{"current_password": {"Owner-Password-42"}, "new_password": {"Shared-Password-77"}}
-	request := httptest.NewRequest(http.MethodPost, "/self-service/password", strings.NewReader(form.Encode()))
-	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	for _, cookie := range cookieRecorder.Result().Cookies() {
-		request.AddCookie(cookie)
+	submit := func(values url.Values) *httptest.ResponseRecorder {
+		request := httptest.NewRequest(http.MethodPost, "/self-service/password", strings.NewReader(values.Encode()))
+		request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		for _, cookie := range cookieRecorder.Result().Cookies() {
+			request.AddCookie(cookie)
+		}
+		recorder := httptest.NewRecorder()
+		server.selfServicePassword(recorder, request)
+		return recorder
 	}
-	recorder := httptest.NewRecorder()
-	server.selfServicePassword(recorder, request)
+	mismatched := submit(url.Values{
+		"current_password": {"Owner-Password-42"}, "new_password": {"Shared-Password-77"},
+		"confirm_password": {"Shared-Password-78"},
+	})
+	if mismatched.Code != http.StatusBadRequest || !strings.Contains(mismatched.Body.String(), "password_mismatch") {
+		t.Fatalf("mismatched confirmation status = %d: %s", mismatched.Code, mismatched.Body.String())
+	}
+	form := url.Values{"current_password": {"Owner-Password-42"}, "new_password": {"Shared-Password-77"}, "confirm_password": {"Shared-Password-77"}}
+	recorder := submit(form)
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("password change status = %d: %s", recorder.Code, recorder.Body.String())
 	}
@@ -333,14 +344,25 @@ func TestPasswordResetUpdatesCredentialOwnerAndCutsLinkedSessions(t *testing.T) 
 
 	csrfRecorder := httptest.NewRecorder()
 	csrf := server.publicCSRF(csrfRecorder)
-	form := url.Values{"token": {rawToken}, "csrf": {csrf}, "password": {"Reset-Password-88"}}
-	request := httptest.NewRequest(http.MethodPost, "/reset-password", strings.NewReader(form.Encode()))
-	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	for _, cookie := range csrfRecorder.Result().Cookies() {
-		request.AddCookie(cookie)
+	submit := func(values url.Values) *httptest.ResponseRecorder {
+		request := httptest.NewRequest(http.MethodPost, "/reset-password", strings.NewReader(values.Encode()))
+		request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		for _, cookie := range csrfRecorder.Result().Cookies() {
+			request.AddCookie(cookie)
+		}
+		recorder := httptest.NewRecorder()
+		server.resetSubmit(recorder, request)
+		return recorder
 	}
-	recorder := httptest.NewRecorder()
-	server.resetSubmit(recorder, request)
+	mismatched := submit(url.Values{
+		"token": {rawToken}, "csrf": {csrf},
+		"password": {"Reset-Password-88"}, "confirm_password": {"Reset-Password-89"},
+	})
+	if mismatched.Code != http.StatusBadRequest || !strings.Contains(mismatched.Body.String(), "两次输入的新密码不一致") {
+		t.Fatalf("mismatched confirmation status = %d: %s", mismatched.Code, mismatched.Body.String())
+	}
+	form := url.Values{"token": {rawToken}, "csrf": {csrf}, "password": {"Reset-Password-88"}, "confirm_password": {"Reset-Password-88"}}
+	recorder := submit(form)
 	if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), "密码已更新") {
 		t.Fatalf("reset status = %d: %s", recorder.Code, recorder.Body.String())
 	}

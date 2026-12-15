@@ -43,8 +43,19 @@ func passwordAttributes(user *store.User) []string {
 }
 
 func (s *Server) selfServicePage(w http.ResponseWriter, r *http.Request) {
-	session, ok := s.requireSession(w, r)
-	if !ok {
+	session, err := s.currentSession(r)
+	if err != nil {
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	if session == nil {
+		s.renderAccountPage(w, r, http.StatusUnauthorized, "message", accountPageData{
+			Title:   "需要先登录",
+			Message: "账号自助服务需要登录后使用。请先通过你使用的应用完成登录，再打开此页面。",
+		})
+		return
+	}
+	if _, ok := s.resolveSession(w, r, session); !ok {
 		return
 	}
 	ctx := r.Context()
@@ -69,23 +80,29 @@ func (s *Server) selfServicePage(w http.ResponseWriter, r *http.Request) {
 		platform.InternalError(w, r, s.log, err)
 		return
 	}
+	permissions, err := s.st.EffectivePermissions(ctx, session.TenantID, user.ID)
+	if err != nil {
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
 	localizer := i18n.FromContext(ctx)
 	data := selfServiceData{
-		Locale:           localizer.Locale(),
-		Title:            localizer.T("账号自助服务"),
-		Notice:           localizer.T(r.URL.Query().Get("notice")),
-		CSRF:             s.publicCSRF(w),
-		Username:         user.Username,
-		DisplayName:      user.DisplayName,
-		Email:            user.Email,
-		LocalePreference: user.Locale,
-		Locales:          s.supportedLocales(),
-		TOTPEnabled:      hasTOTP,
-		RecoveryCodes:    remaining,
-		Passkeys:         credentials,
-		PasswordChanged:  owner.PasswordUpdatedAt,
-		SharedCredential: sharedCredential(user, owner),
-		CredentialOwner:  owner.Username,
+		Locale:            localizer.Locale(),
+		Title:             localizer.T("账号自助服务"),
+		Notice:            localizer.T(r.URL.Query().Get("notice")),
+		CSRF:              s.publicCSRF(w),
+		Username:          user.Username,
+		DisplayName:       user.DisplayName,
+		Email:             user.Email,
+		LocalePreference:  user.Locale,
+		Locales:           s.supportedLocales(),
+		TOTPEnabled:       hasTOTP,
+		RecoveryCodes:     remaining,
+		Passkeys:          credentials,
+		PasswordChanged:   owner.PasswordUpdatedAt,
+		SharedCredential:  sharedCredential(user, owner),
+		CredentialOwner:   owner.Username,
+		ConsoleAccessible: consoleAccessible(permissions),
 	}
 	s.console.Render(w, http.StatusOK, "selfservice", data)
 }
@@ -108,6 +125,9 @@ type selfServiceData struct {
 	// account's password and MFA factors; the page must say so before any change.
 	SharedCredential bool
 	CredentialOwner  string
+	// ConsoleAccessible reports whether the account holds management permissions,
+	// which alone justify offering the console entry from the self-service page.
+	ConsoleAccessible bool
 }
 
 func (d selfServiceData) LocaleCode() string { return d.Locale }
@@ -208,6 +228,10 @@ func (s *Server) selfServicePassword(w http.ResponseWriter, r *http.Request) {
 	}
 	current := r.PostFormValue("current_password")
 	next := r.PostFormValue("new_password")
+	if next != r.PostFormValue("confirm_password") {
+		platform.WriteProblem(w, r, http.StatusBadRequest, "password_mismatch", "两次输入的新密码不一致")
+		return
+	}
 	matches, err := auth.VerifyPassword(owner.PasswordHash, current)
 	if err != nil {
 		platform.InternalError(w, r, s.log, err)

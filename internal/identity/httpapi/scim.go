@@ -350,22 +350,6 @@ func decodeSCIMBody(r *http.Request, target any) error {
 	return decoder.Decode(target)
 }
 
-func normalizeSCIMUserName(raw string) (string, error) {
-	username := strings.TrimSpace(raw)
-	if username == "" {
-		return "", &scimValidationError{ScimType: "invalidValue", Detail: "userName 不能为空"}
-	}
-	if len(username) > 255 {
-		return "", &scimValidationError{ScimType: "invalidValue", Detail: "userName 过长"}
-	}
-	for _, character := range username {
-		if character < 0x20 || character == 0x7f {
-			return "", &scimValidationError{ScimType: "invalidValue", Detail: "userName 含有控制字符"}
-		}
-	}
-	return username, nil
-}
-
 func (input scimUserInput) primaryEmail() string {
 	for _, email := range input.Emails {
 		if email.Primary && strings.TrimSpace(email.Value) != "" {
@@ -378,17 +362,6 @@ func (input scimUserInput) primaryEmail() string {
 		}
 	}
 	return ""
-}
-
-func normalizeSCIMEmail(raw string) (string, error) {
-	email := strings.TrimSpace(raw)
-	if email == "" {
-		return "", &scimValidationError{ScimType: "invalidValue", Detail: "邮箱不能为空"}
-	}
-	if len(email) > 320 || strings.ContainsAny(email, " \t\r\n") {
-		return "", &scimValidationError{ScimType: "invalidValue", Detail: "邮箱格式无效"}
-	}
-	return email, nil
 }
 
 func (s *Server) scimListUsers(w http.ResponseWriter, r *http.Request) {
@@ -451,7 +424,7 @@ func (s *Server) scimCreateUser(w http.ResponseWriter, r *http.Request) {
 		writeSCIMError(w, http.StatusBadRequest, "invalidSyntax", "请求体无法解析")
 		return
 	}
-	username, err := normalizeSCIMUserName(input.UserName)
+	username, err := normalizeAccountName(input.UserName, "userName")
 	if err != nil {
 		writeSCIMValidation(w, err)
 		return
@@ -468,7 +441,7 @@ func (s *Server) scimCreateUser(w http.ResponseWriter, r *http.Request) {
 	if email == "" {
 		email = username + "@scim.invalid"
 	}
-	if email, err = normalizeSCIMEmail(email); err != nil {
+	if email, err = normalizeAccountEmail(email); err != nil {
 		writeSCIMValidation(w, err)
 		return
 	}
@@ -577,7 +550,7 @@ func (s *Server) scimPutUser(w http.ResponseWriter, r *http.Request) {
 		writeSCIMError(w, http.StatusBadRequest, "invalidSyntax", "请求体无法解析")
 		return
 	}
-	username, err := normalizeSCIMUserName(input.UserName)
+	username, err := normalizeAccountName(input.UserName, "userName")
 	if err != nil {
 		writeSCIMValidation(w, err)
 		return
@@ -590,7 +563,7 @@ func (s *Server) scimPutUser(w http.ResponseWriter, r *http.Request) {
 	if email == "" {
 		email = user.Email
 	}
-	if email, err = normalizeSCIMEmail(email); err != nil {
+	if email, err = normalizeAccountEmail(email); err != nil {
 		writeSCIMValidation(w, err)
 		return
 	}
@@ -627,7 +600,7 @@ func (s *Server) scimPatchUser(w http.ResponseWriter, r *http.Request) {
 	}
 	username := user.Username
 	if changes.UserName != nil {
-		username, err = normalizeSCIMUserName(*changes.UserName)
+		username, err = normalizeAccountName(*changes.UserName, "userName")
 		if err != nil {
 			writeSCIMValidation(w, err)
 			return
@@ -643,7 +616,7 @@ func (s *Server) scimPatchUser(w http.ResponseWriter, r *http.Request) {
 	}
 	email := user.Email
 	if changes.Email != nil {
-		email, err = normalizeSCIMEmail(*changes.Email)
+		email, err = normalizeAccountEmail(*changes.Email)
 		if err != nil {
 			writeSCIMValidation(w, err)
 			return
@@ -695,7 +668,7 @@ func (s *Server) applySCIMUserUpdate(w http.ResponseWriter, r *http.Request, use
 	var revoked []uuid.UUID
 	err := s.st.InTx(r.Context(), func(tx *store.Store) error {
 		if profileChanged {
-			if err := tx.UpdateUserSCIMProfile(r.Context(), user.ID, username, email, displayName, now); err != nil {
+			if err := tx.UpdateUserProfile(r.Context(), user.ID, username, email, displayName, now); err != nil {
 				return err
 			}
 		}

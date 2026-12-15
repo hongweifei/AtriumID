@@ -28,7 +28,6 @@
       <label class="field"><span>{{T "动态验证码（已绑定时填写）"}}</span><input id="otp" name="otp" inputmode="numeric" autocomplete="one-time-code" placeholder="{{T "6 位数字，可留空"}}"></label>
       <button class="btn primary" type="submit">{{T "进入后台"}}</button>
     </form>
-    <p class="login-foot">{{T "管理员账号与初始口令见部署时生成的"}} <code>bootstrap.json</code>{{T "。"}}</p>
   </div>
 </div>
 <p class="login-foot lang-switch">{{range locales}}<a href="?lang={{.Code}}">{{.Name}}</a>{{end}}</p>

@@ -6,7 +6,6 @@
 <div class="login-brand"><span class="brand-mark">A</span><span class="brand-text"><strong>Atrium</strong><small>{{.Tenant}}</small></span></div>
 <h1>{{T "创建账号"}}</h1><p class="muted">{{T "注册后需要通过邮箱验证才能登录。"}}</p>
 {{if .Error}}<div class="alert">{{T .Error}}</div>{{end}}
-{{if .Disabled}}<div class="alert">{{T "当前部署尚未配置邮件服务，暂时不能自助注册。"}}</div>{{end}}
 <form method="post" action="/register">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
 <label class="field"><span>{{T "账号"}}</span><input name="username" required autocomplete="username"></label>

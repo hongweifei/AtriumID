@@ -96,7 +96,7 @@ func TestPlatformIdentityDirectoryLifecycle(t *testing.T) {
 
 	// A rename follows the canonical email only when every live member agrees.
 	newEmail := "renamed-" + suffix + "@example.test"
-	if err := st.UpdateUserProfile(ctx, first.ID, "第一", newEmail, now); err != nil {
+	if err := st.UpdateUserProfile(ctx, first.ID, first.Username, newEmail, "第一", now); err != nil {
 		t.Fatalf("rename first: %v", err)
 	}
 	identity, err = st.PlatformIdentityByEmail(ctx, newEmail)
@@ -107,7 +107,7 @@ func TestPlatformIdentityDirectoryLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("canonical email lost: %v", err)
 	}
-	if err := st.UpdateUserProfile(ctx, second.ID, "第二", newEmail, now); err != nil {
+	if err := st.UpdateUserProfile(ctx, second.ID, second.Username, newEmail, "第二", now); err != nil {
 		t.Fatalf("rename second: %v", err)
 	}
 	identity, err = st.PlatformIdentityByEmail(ctx, newEmail)
@@ -409,7 +409,7 @@ func TestPlatformEmailVerificationMergeAndProfileChange(t *testing.T) {
 	// Changing the address clears verification and, under the verified policy, leaves the
 	// canonical directory key alone until the new address is proven.
 	newEmail := "changed-" + suffix + "@example.test"
-	if err := st.UpdateUserProfile(ctx, established.ID, "改名", newEmail, now.Add(time.Minute)); err != nil {
+	if err := st.UpdateUserProfile(ctx, established.ID, established.Username, newEmail, "改名", now.Add(time.Minute)); err != nil {
 		t.Fatalf("update profile: %v", err)
 	}
 	updated, err := st.UserByID(ctx, established.ID)
@@ -504,7 +504,7 @@ func TestPlatformEmailVerificationRelinkCases(t *testing.T) {
 	// relinked, the sibling keeps the original canonical row and no empty row is created.
 	st.SetEmailLinkPolicy(store.EmailLinkVerified)
 	movedEmail := "moved-" + suffix + "@example.test"
-	if err := st.UpdateUserProfile(ctx, first.ID, "移动", movedEmail, now.Add(time.Minute)); err != nil {
+	if err := st.UpdateUserProfile(ctx, first.ID, first.Username, movedEmail, "移动", now.Add(time.Minute)); err != nil {
 		t.Fatalf("update profile: %v", err)
 	}
 	if err := st.SetUserEmailVerified(ctx, first.ID, now.Add(2*time.Minute)); err != nil {
@@ -535,7 +535,7 @@ func TestPlatformEmailVerificationRelinkCases(t *testing.T) {
 		t.Fatalf("private identity: %v", err)
 	}
 	renamedEmail := "renamed-" + suffix + "@example.test"
-	if err := st.UpdateUserProfile(ctx, private.ID, "改名", renamedEmail, now.Add(3*time.Minute)); err != nil {
+	if err := st.UpdateUserProfile(ctx, private.ID, private.Username, renamedEmail, "改名", now.Add(3*time.Minute)); err != nil {
 		t.Fatalf("rename private: %v", err)
 	}
 	if err := st.SetUserEmailVerified(ctx, private.ID, now.Add(3*time.Minute)); err != nil {
@@ -595,7 +595,7 @@ func TestSCIMEmailUpdateClearsVerificationAndHonorsPolicy(t *testing.T) {
 		t.Fatalf("all identity: %v", err)
 	}
 	allNewEmail := "scim-all-new-" + suffix + "@example.test"
-	if err := st.UpdateUserSCIMProfile(ctx, allUser.ID, "scim-all-"+suffix, allNewEmail, "SCIM All", now.Add(time.Minute)); err != nil {
+	if err := st.UpdateUserProfile(ctx, allUser.ID, "scim-all-"+suffix, allNewEmail, "SCIM All", now.Add(time.Minute)); err != nil {
 		t.Fatalf("scim update under all: %v", err)
 	}
 	allUpdated, err := st.UserByID(ctx, allUser.ID)
@@ -621,7 +621,7 @@ func TestSCIMEmailUpdateClearsVerificationAndHonorsPolicy(t *testing.T) {
 		t.Fatalf("other identity: %v", err)
 	}
 	st.SetEmailLinkPolicy(store.EmailLinkAll)
-	if err := st.UpdateUserSCIMProfile(ctx, other.ID, "scim-all-other-"+suffix, allNewEmail, "SCIM Other", now.Add(2*time.Minute)); err != nil {
+	if err := st.UpdateUserProfile(ctx, other.ID, "scim-all-other-"+suffix, allNewEmail, "SCIM Other", now.Add(2*time.Minute)); err != nil {
 		t.Fatalf("scim update to owned email: %v", err)
 	}
 	keptOther, err := st.PlatformIdentityForUser(ctx, tenantB.ID, other.ID)
@@ -638,7 +638,7 @@ func TestSCIMEmailUpdateClearsVerificationAndHonorsPolicy(t *testing.T) {
 		t.Fatalf("verified identity: %v", err)
 	}
 	verifiedNewEmail := "scim-verified-new-" + suffix + "@example.test"
-	if err := st.UpdateUserSCIMProfile(ctx, verifiedUser.ID, "scim-verified-"+suffix, verifiedNewEmail, "SCIM Verified", now.Add(3*time.Minute)); err != nil {
+	if err := st.UpdateUserProfile(ctx, verifiedUser.ID, "scim-verified-"+suffix, verifiedNewEmail, "SCIM Verified", now.Add(3*time.Minute)); err != nil {
 		t.Fatalf("scim update under verified: %v", err)
 	}
 	verifiedUpdated, err := st.UserByID(ctx, verifiedUser.ID)
@@ -662,7 +662,7 @@ func TestSCIMEmailUpdateClearsVerificationAndHonorsPolicy(t *testing.T) {
 		t.Fatalf("manual identity: %v", err)
 	}
 	manualNewEmail := "scim-manual-new-" + suffix + "@example.test"
-	if err := st.UpdateUserSCIMProfile(ctx, manualUser.ID, "scim-manual-"+suffix, manualNewEmail, "SCIM Manual", now.Add(4*time.Minute)); err != nil {
+	if err := st.UpdateUserProfile(ctx, manualUser.ID, "scim-manual-"+suffix, manualNewEmail, "SCIM Manual", now.Add(4*time.Minute)); err != nil {
 		t.Fatalf("scim update under manual: %v", err)
 	}
 	keptManual, err := st.PlatformIdentityForUser(ctx, tenant.ID, manualUser.ID)

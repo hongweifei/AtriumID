@@ -327,13 +327,8 @@ func (s *Server) consoleLoginPage(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	nonce := randomNonce()
-	http.SetCookie(w, &http.Cookie{
-		Name: consoleLoginCookie, Value: s.signedValue(nonce), Path: "/console",
-		HttpOnly: true, Secure: !s.cfg.InsecureHTTP, SameSite: http.SameSiteStrictMode, MaxAge: 600,
-	})
 	s.renderConsoleLogin(w, r, http.StatusOK, consoleView{
-		Title: "管理控制台登录", LoginCSRF: s.signedValue(nonce), Tenant: nil, ReturnTo: returnTo,
+		Title: "管理控制台登录", ReturnTo: returnTo,
 	}, tenantSlug)
 }
 
@@ -356,7 +351,22 @@ func (s *Server) verifyLoginNonce(r *http.Request, submitted string) bool {
 	return subtleEqual(cookie.Value, submitted)
 }
 
+// consoleLoginToken issues the nonce for one console login form and stores the
+// same value in the cookie its submission is checked against. Rendering is the
+// only place that issues it: a form carrying a token the browser does not hold
+// is rejected as expired, so every render replaces both halves together.
+func (s *Server) consoleLoginToken(w http.ResponseWriter) string {
+	nonce := randomNonce()
+	signed := s.signedValue(nonce)
+	http.SetCookie(w, &http.Cookie{
+		Name: consoleLoginCookie, Value: signed, Path: "/console",
+		HttpOnly: true, Secure: !s.cfg.InsecureHTTP, SameSite: http.SameSiteStrictMode, MaxAge: 600,
+	})
+	return signed
+}
+
 func (s *Server) renderConsoleLogin(w http.ResponseWriter, r *http.Request, status int, view consoleView, tenantSlug string) {
+	view.LoginCSRF = s.consoleLoginToken(w)
 	localizer := i18n.FromContext(r.Context())
 	view.Locale = localizer.Locale()
 	view.Title = localizer.T(view.Title)
@@ -380,7 +390,7 @@ func (s *Server) consoleLoginSubmit(w http.ResponseWriter, r *http.Request) {
 	returnTo := safeSAMLLoginReturnTo(r.PostFormValue("return_to"))
 	if !s.verifyLoginNonce(r, r.PostFormValue("csrf")) {
 		s.renderConsoleLogin(w, r, http.StatusForbidden, consoleView{
-			Title: "管理控制台登录", Error: "页面已过期，请重新打开登录页。", LoginCSRF: s.signedValue(randomNonce()),
+			Title: "管理控制台登录", Error: "页面已过期，请重新打开登录页。",
 			ReturnTo: returnTo,
 		}, tenantSlug)
 		return
@@ -395,7 +405,7 @@ func (s *Server) consoleLoginSubmit(w http.ResponseWriter, r *http.Request) {
 	}
 	password := r.PostFormValue("password")
 	otp := strings.TrimSpace(r.PostFormValue("otp"))
-	view := consoleView{Title: "管理控制台登录", LoginCSRF: s.signedValue(randomNonce()), ReturnTo: returnTo}
+	view := consoleView{Title: "管理控制台登录", ReturnTo: returnTo}
 	tenant, err := s.st.TenantBySlug(ctx, tenantSlug)
 	if err != nil {
 		view.Error = "租户标识或账号不正确"
