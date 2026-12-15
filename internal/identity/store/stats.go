@@ -77,6 +77,48 @@ func (s *Store) SearchUsers(ctx context.Context, tenantID uuid.UUID, term string
 	return out, rows.Err()
 }
 
+// SearchUsersPage filters users by status and returns one deterministically ordered
+// page together with the total number of matching users.
+func (s *Store) SearchUsersPage(ctx context.Context, tenantID uuid.UUID, term, status string, limit, offset int) ([]User, int, error) {
+	status = normalizeListStatus(status, "active", "pending", "disabled", "archived")
+	if limit < 0 {
+		limit = 0
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	pattern := "%" + escapeLike(term) + "%"
+	where := `tenant_id = $1
+		    AND ($2 = '' OR username ILIKE $3 ESCAPE '\' OR email ILIKE $3 ESCAPE '\' OR display_name ILIKE $3 ESCAPE '\')
+		    AND ($4 = '' OR status = $4)`
+	args := []any{tenantID, term, pattern, status}
+	var total int
+	if err := s.q().QueryRow(ctx, `SELECT count(*) FROM app_user WHERE `+where, args...).Scan(&total); err != nil {
+		return nil, 0, fmt.Errorf("store: count users: %w", err)
+	}
+	if limit == 0 {
+		return []User{}, total, nil
+	}
+	pageArgs := append(append([]any{}, args...), limit, offset)
+	rows, err := s.q().Query(ctx,
+		`SELECT `+userColumns+` FROM app_user WHERE `+where+`
+		  ORDER BY username, id
+		  LIMIT $5 OFFSET $6`, pageArgs...)
+	if err != nil {
+		return nil, 0, fmt.Errorf("store: page users: %w", err)
+	}
+	defer rows.Close()
+	out := make([]User, 0, limit)
+	for rows.Next() {
+		user, err := scanUser(rows)
+		if err != nil {
+			return nil, 0, err
+		}
+		out = append(out, *user)
+	}
+	return out, total, rows.Err()
+}
+
 // ListOrgUnits returns every organisation node of a tenant in tree order.
 func (s *Store) ListOrgUnits(ctx context.Context, tenantID uuid.UUID) ([]OrgUnit, error) {
 	rows, err := s.q().Query(ctx,

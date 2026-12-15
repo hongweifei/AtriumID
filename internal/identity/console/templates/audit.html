@@ -8,22 +8,22 @@
 </div>
 <form class="toolbar" method="get" action="/console/audit">
   <input name="action" value="{{.Action}}" placeholder="{{T "按操作前缀过滤，例如 identity.user."}}" aria-label="{{T "审计操作过滤"}}">
-  <select data-table-status="#auditTable" aria-label="{{T "状态"}}">
-    <option value="all">{{T "全部状态"}}</option>
-    <option value="success">{{statusName "success"}}</option>
-    <option value="failure">{{statusName "failure"}}</option>
-    <option value="denied">{{statusName "denied"}}</option>
-    <option value="error">{{statusName "error"}}</option>
+  <select name="outcome" aria-label="{{T "状态"}}">
+    <option value=""{{if eq .Outcome ""}} selected{{end}}>{{T "全部状态"}}</option>
+    <option value="success"{{if eq .Outcome "success"}} selected{{end}}>{{statusName "success"}}</option>
+    <option value="failure"{{if eq .Outcome "failure"}} selected{{end}}>{{statusName "failure"}}</option>
+    <option value="denied"{{if eq .Outcome "denied"}} selected{{end}}>{{statusName "denied"}}</option>
+    <option value="error"{{if eq .Outcome "error"}} selected{{end}}>{{statusName "error"}}</option>
   </select>
   <button class="btn secondary" type="submit">{{T "过滤"}}</button>
-  {{if .Action}}<a class="btn ghost" href="/console/audit">{{T "清除"}}</a>{{end}}
-  <span class="badge neutral">{{TN "%d 项" (len .Entries)}}</span>
+  {{if or .Action .Outcome}}<a class="btn ghost" href="/console/audit">{{T "清除"}}</a>{{end}}
+  <span class="badge neutral">{{TN "%d 项" .Total}}</span>
 </form>
 <section class="panel">
   <div class="panel-head">
     <h2>{{T "校验哈希链"}}</h2>
     {{if .Verified}}<span class="badge success">{{T "健康"}}</span>{{else if .VerifyError}}<span class="badge danger">{{T "失败"}}</span>{{end}}
-    <div class="actions"><a class="btn small secondary" href="/console/audit?verify=1&action={{.Action}}">{{T "校验哈希链"}}</a></div>
+    <div class="actions"><a class="btn small secondary" href="{{.VerifyURL}}">{{T "校验哈希链"}}</a></div>
   </div>
   <div class="panel-body">
     {{if .Verified}}
@@ -36,12 +36,12 @@
   </div>
 </section>
 <section class="panel">
-  <div class="panel-head"><h2>{{T "审计"}}</h2><span class="muted">{{if .Action}}<code>{{.Action}}</code>{{else}}{{TN "%d 项" (len .Entries)}}{{end}}</span></div>
+  <div class="panel-head"><h2>{{T "审计"}}</h2><span class="muted">{{if .Action}}<code>{{.Action}}</code> · {{end}}{{TN "%d 项" .Total}}</span></div>
   <div class="panel-body flush table-wrap">
-    <table id="auditTable" class="table-cards table-wide" data-table data-page-size="50">
+    <table id="auditTable" class="table-cards table-wide">
       <thead><tr><th>{{T "序号"}}</th><th>{{T "时间"}}</th><th>{{T "操作"}}</th><th>{{T "操作者"}}</th><th>{{T "目标"}}</th><th>{{T "结果"}}</th></tr></thead>
       <tbody>
-      {{range .Entries}}<tr data-status="{{.Outcome}}">
+      {{range .Entries}}<tr>
         <td class="mono muted" data-label="{{T "序号"}}">{{.Seq}}</td>
         <td class="muted" data-label="{{T "时间"}}">{{timefmt .OccurredAt}}</td>
         <td data-label="{{T "操作"}}"><div>{{actionName .Action}}</div><span class="muted mono">{{.Action}}</span></td>
@@ -50,11 +50,16 @@
         <td data-label="{{T "结果"}}"><span class="badge {{statusTone .Outcome}}">{{statusName .Outcome}}</span></td>
       </tr>
       {{else}}<tr><td colspan="6" class="empty">
+        {{if or .Action .Outcome}}
+        <p>{{T "没有匹配的记录"}}</p>
+        <a class="btn small secondary" href="/console/audit">{{T "清除"}}</a>
+        {{else}}
         <p>{{T "没有审计记录"}}</p>
-        {{if .Action}}<a class="btn small secondary" href="/console/audit">{{T "清除"}}</a>{{end}}
+        {{end}}
       </td></tr>{{end}}
       </tbody>
     </table>
   </div>
+  {{template "console_pager" .}}
 </section>
 {{template "console_end" .}}{{end}}

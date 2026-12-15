@@ -26,6 +26,14 @@ type consoleSAMLRow struct {
 type consoleSAMLData struct {
 	consoleView
 	Providers   []consoleSAMLRow
+	Query       string
+	Status      string
+	Page        int
+	PageSize    int
+	Total       int
+	PageCount   int
+	PrevURL     string
+	NextURL     string
 	MetadataURL string
 	SSOURL      string
 	SLOURL      string
@@ -62,7 +70,21 @@ func (s *Server) samlSigningCertificatePEM() string {
 }
 
 func (s *Server) samlPageData(ctx context.Context, state *consoleContext) (consoleSAMLData, error) {
-	providers, err := s.st.ListSAMLServiceProviders(ctx, state.Tenant.ID)
+	return s.samlPageDataFor(ctx, state, "", "", 1)
+}
+
+func (s *Server) samlPageDataFor(ctx context.Context, state *consoleContext, query, status string, page int) (consoleSAMLData, error) {
+	filters := url.Values{}
+	if query != "" {
+		filters.Set("q", query)
+	}
+	if status != "" {
+		filters.Set("status", status)
+	}
+	providers, pager, err := loadConsolePage("/console/saml", filters, page, consoleSAMLPageSize,
+		func(limit, offset int) ([]store.SAMLServiceProvider, int, error) {
+			return s.st.ListSAMLServiceProvidersPage(ctx, state.Tenant.ID, query, status, limit, offset)
+		})
 	if err != nil {
 		return consoleSAMLData{}, err
 	}
@@ -73,7 +95,10 @@ func (s *Server) samlPageData(ctx context.Context, state *consoleContext) (conso
 	}
 	return consoleSAMLData{
 		consoleView: s.newConsoleView(ctx, "SAML 应用", "saml"),
-		Providers:   rows, MetadataURL: metadataURL, SSOURL: ssoURL, SLOURL: sloURL,
+		Providers:   rows, Query: query, Status: status,
+		Page: pager.Page, PageSize: pager.PageSize, Total: pager.Total, PageCount: pager.PageCount,
+		PrevURL: pager.PrevURL, NextURL: pager.NextURL,
+		MetadataURL: metadataURL, SSOURL: ssoURL, SLOURL: sloURL,
 		SigningCert: s.samlSigningCertificatePEM(), IdPEnabled: s.samlSigning != nil,
 	}, nil
 }
@@ -84,7 +109,10 @@ func (s *Server) consoleSAML(w http.ResponseWriter, r *http.Request) {
 	if !s.consoleRequireView(w, r, state, "saml.sp.read") {
 		return
 	}
-	data, err := s.samlPageData(ctx, state)
+	query := strings.TrimSpace(r.URL.Query().Get("q"))
+	status := parseListFilter(r.URL.Query().Get("status"), consoleSAMLStatuses...)
+	page := parsePageParam(r.URL.Query().Get("page"))
+	data, err := s.samlPageDataFor(ctx, state, query, status, page)
 	if err != nil {
 		platform.InternalError(w, r, s.log, err)
 		return

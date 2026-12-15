@@ -7,18 +7,20 @@
   </div>
   <div class="actions"><a class="btn primary" href="#create-space">{{T "创建空间"}}</a></div>
 </div>
-<div class="toolbar">
-  <input type="search" data-table-filter="#spacesTable" placeholder="{{T "搜索"}}" aria-label="{{T "协作空间"}}" autocomplete="off">
-  <select data-table-status="#spacesTable" aria-label="{{T "状态"}}">
-    <option value="all">{{T "全部状态"}}</option>
-    <option value="pending">{{statusName "pending"}}</option>
-    <option value="ready">{{statusName "ready"}}</option>
+<form class="toolbar" method="get" action="/console/spaces">
+  <input type="search" name="q" value="{{.Query}}" placeholder="{{T "搜索"}}" aria-label="{{T "协作空间"}}" autocomplete="off">
+  <select name="status" aria-label="{{T "状态"}}">
+    <option value="" {{if eq .Status ""}}selected{{end}}>{{T "全部状态"}}</option>
+    <option value="pending" {{if eq .Status "pending"}}selected{{end}}>{{statusName "pending"}}</option>
+    <option value="ready" {{if eq .Status "ready"}}selected{{end}}>{{statusName "ready"}}</option>
   </select>
-</div>
+  <button class="btn secondary" type="submit">{{T "搜索"}}</button>
+  {{if or .Query .Status}}<a class="btn ghost" href="/console/spaces">{{T "清除"}}</a>{{end}}
+</form>
 <section class="panel">
-  <div class="panel-head"><h2>{{T "协作空间"}}</h2><span class="muted">{{Tf "%d 个" (len .Spaces)}}</span></div>
+  <div class="panel-head"><h2>{{T "协作空间"}}</h2><span class="muted">{{Tf "%d 个" .Total}}</span></div>
   <div class="panel-body flush table-wrap">
-    <table id="spacesTable" class="table-cards" data-table data-page-size="10">
+    <table class="table-cards">
       <thead><tr><th>{{T "标识"}}</th><th>{{T "名称"}}</th><th>{{T "状态"}}</th><th>{{T "房间"}}</th><th>{{T "加密"}}</th></tr></thead>
       <tbody>
       {{range .Spaces}}<tr data-status="{{.Status}}">
@@ -28,10 +30,13 @@
         <td class="mono muted" data-label="{{T "房间"}}">{{.MatrixRoomID}}</td>
         <td data-label="{{T "加密"}}">{{if .Encrypted}}<span class="badge success">{{T "已加密"}}</span>{{else}}<span class="badge neutral">{{T "明文"}}</span>{{end}}</td>
       </tr>
-      {{else}}<tr><td colspan="5" class="empty">{{T "尚未创建空间"}}</td></tr>{{end}}
+      {{else}}<tr><td colspan="5" class="empty">
+        {{if or .Query .Status}}<p>{{T "没有匹配的记录"}}</p><a class="btn small secondary" href="/console/spaces">{{T "清除"}}</a>{{else}}{{T "尚未创建空间"}}{{end}}
+      </td></tr>{{end}}
       </tbody>
     </table>
   </div>
+  {{template "console_pager" .}}
 </section>
 {{if .Allow "collab.space.manage"}}
 <section class="form-section" id="create-space">

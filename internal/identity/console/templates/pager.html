@@ -1,0 +1,7 @@
+{{define "console_pager"}}{{if gt .Total 0}}
+<nav class="table-pager" role="navigation" aria-label="{{T "表格分页"}}">
+  <span class="table-pager-status" aria-live="polite">{{Tf "第 %d / %d 页" .Page .PageCount}} · {{TN "%d 项" .Total}}</span>
+  {{if .PrevURL}}<a class="btn small secondary" href="{{.PrevURL}}" rel="prev">{{T "上一页"}}</a>{{else}}<button class="btn small secondary" type="button" disabled>{{T "上一页"}}</button>{{end}}
+  {{if .NextURL}}<a class="btn small secondary" href="{{.NextURL}}" rel="next">{{T "下一页"}}</a>{{else}}<button class="btn small secondary" type="button" disabled>{{T "下一页"}}</button>{{end}}
+</nav>
+{{end}}{{end}}

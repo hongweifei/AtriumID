@@ -456,6 +456,7 @@ legend { margin-bottom: 12px; font-size: 14px; font-weight: 650; }
 .table-wrap table.table-wide th,
 .table-wrap table.table-wide td { white-space: nowrap; }
 .table-pager { display: flex; align-items: center; justify-content: flex-end; gap: 10px; flex-wrap: wrap; margin-top: 8px; padding: 4px 2px; }
+.panel > .table-pager { margin: 0; padding: 12px 18px; border-top: 1px solid var(--line); }
 .table-pager-status { margin-right: auto; color: var(--muted); font-size: 12px; }
 .table-pager .btn { min-height: 40px; }
 .table-pager .btn[disabled] { opacity: .45; cursor: default; }
@@ -722,6 +723,7 @@ details.panel > summary + .panel-body { border-top: 1px solid var(--line); }
 }
 
 @media (max-width: 560px) {
+  .panel > .table-pager { padding: 10px 14px; }
   .self-shell .topbar-user .name { display: none; }
   .topbar { gap: 6px; padding: 0 10px; }
   .page { padding: 18px 14px 40px; }

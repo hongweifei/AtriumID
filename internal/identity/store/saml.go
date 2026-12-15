@@ -79,6 +79,48 @@ func (s *Store) ListSAMLServiceProviders(ctx context.Context, tenantID uuid.UUID
 	return out, rows.Err()
 }
 
+// ListSAMLServiceProvidersPage filters relying parties by a literal search term and
+// enabled/disabled status, returning one page and the matching total.
+func (s *Store) ListSAMLServiceProvidersPage(ctx context.Context, tenantID uuid.UUID, query, status string, limit, offset int) ([]SAMLServiceProvider, int, error) {
+	status = normalizeListStatus(status, "enabled", "disabled")
+	if limit < 0 {
+		limit = 0
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	pattern := "%" + escapeLike(query) + "%"
+	where := `tenant_id = $1
+		    AND ($2 = '' OR entity_id ILIKE $3 ESCAPE '\' OR display_name ILIKE $3 ESCAPE '\' OR acs_url ILIKE $3 ESCAPE '\')
+		    AND ($4 = '' OR enabled = ($4 = 'enabled'))`
+	args := []any{tenantID, query, pattern, status}
+	var total int
+	if err := s.q().QueryRow(ctx, `SELECT count(*) FROM saml_service_provider WHERE `+where, args...).Scan(&total); err != nil {
+		return nil, 0, fmt.Errorf("store: count saml service providers: %w", err)
+	}
+	if limit == 0 {
+		return []SAMLServiceProvider{}, total, nil
+	}
+	pageArgs := append(append([]any{}, args...), limit, offset)
+	rows, err := s.q().Query(ctx,
+		`SELECT `+samlServiceProviderColumns+` FROM saml_service_provider WHERE `+where+`
+		  ORDER BY created_at DESC, entity_id, id
+		  LIMIT $5 OFFSET $6`, pageArgs...)
+	if err != nil {
+		return nil, 0, fmt.Errorf("store: page saml service providers: %w", err)
+	}
+	defer rows.Close()
+	out := make([]SAMLServiceProvider, 0, limit)
+	for rows.Next() {
+		sp, err := scanSAMLServiceProvider(rows)
+		if err != nil {
+			return nil, 0, err
+		}
+		out = append(out, *sp)
+	}
+	return out, total, rows.Err()
+}
+
 // SAMLServiceProviderByID resolves one relying party inside a tenant.
 func (s *Store) SAMLServiceProviderByID(ctx context.Context, tenantID, id uuid.UUID) (*SAMLServiceProvider, error) {
 	return scanSAMLServiceProvider(s.q().QueryRow(ctx,

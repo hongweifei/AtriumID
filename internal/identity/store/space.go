@@ -77,6 +77,48 @@ func (s *Store) ListSpaces(ctx context.Context, tenantID uuid.UUID) ([]Space, er
 	return out, rows.Err()
 }
 
+// ListSpacesPage filters spaces by a literal search term and pending/ready status,
+// returning one page and the matching total.
+func (s *Store) ListSpacesPage(ctx context.Context, tenantID uuid.UUID, query, status string, limit, offset int) ([]Space, int, error) {
+	status = normalizeListStatus(status, "pending", "ready")
+	if limit < 0 {
+		limit = 0
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	pattern := "%" + escapeLike(query) + "%"
+	where := `tenant_id = $1
+		    AND ($2 = '' OR key ILIKE $3 ESCAPE '\' OR name ILIKE $3 ESCAPE '\')
+		    AND ($4 = '' OR status = $4)`
+	args := []any{tenantID, query, pattern, status}
+	var total int
+	if err := s.q().QueryRow(ctx, `SELECT count(*) FROM collaboration_space WHERE `+where, args...).Scan(&total); err != nil {
+		return nil, 0, fmt.Errorf("store: count spaces: %w", err)
+	}
+	if limit == 0 {
+		return []Space{}, total, nil
+	}
+	pageArgs := append(append([]any{}, args...), limit, offset)
+	rows, err := s.q().Query(ctx,
+		`SELECT `+spaceColumns+` FROM collaboration_space WHERE `+where+`
+		  ORDER BY key, id
+		  LIMIT $5 OFFSET $6`, pageArgs...)
+	if err != nil {
+		return nil, 0, fmt.Errorf("store: page spaces: %w", err)
+	}
+	defer rows.Close()
+	out := make([]Space, 0, limit)
+	for rows.Next() {
+		sp, err := scanSpace(rows)
+		if err != nil {
+			return nil, 0, err
+		}
+		out = append(out, *sp)
+	}
+	return out, total, rows.Err()
+}
+
 // SetSpaceRoom records the provisioned room.
 func (s *Store) SetSpaceRoom(ctx context.Context, id uuid.UUID, roomID, status string, at time.Time) error {
 	tag, err := s.q().Exec(ctx,

@@ -151,6 +151,61 @@ func (s *Store) QueryAudit(ctx context.Context, filter AuditFilter) ([]AuditEntr
 	return out, rows.Err()
 }
 
+// QueryAuditPage applies the same filters as QueryAudit and returns one ascending
+// sequence page together with the total number of matching entries. Action prefixes are
+// matched literally so % and _ are not wildcards.
+func (s *Store) QueryAuditPage(ctx context.Context, filter AuditFilter, limit, offset int) ([]AuditEntry, int, error) {
+	filter.Outcome = normalizeListStatus(filter.Outcome, "success", "failure", "denied", "error")
+	if limit < 0 {
+		limit = 0
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	actionPattern := escapeLike(filter.ActionPrefix) + "%"
+	where := `($1::uuid IS NULL OR tenant_id = $1::uuid)
+		    AND ($2::text = '' OR actor_id = $2)
+		    AND ($3::text = '' OR action LIKE $4 ESCAPE '\')
+		    AND ($5::text = '' OR target_id = $5)
+		    AND ($6::text = '' OR outcome = $6)
+		    AND ($7::timestamptz IS NULL OR occurred_at >= $7)
+		    AND ($8::timestamptz IS NULL OR occurred_at <= $8)
+		    AND seq > $9`
+	args := []any{filter.TenantID, filter.ActorID, filter.ActionPrefix, actionPattern,
+		filter.TargetID, filter.Outcome, filter.From, filter.To, filter.AfterSeq}
+	var total int
+	if err := s.q().QueryRow(ctx, `SELECT count(*) FROM audit_log WHERE `+where, args...).Scan(&total); err != nil {
+		return nil, 0, fmt.Errorf("store: count audit: %w", err)
+	}
+	if limit == 0 {
+		return []AuditEntry{}, total, nil
+	}
+	pageArgs := append(append([]any{}, args...), limit, offset)
+	rows, err := s.q().Query(ctx,
+		`SELECT seq, id, occurred_at, tenant_id, actor_type, actor_id, action, target_type, target_id,
+		        outcome, COALESCE(host(source_ip), ''), request_id, detail_canonical, prev_hash, hash
+		   FROM audit_log
+		  WHERE `+where+`
+		  ORDER BY seq
+		  LIMIT $10 OFFSET $11`, pageArgs...)
+	if err != nil {
+		return nil, 0, fmt.Errorf("store: page audit: %w", err)
+	}
+	defer rows.Close()
+	out := make([]AuditEntry, 0, limit)
+	for rows.Next() {
+		var e AuditEntry
+		var detail string
+		if err := rows.Scan(&e.Seq, &e.ID, &e.OccurredAt, &e.TenantID, &e.ActorType, &e.ActorID, &e.Action,
+			&e.TargetType, &e.TargetID, &e.Outcome, &e.SourceIP, &e.RequestID, &detail, &e.PrevHash, &e.Hash); err != nil {
+			return nil, 0, err
+		}
+		e.Detail = json.RawMessage(detail)
+		out = append(out, e)
+	}
+	return out, total, rows.Err()
+}
+
 // AuditWindow reads a contiguous chain segment for verification.
 func (s *Store) AuditWindow(ctx context.Context, fromSeq, limit int64) ([]audit.Entry, error) {
 	rows, err := s.q().Query(ctx,

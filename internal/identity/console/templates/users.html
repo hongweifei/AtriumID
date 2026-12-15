@@ -11,18 +11,18 @@
     <a class="btn secondary" href="/console/directory">{{T "目录"}}</a>
   </div>
 </div>
-{{if .NewPassword}}<div class="notice" role="status"><span class="flash-text">{{T "已创建用户"}} <code>{{.NewUsername}}</code>，{{T "初始口令"}} <code id="newPassword">{{.NewPassword}}</code> {{T "只显示一次。"}}</span><button class="btn small secondary" type="button" data-copy="#newPassword">{{T "复制"}}</button></div>{{end}}
+{{if .NewPassword}}<div class="notice" role="status"><span class="flash-text">{{T "已创建用户"}} <code>{{.NewUsername}}</code> · {{T "初始口令"}} <code id="newPassword">{{.NewPassword}}</code> {{T "只显示一次。"}}</span><button class="btn small secondary" type="button" data-copy="#newPassword">{{T "复制"}}</button></div>{{end}}
 <form class="toolbar" method="get" action="/console/users">
   <input name="q" value="{{.Query}}" placeholder="{{T "搜索用户"}}" aria-label="{{T "搜索用户"}}">
-  <select data-table-status="#usersTable" aria-label="{{T "状态"}}">
-    <option value="all">{{T "全部状态"}}</option>
-    <option value="active">{{statusName "active"}}</option>
-    <option value="pending">{{statusName "pending"}}</option>
-    <option value="disabled">{{statusName "disabled"}}</option>
-    <option value="archived">{{statusName "archived"}}</option>
+  <select name="status" aria-label="{{T "状态"}}">
+    <option value=""{{if eq .Status ""}} selected{{end}}>{{T "全部状态"}}</option>
+    <option value="active"{{if eq .Status "active"}} selected{{end}}>{{statusName "active"}}</option>
+    <option value="pending"{{if eq .Status "pending"}} selected{{end}}>{{statusName "pending"}}</option>
+    <option value="disabled"{{if eq .Status "disabled"}} selected{{end}}>{{statusName "disabled"}}</option>
+    <option value="archived"{{if eq .Status "archived"}} selected{{end}}>{{statusName "archived"}}</option>
   </select>
   <button class="btn secondary" type="submit">{{T "搜索"}}</button>
-  {{if .Query}}<a class="btn ghost" href="/console/users">{{T "清除"}}</a>{{end}}
+  {{if or .Query .Status}}<a class="btn ghost" href="/console/users">{{T "清除"}}</a>{{end}}
 </form>
 {{if .Allow "identity.user.create"}}
 <details class="panel" id="create-user">
@@ -54,12 +54,12 @@
 </details>
 {{end}}
 <section class="panel">
-  <div class="panel-head"><h2>{{T "用户"}}</h2><span class="muted">{{TN "%d 个" (len .Users)}}</span></div>
+  <div class="panel-head"><h2>{{T "用户"}}</h2><span class="muted">{{TN "%d 个" .Total}}</span></div>
   <div class="panel-body flush table-wrap">
-    <table id="usersTable" class="table-cards table-wide" data-table data-page-size="25">
+    <table id="usersTable" class="table-cards table-wide">
       <thead><tr><th>{{T "账号"}}</th><th>{{T "姓名"}}</th><th>{{T "邮箱"}}</th><th>{{T "状态"}}</th><th></th></tr></thead>
       <tbody>
-      {{range .Users}}<tr data-status="{{.Status}}">
+      {{range .Users}}<tr>
         <td data-label="{{T "账号"}}"><a class="table-link" href="/console/users/{{.ID}}">{{.Username}}</a></td>
         <td data-label="{{T "姓名"}}">{{.DisplayName}}</td>
         <td class="muted" data-label="{{T "邮箱"}}">{{.Email}}</td>
@@ -67,12 +67,17 @@
         <td><div class="actions"><a class="btn small secondary" href="/console/users/{{.ID}}">{{T "打开"}}</a></div></td>
       </tr>
       {{else}}<tr><td colspan="5" class="empty">
+        {{if or .Query .Status}}
+        <p>{{T "没有匹配的记录"}}</p>
+        <a class="btn small secondary" href="/console/users">{{T "清除"}}</a>
+        {{else}}
         <p>{{T "没有匹配的用户"}}</p>
-        {{if .Query}}<a class="btn small secondary" href="/console/users">{{T "清除"}}</a>{{end}}
+        {{end}}
       </td></tr>{{end}}
       </tbody>
     </table>
   </div>
+  {{template "console_pager" .}}
 </section>
 {{template "console_end" .}}{{end}}
 

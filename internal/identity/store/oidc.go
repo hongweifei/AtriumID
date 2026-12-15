@@ -140,6 +140,48 @@ func (s *Store) ListClients(ctx context.Context, tenantID uuid.UUID) ([]Client, 
 	return out, rows.Err()
 }
 
+// ListClientsPage filters clients by a literal search term and public/confidential
+// status, returning one deterministically ordered page and the matching total.
+func (s *Store) ListClientsPage(ctx context.Context, tenantID uuid.UUID, query, status string, limit, offset int) ([]Client, int, error) {
+	status = normalizeListStatus(status, "public", "confidential")
+	if limit < 0 {
+		limit = 0
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	pattern := "%" + escapeLike(query) + "%"
+	where := `tenant_id = $1
+		    AND ($2 = '' OR client_id ILIKE $3 ESCAPE '\' OR name ILIKE $3 ESCAPE '\')
+		    AND ($4 = '' OR is_public = ($4 = 'public'))`
+	args := []any{tenantID, query, pattern, status}
+	var total int
+	if err := s.q().QueryRow(ctx, `SELECT count(*) FROM oidc_client WHERE `+where, args...).Scan(&total); err != nil {
+		return nil, 0, fmt.Errorf("store: count clients: %w", err)
+	}
+	if limit == 0 {
+		return []Client{}, total, nil
+	}
+	pageArgs := append(append([]any{}, args...), limit, offset)
+	rows, err := s.q().Query(ctx,
+		`SELECT `+clientColumns+` FROM oidc_client WHERE `+where+`
+		  ORDER BY client_id, id
+		  LIMIT $5 OFFSET $6`, pageArgs...)
+	if err != nil {
+		return nil, 0, fmt.Errorf("store: page clients: %w", err)
+	}
+	defer rows.Close()
+	out := make([]Client, 0, limit)
+	for rows.Next() {
+		c, err := scanClient(rows)
+		if err != nil {
+			return nil, 0, err
+		}
+		out = append(out, *c)
+	}
+	return out, total, rows.Err()
+}
+
 // UpdateClientRedirects replaces the redirect and logout URIs of a client.
 func (s *Store) UpdateClientRedirects(ctx context.Context, clientID string, redirects []string, backchannel string) error {
 	if redirects == nil {

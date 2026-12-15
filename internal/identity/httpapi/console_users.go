@@ -24,6 +24,13 @@ type consoleUsersData struct {
 	consoleView
 	Users       []store.User
 	Query       string
+	Status      string
+	Page        int
+	PageSize    int
+	Total       int
+	PageCount   int
+	PrevURL     string
+	NextURL     string
 	NewUsername string
 	NewPassword string
 	Units       []store.OrgUnit
@@ -88,30 +95,50 @@ func consoleRedirect(w http.ResponseWriter, r *http.Request, target, notice stri
 	http.Redirect(w, r, target, http.StatusFound)
 }
 
+func (s *Server) usersPageData(ctx context.Context, state *consoleContext, query, status string, page int) (consoleUsersData, error) {
+	filters := url.Values{}
+	if query != "" {
+		filters.Set("q", query)
+	}
+	if status != "" {
+		filters.Set("status", status)
+	}
+	users, pager, err := loadConsolePage("/console/users", filters, page, consoleUsersPageSize,
+		func(limit, offset int) ([]store.User, int, error) {
+			return s.st.SearchUsersPage(ctx, state.Tenant.ID, query, status, limit, offset)
+		})
+	if err != nil {
+		return consoleUsersData{}, err
+	}
+	units, err := s.st.ListOrgUnits(ctx, state.Tenant.ID)
+	if err != nil {
+		return consoleUsersData{}, err
+	}
+	roles, err := s.st.ListRoles(ctx, state.Tenant.ID)
+	if err != nil {
+		return consoleUsersData{}, err
+	}
+	view := s.newConsoleView(ctx, "用户", "users")
+	return consoleUsersData{
+		consoleView: view, Users: users, Query: query, Status: status,
+		Page: pager.Page, PageSize: pager.PageSize, Total: pager.Total, PageCount: pager.PageCount,
+		PrevURL: pager.PrevURL, NextURL: pager.NextURL, Units: units, Roles: roles,
+	}, nil
+}
+
 func (s *Server) consoleUsers(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	state := consoleFrom(ctx)
 	query := strings.TrimSpace(r.URL.Query().Get("q"))
-	users, err := s.st.SearchUsers(ctx, state.Tenant.ID, query, 200)
+	status := parseListFilter(r.URL.Query().Get("status"), consoleUserStatuses...)
+	page := parsePageParam(r.URL.Query().Get("page"))
+	data, err := s.usersPageData(ctx, state, query, status, page)
 	if err != nil {
 		platform.InternalError(w, r, s.log, err)
 		return
 	}
-	units, err := s.st.ListOrgUnits(ctx, state.Tenant.ID)
-	if err != nil {
-		platform.InternalError(w, r, s.log, err)
-		return
-	}
-	roles, err := s.st.ListRoles(ctx, state.Tenant.ID)
-	if err != nil {
-		platform.InternalError(w, r, s.log, err)
-		return
-	}
-	view := s.newConsoleView(ctx, "用户", "users")
-	view.Notice = i18n.FromContext(ctx).T(r.URL.Query().Get("notice"))
-	s.renderConsole(w, http.StatusOK, "console_users", consoleUsersData{
-		consoleView: view, Users: users, Query: query, Units: units, Roles: roles,
-	})
+	data.Notice = i18n.FromContext(ctx).T(r.URL.Query().Get("notice"))
+	s.renderConsole(w, http.StatusOK, "console_users", data)
 }
 
 func (s *Server) consoleCreateUser(w http.ResponseWriter, r *http.Request) {
@@ -226,12 +253,14 @@ func (s *Server) consoleCreateUser(w http.ResponseWriter, r *http.Request) {
 		platform.InternalError(w, r, s.log, err)
 		return
 	}
-	units, _ := s.st.ListOrgUnits(ctx, state.Tenant.ID)
-	roles, _ := s.st.ListRoles(ctx, state.Tenant.ID)
-	view := s.newConsoleView(ctx, "用户", "users")
-	s.renderConsole(w, http.StatusCreated, "console_users", consoleUsersData{
-		consoleView: view, Units: units, Roles: roles, NewUsername: username, NewPassword: password,
-	})
+	data, err := s.usersPageData(ctx, state, username, "", 1)
+	if err != nil {
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	data.NewUsername = username
+	data.NewPassword = password
+	s.renderConsole(w, http.StatusCreated, "console_users", data)
 }
 
 func roleKey(role *store.Role) string {
@@ -248,9 +277,10 @@ func (s *Server) renderConsoleFormError(w http.ResponseWriter, r *http.Request, 
 	view.Error = i18n.FromContext(ctx).T(message)
 	data := consoleUsersData{consoleView: view}
 	if state != nil {
-		data.Units, _ = s.st.ListOrgUnits(ctx, state.Tenant.ID)
-		data.Roles, _ = s.st.ListRoles(ctx, state.Tenant.ID)
-		data.Users, _ = s.st.SearchUsers(ctx, state.Tenant.ID, "", 200)
+		if pageData, err := s.usersPageData(ctx, state, "", "", 1); err == nil {
+			data = pageData
+			data.Error = view.Error
+		}
 	}
 	if decorate != nil {
 		decorate(&data)

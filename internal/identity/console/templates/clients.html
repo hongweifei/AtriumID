@@ -7,7 +7,7 @@
   </div>
   <div class="actions">{{if .Allow "oidc.client.manage"}}<a class="btn primary" href="#create-client">{{T "注册客户端"}}</a>{{end}}</div>
 </div>
-{{if .NewSecret}}<div class="notice">客户端 <code>{{.NewClientID}}</code> {{T "已创建，密钥"}} <code id="clientSecret">{{.NewSecret}}</code> {{T "只显示一次。"}}<button class="btn small secondary" type="button" data-copy="#clientSecret">{{T "复制"}}</button></div>{{end}}
+{{if .NewSecret}}<div class="notice">{{T "客户端"}} <code>{{.NewClientID}}</code> {{T "已创建，密钥"}} <code id="clientSecret">{{.NewSecret}}</code> {{T "只显示一次。"}}<button class="btn small secondary" type="button" data-copy="#clientSecret">{{T "复制"}}</button></div>{{end}}
 {{if .NewToken}}<div class="notice">{{if .NewTokenName}}{{.NewTokenName}} · {{end}}{{T "注册令牌"}} <code id="registrationToken">{{.NewToken}}</code> {{T "只显示一次。"}}<button class="btn small secondary" type="button" data-copy="#registrationToken">{{T "复制"}}</button></div>{{end}}
 
 <section class="panel" id="discovery">
@@ -21,19 +21,21 @@
   </div>
 </section>
 
-<div class="toolbar">
-  <input type="search" data-table-filter="#clientsTable" placeholder="{{T "搜索"}}" aria-label="{{T "OIDC 客户端"}}" autocomplete="off">
-  <select data-table-status="#clientsTable" aria-label="{{T "类型"}}">
-    <option value="all">{{T "全部状态"}}</option>
-    <option value="public">{{T "公共"}}</option>
-    <option value="confidential">{{T "机密"}}</option>
+<form class="toolbar" method="get" action="/console/clients">
+  <input type="search" name="q" value="{{.Query}}" placeholder="{{T "搜索"}}" aria-label="{{T "OIDC 客户端"}}" autocomplete="off">
+  <select name="status" aria-label="{{T "类型"}}">
+    <option value="" {{if eq .Status ""}}selected{{end}}>{{T "全部状态"}}</option>
+    <option value="public" {{if eq .Status "public"}}selected{{end}}>{{T "公共"}}</option>
+    <option value="confidential" {{if eq .Status "confidential"}}selected{{end}}>{{T "机密"}}</option>
   </select>
-</div>
+  <button class="btn secondary" type="submit">{{T "搜索"}}</button>
+  {{if or .Query .Status}}<a class="btn ghost" href="/console/clients">{{T "清除"}}</a>{{end}}
+</form>
 
 <section class="panel">
-  <div class="panel-head"><h2>{{T "客户端"}}</h2><span class="muted">{{Tf "%d 个" (len .Clients)}}</span></div>
+  <div class="panel-head"><h2>{{T "客户端"}}</h2><span class="muted">{{Tf "%d 个" .Total}}</span></div>
   <div class="panel-body flush table-wrap">
-    <table id="clientsTable" class="table-cards" data-table data-page-size="10">
+    <table class="table-cards">
       <thead><tr><th>{{T "标识"}}</th><th>{{T "名称"}}</th><th>{{T "类型"}}</th><th>{{T "回调地址"}}</th><th></th></tr></thead>
       <tbody>
       {{range .Clients}}<tr data-status="{{if .IsPublic}}public{{else}}confidential{{end}}">
@@ -46,10 +48,13 @@
           {{if $.Allow "oidc.client.manage"}}<form method="post" action="/console/clients/{{.ClientID}}/delete" data-confirm="{{Tf "确认删除客户端 %s？" .ClientID}}"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="btn danger small" type="submit">{{T "删除"}}</button></form>{{end}}
         </div></td>
       </tr>
-      {{else}}<tr><td colspan="5" class="empty">{{T "尚未注册客户端"}}</td></tr>{{end}}
+      {{else}}<tr><td colspan="5" class="empty">
+        {{if or .Query .Status}}<p>{{T "没有匹配的记录"}}</p><a class="btn small secondary" href="/console/clients">{{T "清除"}}</a>{{else}}{{T "尚未注册客户端"}}{{end}}
+      </td></tr>{{end}}
       </tbody>
     </table>
   </div>
+  {{template "console_pager" .}}
 </section>
 
 {{if .Allow "oidc.client.manage"}}

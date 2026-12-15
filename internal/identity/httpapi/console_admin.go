@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
@@ -315,6 +316,14 @@ func (s *Server) consolePutMFA(w http.ResponseWriter, r *http.Request) {
 type consoleClientsData struct {
 	consoleView
 	Clients      []store.Client
+	Query        string
+	Status       string
+	Page         int
+	PageSize     int
+	Total        int
+	PageCount    int
+	PrevURL      string
+	NextURL      string
 	Tokens       []store.ClientRegistrationToken
 	DiscoveryURL string
 	NewClientID  string
@@ -324,7 +333,21 @@ type consoleClientsData struct {
 }
 
 func (s *Server) clientsPageData(ctx context.Context, state *consoleContext) (consoleClientsData, error) {
-	clients, err := s.st.ListClients(ctx, state.Tenant.ID)
+	return s.clientsPageDataFor(ctx, state, "", "", 1)
+}
+
+func (s *Server) clientsPageDataFor(ctx context.Context, state *consoleContext, query, status string, page int) (consoleClientsData, error) {
+	filters := url.Values{}
+	if query != "" {
+		filters.Set("q", query)
+	}
+	if status != "" {
+		filters.Set("status", status)
+	}
+	clients, pager, err := loadConsolePage("/console/clients", filters, page, consoleClientsPageSize,
+		func(limit, offset int) ([]store.Client, int, error) {
+			return s.st.ListClientsPage(ctx, state.Tenant.ID, query, status, limit, offset)
+		})
 	if err != nil {
 		return consoleClientsData{}, err
 	}
@@ -333,7 +356,12 @@ func (s *Server) clientsPageData(ctx context.Context, state *consoleContext) (co
 		return consoleClientsData{}, err
 	}
 	view := s.newConsoleView(ctx, "客户端", "clients")
-	return consoleClientsData{consoleView: view, Clients: clients, Tokens: tokens, DiscoveryURL: s.discoveryURL()}, nil
+	return consoleClientsData{
+		consoleView: view, Clients: clients, Query: query, Status: status,
+		Page: pager.Page, PageSize: pager.PageSize, Total: pager.Total, PageCount: pager.PageCount,
+		PrevURL: pager.PrevURL, NextURL: pager.NextURL,
+		Tokens: tokens, DiscoveryURL: s.discoveryURL(),
+	}, nil
 }
 
 func (s *Server) consoleClients(w http.ResponseWriter, r *http.Request) {
@@ -342,7 +370,10 @@ func (s *Server) consoleClients(w http.ResponseWriter, r *http.Request) {
 	if !s.consoleRequireView(w, r, state, "oidc.client.manage") {
 		return
 	}
-	data, err := s.clientsPageData(ctx, state)
+	query := strings.TrimSpace(r.URL.Query().Get("q"))
+	status := parseListFilter(r.URL.Query().Get("status"), consoleClientStatuses...)
+	page := parsePageParam(r.URL.Query().Get("page"))
+	data, err := s.clientsPageDataFor(ctx, state, query, status, page)
 	if err != nil {
 		platform.InternalError(w, r, s.log, err)
 		return
@@ -425,7 +456,7 @@ func (s *Server) consoleCreateClient(w http.ResponseWriter, r *http.Request) {
 		platform.InternalError(w, r, s.log, err)
 		return
 	}
-	data, err := s.clientsPageData(ctx, state)
+	data, err := s.clientsPageDataFor(ctx, state, clientID, "", 1)
 	if err != nil {
 		platform.InternalError(w, r, s.log, err)
 		return
@@ -461,8 +492,43 @@ func (s *Server) consoleDeleteClient(w http.ResponseWriter, r *http.Request) {
 
 type consoleSpacesData struct {
 	consoleView
-	Spaces []store.Space
-	Units  []store.OrgUnit
+	Spaces    []store.Space
+	Query     string
+	Status    string
+	Page      int
+	PageSize  int
+	Total     int
+	PageCount int
+	PrevURL   string
+	NextURL   string
+	Units     []store.OrgUnit
+}
+
+func (s *Server) spacesPageData(ctx context.Context, state *consoleContext, query, status string, page int) (consoleSpacesData, error) {
+	filters := url.Values{}
+	if query != "" {
+		filters.Set("q", query)
+	}
+	if status != "" {
+		filters.Set("status", status)
+	}
+	spaces, pager, err := loadConsolePage("/console/spaces", filters, page, consoleSpacesPageSize,
+		func(limit, offset int) ([]store.Space, int, error) {
+			return s.st.ListSpacesPage(ctx, state.Tenant.ID, query, status, limit, offset)
+		})
+	if err != nil {
+		return consoleSpacesData{}, err
+	}
+	units, err := s.st.ListOrgUnits(ctx, state.Tenant.ID)
+	if err != nil {
+		return consoleSpacesData{}, err
+	}
+	view := s.newConsoleView(ctx, "协作空间", "spaces")
+	return consoleSpacesData{
+		consoleView: view, Spaces: spaces, Query: query, Status: status,
+		Page: pager.Page, PageSize: pager.PageSize, Total: pager.Total, PageCount: pager.PageCount,
+		PrevURL: pager.PrevURL, NextURL: pager.NextURL, Units: units,
+	}, nil
 }
 
 func (s *Server) consoleSpaces(w http.ResponseWriter, r *http.Request) {
@@ -471,19 +537,16 @@ func (s *Server) consoleSpaces(w http.ResponseWriter, r *http.Request) {
 	if !s.consoleRequireView(w, r, state, "collab.space.manage") {
 		return
 	}
-	spaces, err := s.st.ListSpaces(ctx, state.Tenant.ID)
+	query := strings.TrimSpace(r.URL.Query().Get("q"))
+	status := parseListFilter(r.URL.Query().Get("status"), consoleSpaceStatuses...)
+	page := parsePageParam(r.URL.Query().Get("page"))
+	data, err := s.spacesPageData(ctx, state, query, status, page)
 	if err != nil {
 		platform.InternalError(w, r, s.log, err)
 		return
 	}
-	units, err := s.st.ListOrgUnits(ctx, state.Tenant.ID)
-	if err != nil {
-		platform.InternalError(w, r, s.log, err)
-		return
-	}
-	view := s.newConsoleView(ctx, "协作空间", "spaces")
-	view.Notice = i18n.FromContext(r.Context()).T(r.URL.Query().Get("notice"))
-	s.renderConsole(w, http.StatusOK, "console_spaces", consoleSpacesData{consoleView: view, Spaces: spaces, Units: units})
+	data.Notice = i18n.FromContext(r.Context()).T(r.URL.Query().Get("notice"))
+	s.renderConsole(w, http.StatusOK, "console_spaces", data)
 }
 
 func (s *Server) consoleCreateSpace(w http.ResponseWriter, r *http.Request) {
@@ -553,13 +616,22 @@ func (s *Server) consoleCreateSpace(w http.ResponseWriter, r *http.Request) {
 		platform.InternalError(w, r, s.log, err)
 		return
 	}
-	consoleRedirect(w, r, "/console/spaces", "空间已创建，等待同步服务开通房间")
+	consoleRedirect(w, r, consoleCreatedSpaceURL(key), "空间已创建，等待同步服务开通房间")
 }
 
 type consoleAuditData struct {
 	consoleView
 	Entries       []store.AuditEntry
 	Action        string
+	Query         string
+	Outcome       string
+	Page          int
+	PageSize      int
+	Total         int
+	PageCount     int
+	PrevURL       string
+	NextURL       string
+	VerifyURL     string
 	Verified      bool
 	VerifiedCount int
 	VerifyError   string
@@ -572,14 +644,31 @@ func (s *Server) consoleAudit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	action := strings.TrimSpace(r.URL.Query().Get("action"))
-	entries, err := s.st.QueryAudit(ctx, store.AuditFilter{
-		TenantID: &state.Tenant.ID, ActionPrefix: action, Limit: 200,
-	})
+	outcome := parseListFilter(r.URL.Query().Get("outcome"), consoleAuditOutcomes...)
+	page := parsePageParam(r.URL.Query().Get("page"))
+	filters := url.Values{}
+	if action != "" {
+		filters.Set("action", action)
+	}
+	if outcome != "" {
+		filters.Set("outcome", outcome)
+	}
+	filter := store.AuditFilter{TenantID: &state.Tenant.ID, ActionPrefix: action, Outcome: outcome}
+	entries, pager, err := loadConsolePage("/console/audit", filters, page, consoleAuditPageSize,
+		func(limit, offset int) ([]store.AuditEntry, int, error) {
+			return s.st.QueryAuditPage(ctx, filter, limit, offset)
+		})
 	if err != nil {
 		platform.InternalError(w, r, s.log, err)
 		return
 	}
-	data := consoleAuditData{Entries: entries, Action: action, consoleView: s.newConsoleView(ctx, "审计", "audit")}
+	data := consoleAuditData{
+		Entries: entries, Action: action, Query: action, Outcome: outcome,
+		Page: pager.Page, PageSize: pager.PageSize, Total: pager.Total, PageCount: pager.PageCount,
+		PrevURL: pager.PrevURL, NextURL: pager.NextURL,
+		VerifyURL:   consoleAuditVerifyURL(action, outcome),
+		consoleView: s.newConsoleView(ctx, "审计", "audit"),
+	}
 	if r.URL.Query().Get("verify") == "1" {
 		window, err := s.st.AuditWindow(ctx, 1, 5000)
 		if err != nil {
