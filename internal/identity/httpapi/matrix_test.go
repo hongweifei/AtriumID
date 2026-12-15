@@ -1509,14 +1509,13 @@ func TestInstallationPageOmitsRuntimeSettings(t *testing.T) {
 		`name="github_client_secret"`,
 		`name="wechat_app_secret"`,
 		`name="audit_retention"`,
+		"运行时配置已移至应用配置",
 	} {
 		if strings.Contains(body, removed) {
 			t.Fatalf("settings page still renders runtime field %q", removed)
 		}
 	}
 	for _, want := range []string{
-		`href="/console/config"`,
-		"运行时配置已移至应用配置",
 		`name="domain"`,
 		`name="tls_cert_pem"`,
 		`name="tls_key_pem"`,

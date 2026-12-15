@@ -8,14 +8,6 @@
   <div class="actions"><a class="btn secondary" href="/console/settings">{{T "重新读取"}}</a></div>
 </div>
 
-<section class="panel" id="runtime-settings">
-  <div class="panel-head"><h2>{{T "运行时配置已移至应用配置"}}</h2></div>
-  <div class="panel-body">
-    <p class="muted-block">{{T "SMTP、Matrix、第三方登录、审计与口令策略等运行时设置已由数据库管理，本页不再保存这些字段。"}}</p>
-    <div class="actions"><a class="btn primary" href="/console/config">{{T "前往应用配置"}}</a></div>
-  </div>
-</section>
-
 {{if not .Available}}<div class="alert">{{T "当前进程没有通过环境文件启动，无法在控制台修改安装配置。"}}</div>{{else}}
 {{if .Error}}<div class="alert">{{T .Error}}</div>{{end}}
 <form method="post" action="/console/settings" data-dirty-guard>
