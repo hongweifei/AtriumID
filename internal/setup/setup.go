@@ -15,7 +15,6 @@ import (
 	"github.com/atrium-platform/atrium/internal/platform/config"
 	"github.com/atrium-platform/atrium/internal/platform/database"
 	"github.com/atrium-platform/atrium/internal/platform/envfile"
-	"github.com/atrium-platform/atrium/migrations"
 )
 
 // SetupOptions points the first-run wizard at the service configuration.
@@ -147,7 +146,7 @@ func (m *SetupManager) install(ctx context.Context, current *job, a Answers, adm
 		}
 	}
 
-	current.appendLine("执行数据库迁移与租户初始化…")
+	current.appendLine("初始化数据库结构与租户数据…")
 	document, err := m.bootstrapFn(ctx, a, adminPassword)
 	if err != nil {
 		return nil, err
@@ -223,7 +222,7 @@ func (m *SetupManager) bootstrap(ctx context.Context, a Answers, adminPassword s
 	}
 	defer st.Close()
 	st.SetEmailLinkPolicy(store.EmailLinkPolicy(cfg.PlatformEmailLinkPolicy))
-	if err := st.Migrate(ctx, migrations.For(st.Dialect())); err != nil {
+	if err := st.EnsureSchema(ctx); err != nil {
 		return bootstrapDocument{}, err
 	}
 	params := bootstrap.Params{

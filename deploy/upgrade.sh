@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# 安全升级与回滚：快照、迁移状态检查、应用迁移、从快照恢复。
+# 安全升级与回滚：快照数据库、密钥与归档状态，构建镜像并重启服务，从快照恢复。
 #
-# 迁移是只进不退的；回滚意味着停服、恢复升级前的数据库/密钥快照，并部署快照对应的
-# 二进制。本脚本不会执行不可靠的 down 迁移，也不会在恢复前的数据库上启动新二进制。
+# 账号服务器只在空数据库首次启动时按方言创建 schema/ 下的当前结构；已有的非空数据库
+# 缺少新标记时会被拒绝启动。schema 变更需要全新数据库，不执行结构变更，也不提供 schema 回滚。
 set -euo pipefail
 
 DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -41,17 +41,12 @@ usage() {
 用法：$0 <命令> [选项]
 
 命令：
-  status                    显示已应用/待应用/校验不一致的迁移
-  snapshot                  记录迁移状态并生成带校验和的升级前快照
-  apply --yes               校验状态、快照、构建并执行迁移、重启服务
+  snapshot                  生成带校验和的升级前快照
+  apply --yes               生成快照、构建镜像并重启服务
   verify <备份目录>         校验快照压缩包与 SHA256SUMS
   rollback <备份目录>       校验快照、恢复数据库与密钥，但保持服务停止
 EOF
   exit 1
-}
-
-migrate() {
-  "${COMPOSE[@]}" run --rm --no-deps identityd /usr/local/bin/identityd migrate "$@"
 }
 
 require_postgres() {
@@ -99,14 +94,13 @@ snapshot() {
   if [ "$DB_BACKEND" = "libsql-remote" ]; then
     cat >&2 <<'MSG'
 远程 libSQL（Turso）由 Turso 托管备份，upgrade.sh 无法生成升级前快照，不提供回退。
-请先在 Turso 侧完成数据库快照或时间点恢复准备，再按受控流程手动执行迁移与回滚。
+请先在 Turso 侧完成数据库快照或时间点恢复准备，再按受控流程升级与回滚。
 MSG
     exit 1
   fi
   umask 077
   mkdir -p "$out"
   require_postgres
-  migrate status --json > "$out/migration-status.before.json"
   git -C "$DIR/.." rev-parse HEAD > "$out/revision.txt" 2>/dev/null || true
   "${COMPOSE[@]}" images > "$out/images.txt" 2>/dev/null || true
   ATRIUM_BACKUP_DIR="$out" "$DIR/backup.sh"
@@ -115,10 +109,6 @@ MSG
 }
 
 case "${1:-}" in
-  status)
-    require_postgres
-    migrate status "${@:2}"
-    ;;
   snapshot)
     snapshot
     ;;
@@ -127,33 +117,25 @@ case "${1:-}" in
     verify_snapshot "$2"
     ;;
   apply)
-    [ "${2:-}" = "--yes" ] || { echo "apply 会构建镜像并执行迁移，追加 --yes 确认" >&2; exit 1; }
+    [ "${2:-}" = "--yes" ] || { echo "apply 会构建镜像并重启服务，追加 --yes 确认" >&2; exit 1; }
     require_postgres
-    echo "检查迁移状态…"
-    migrate status --require-consistent
     echo "生成升级前快照…"
     snapshot
     echo "构建身份服务镜像…"
     "${COMPOSE[@]}" build identityd syncsd
-    echo "停止身份服务，避免运行中的二进制连接迁移中的数据库…"
+    echo "停止身份服务…"
     "${COMPOSE[@]}" stop identityd syncsd
-    echo "执行迁移…"
-    if ! migrate up; then
-      echo "迁移失败：数据库可能处于部分迁移状态。服务已停止；使用 $0 rollback $SNAPSHOT_DIR 恢复。" >&2
+    echo "启动新版本服务…"
+    if ! "${COMPOSE[@]}" up -d identityd syncsd; then
+      echo "启动失败：服务未就绪或数据库被新版本拒绝。使用 $0 rollback $SNAPSHOT_DIR 恢复。" >&2
       exit 1
     fi
-    if ! migrate status --require-current; then
-      echo "迁移后状态不一致。服务保持停止；使用 $0 rollback $SNAPSHOT_DIR 恢复。" >&2
-      exit 1
-    fi
-    echo "重启服务…"
-    "${COMPOSE[@]}" up -d identityd syncsd
     echo "升级完成。如启动失败，使用：$0 rollback $SNAPSHOT_DIR"
     ;;
   rollback)
     [ -n "${2:-}" ] || usage
     verify_snapshot "$2"
-    echo "恢复升级前快照；服务将保持停止，避免新二进制重新执行前向迁移。"
+    echo "恢复升级前快照；服务将保持停止。"
     "$DIR/restore.sh" "$2" --yes --no-start
     compose_hint="docker compose --env-file atrium.env -f compose.yaml"
     if [ "$DB_BACKEND" = "postgres" ]; then
@@ -167,7 +149,7 @@ case "${1:-}" in
 下一步：
   1. 检出快照对应的代码版本（见 $2/revision.txt），或恢复其镜像。
   2. 构建并启动：$compose_hint
-  3. 运行 $0 status 确认数据库版本与二进制一致。
+  3. 核对服务启动日志与健康检查。
 INFO
     ;;
   *)

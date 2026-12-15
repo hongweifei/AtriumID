@@ -1,7 +1,7 @@
 GO ?= go
 BIN := bin
 
-.PHONY: all fmt vet test build build-installer build-windows build-linux migrate run-identityd run-syncsd tidy
+.PHONY: all fmt vet test build build-installer build-windows build-linux run-identityd run-syncsd tidy
 
 all: fmt vet test build build-installer build-archiver
 
@@ -51,8 +51,6 @@ build-archiver:
 test-archiver:
 	cd archiver && cargo test
 
-migrate:
-	$(GO) run ./cmd/identityd migrate
 
 run-identityd:
 	$(GO) run ./cmd/identityd

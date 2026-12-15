@@ -27,7 +27,6 @@ import (
 	"github.com/atrium-platform/atrium/internal/platform/id"
 	"github.com/atrium-platform/atrium/internal/platform/settings"
 	"github.com/atrium-platform/atrium/internal/setup"
-	"github.com/atrium-platform/atrium/migrations"
 )
 
 func main() {
@@ -53,7 +52,7 @@ func run(ctx context.Context) error {
 	if command == "" {
 		command = "serve"
 	}
-	if command != "serve" && command != "migrate" && command != "bootstrap" {
+	if command != "serve" && command != "bootstrap" {
 		return fmt.Errorf("identityd: 未知子命令 %q", command)
 	}
 	path := *envFile
@@ -94,13 +93,10 @@ func run(ctx context.Context) error {
 	defer st.Close()
 	st.SetEmailLinkPolicy(store.EmailLinkPolicy(cfg.PlatformEmailLinkPolicy))
 
-	if command == "migrate" {
-		return runMigrate(ctx, st, flags.Args()[1:], log)
+	if err := st.EnsureSchema(ctx); err != nil {
+		return err
 	}
 	if command == "bootstrap" {
-		if err := st.Migrate(ctx, migrations.For(st.Dialect())); err != nil {
-			return err
-		}
 		result, err := bootstrap.Run(ctx, st, cfg, bootstrapParams(), log)
 		if err != nil {
 			return err
@@ -111,11 +107,6 @@ func run(ctx context.Context) error {
 		}
 		fmt.Println(string(encoded))
 		return nil
-	}
-	if os.Getenv("ATRIUM_AUTO_MIGRATE") != "false" {
-		if err := st.Migrate(ctx, migrations.For(st.Dialect())); err != nil {
-			return err
-		}
 	}
 	// The database is the source of truth for user-facing settings once it is open. Seed
 	// it from the environment on first start, then reload config so every consumer sees
@@ -175,90 +166,6 @@ func run(ctx context.Context) error {
 		return serveErr
 	}
 	return shutdownErr
-}
-
-// runMigrate applies embedded migrations or reports a pre-upgrade/rollback status.
-func runMigrate(ctx context.Context, st *store.Store, args []string, log *slog.Logger) error {
-	action := "up"
-	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
-		action = args[0]
-		args = args[1:]
-	}
-	flags := flag.NewFlagSet("identityd migrate", flag.ContinueOnError)
-	jsonOutput := flags.Bool("json", false, "以 JSON 输出 status")
-	requireCurrent := flags.Bool("require-current", false, "status 发现待应用、校验不一致或版本高于二进制时返回错误")
-	requireConsistent := flags.Bool("require-consistent", false, "status 发现校验不一致或版本高于二进制时返回错误")
-	if err := flags.Parse(args); err != nil {
-		return err
-	}
-	if remaining := flags.Arg(0); remaining != "" {
-		if action != "up" {
-			return fmt.Errorf("identityd migrate: 多余参数 %q", remaining)
-		}
-		action = remaining
-		if err := flags.Parse(flags.Args()[1:]); err != nil {
-			return err
-		}
-	}
-	switch action {
-	case "up":
-		if err := st.Migrate(ctx, migrations.For(st.Dialect())); err != nil {
-			return err
-		}
-		log.Info("migrations applied")
-		return nil
-	case "status":
-		status, err := st.MigrationStatus(ctx, migrations.For(st.Dialect()))
-		if err != nil {
-			return err
-		}
-		if *jsonOutput {
-			encoded, err := json.MarshalIndent(status, "", "  ")
-			if err != nil {
-				return err
-			}
-			fmt.Println(string(encoded))
-		} else {
-			printMigrationStatus(status)
-		}
-		if *requireCurrent && !status.UpToDate {
-			return errors.New("identityd migrate: 数据库迁移状态不是当前版本")
-		}
-		if *requireConsistent && (len(status.Drifted) > 0 || len(status.Unknown) > 0) {
-			return errors.New("identityd migrate: 数据库迁移与当前二进制不一致")
-		}
-		return nil
-	default:
-		return fmt.Errorf("identityd migrate: 未知操作 %q（支持 up、status）", action)
-	}
-}
-
-func printMigrationStatus(status store.MigrationStatus) {
-	if !status.SchemaInitialized {
-		fmt.Println("数据库尚未初始化（schema_migration 不存在）")
-	}
-	fmt.Printf("当前版本：%s\n", valueOr(status.CurrentVersion, "无"))
-	fmt.Printf("已应用 %d；待应用 %d；校验不一致 %d；高于二进制 %d\n",
-		len(status.Applied), len(status.Pending), len(status.Drifted), len(status.Unknown))
-	if len(status.Pending) > 0 {
-		fmt.Printf("待应用：%s\n", strings.Join(status.Pending, ", "))
-	}
-	if len(status.Drifted) > 0 {
-		fmt.Printf("校验不一致：%s\n", strings.Join(status.Drifted, ", "))
-	}
-	if len(status.Unknown) > 0 {
-		fmt.Printf("高于当前二进制：%s\n", strings.Join(status.Unknown, ", "))
-	}
-	if status.UpToDate {
-		fmt.Println("数据库迁移状态一致。")
-	}
-}
-
-func valueOr(value, fallback string) string {
-	if value == "" {
-		return fallback
-	}
-	return value
 }
 
 // firstRun serves the installation wizard until the operator completes it.

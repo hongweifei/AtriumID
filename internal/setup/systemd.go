@@ -165,7 +165,7 @@ func (m *SystemdManager) install(ctx context.Context, current *job, a Answers, a
 		}
 	}
 
-	current.appendLine("执行数据库迁移与租户初始化…")
+	current.appendLine("初始化数据库结构与租户数据…")
 	document, err := m.bootstrapFn(ctx, current, identityExe, envPath, a, adminPassword)
 	if err != nil {
 		return nil, err
@@ -490,7 +490,7 @@ func (m *SystemdManager) bootstrap(ctx context.Context, current *job, exe, envPa
 		if ctx.Err() != nil {
 			return bootstrapDocument{}, context.Canceled
 		}
-		return bootstrapDocument{}, fmt.Errorf("数据库迁移或初始化失败：%w", err)
+		return bootstrapDocument{}, fmt.Errorf("初始化数据库结构失败：%w", err)
 	}
 	sink.Flush()
 	var document bootstrapDocument

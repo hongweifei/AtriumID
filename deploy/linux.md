@@ -49,7 +49,7 @@ http://127.0.0.1:8090/
 
 1. 环境检查：配置目录、数据目录、端口与安装状态。
 2. 安装选项：站点域名、数据库连接（PostgreSQL 简单模式自动创建数据库、高级模式使用完整连接串；也可填写 `libsql://` 远程地址与访问令牌，或 `file:/var/lib/atrium/atrium.db` 本地路径）、证书（自签名或 PEM）、管理员、Matrix 与归档参数。
-3. 执行：生成字段密钥、管理令牌、RSA 签名密钥与证书，执行数据库迁移与租户初始化。
+3. 执行：生成字段密钥、管理令牌、RSA 签名密钥与证书；空数据库首次启动时按方言创建 `schema/` 下的当前结构，并完成租户初始化。
 4. 完成：同一进程转入账号服务器，关闭安装端口，提供控制台地址与一次性凭据。
 
 选择 Matrix 后写入 `matrix.enabled`，`atrium-syncsd.path` 触发同步服务；选择归档后写入 `archive.enabled`，`atrium-archiver.path` 触发归档参与者。未选择的组件不会启动。
@@ -68,9 +68,11 @@ ssh -L 8090:127.0.0.1:8090 root@server
 
 - PostgreSQL（默认）：`postgres://…` 或 `postgresql://…`。安装程序在目标库不存在时自动创建数据库；本地或外部 PostgreSQL 均可。
 - 远程 Turso/libSQL：`libsql://<主机>`，必须同时设置 `ATRIUM_DATABASE_AUTH_TOKEN`（远程地址不得携带查询参数）。安装程序只检查连通性与版本，不尝试创建数据库。
-- 本地 libSQL 文件：`file:/var/lib/atrium/atrium.db` 或 `/var/lib/atrium/atrium.db`。服务用户 `atrium` 必须能读写数据库文件及其父目录；推荐放在 `/var/lib/atrium` 下，与数据目录一并迁移与备份。
+- 本地 libSQL 文件：`file:/var/lib/atrium/atrium.db` 或 `/var/lib/atrium/atrium.db`。服务用户 `atrium` 必须能读写数据库文件及其父目录；推荐放在 `/var/lib/atrium` 下，与数据目录一并备份与转移。
 
 本地 libSQL 为单写者模型，事务开始即获取写锁，长事务会阻塞其他写操作，应用层应保持事务短小。本地文件只适合单节点部署；多节点共享同一数据库时应选择 PostgreSQL 或远程 Turso/libSQL。
+
+数据库结构以 `schema/` 下每个方言唯一的当前 schema 为准：程序在空数据库首次启动时创建该结构；已有非空数据库若缺少新标记会被拒绝启动。schema 变更需要全新数据库，服务不会自动升级或回滚既有结构，备份与恢复仍按后端的独立流程执行。
 
 ## 安装后调整
 

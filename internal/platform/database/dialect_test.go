@@ -87,7 +87,7 @@ func TestTranslateLibSQLRejectsUnsupportedConstructs(t *testing.T) {
 		`SELECT id FROM t FOR UPDATE SKIP LOCKED`,
 		`SELECT id::hstore FROM t`,
 		`SELECT unnest($1)`,
-		`SELECT to_regclass('public.schema_migration')`,
+		`SELECT to_regclass('public.users')`,
 		`SELECT ARRAY(SELECT 1)`,
 		`SELECT DISTINCT ON (id) id FROM t`,
 		`SELECT $1$$dollar$$`,

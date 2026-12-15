@@ -56,12 +56,14 @@ ATRIUM_ARCHIVER_DATABASE_AUTH_TOKEN=<访问令牌>
 ```
 
 - `init.sh` 在未提供 `ATRIUM_DATABASE_URL` 时保持原 PostgreSQL 生成行为；提供 `libsql://`、`file:` 或本地路径时不再生成未使用的 `POSTGRES_PASSWORD`，并把归档连接与令牌写入同一份 `atrium.env`。
-- `up.sh` 仅在 PostgreSQL 配置下加载 `compose.postgres.yaml` 并等待 `postgres`；libSQL 配置跳过内置数据库服务，直接启动 `identityd` 并执行迁移与租户初始化。
+- `up.sh` 仅在 PostgreSQL 配置下加载 `compose.postgres.yaml` 并等待 `postgres`；libSQL 配置跳过内置数据库服务，直接启动 `identityd` 并完成数据库初始化与租户初始化。
 - 本地 libSQL 文件位于 `atrium-data:/var/lib/atrium`；`permissions` 服务在每次启动前把该卷递归归属为 `65532:65532`，`identityd`、`syncsd` 与 `archiver` 共享该卷与同一份 `atrium.env`。
 - `libsql://` 缺少令牌、`file:` 路径越出 `/var/lib/atrium`、协议未知或归档连接与主连接不一致时，部署脚本立即以非零状态退出，不进行静默回退。
 - 本地 libSQL 为单写者模型，事务开始即获取写锁；长事务会阻塞其他写入，应用层应保持事务短小。本地文件部署只支持单节点；多节点共享状态应使用 PostgreSQL 或远程 Turso/libSQL。
 
-备份、恢复与升级按后端区分：PostgreSQL 继续使用 `pg_dump`/`psql`，产物为 `database.sql.gz`；本地 libSQL 在停止写入服务后打包数据库与 WAL/SHM（Docker 产物 `database.db.tar.gz`），原生部署优先使用 `sqlite3 .backup`（`database.db.gz`）；远程 `libsql://` 由 Turso 托管备份与恢复，本地脚本会明确拒绝。迁移文件与版本管理按后端由程序自动选择，部署脚本无需指定方言。完整差异见 [`docs/database.md`](../docs/database.md)。
+备份、恢复与升级按后端区分：PostgreSQL 继续使用 `pg_dump`/`psql`，产物为 `database.sql.gz`；本地 libSQL 在停止写入服务后打包数据库与 WAL/SHM（Docker 产物 `database.db.tar.gz`），原生部署优先使用 `sqlite3 .backup`（`database.db.gz`）；远程 `libsql://` 由 Turso 托管备份与恢复，本地脚本会明确拒绝。
+
+数据库结构以 `schema/` 下每个方言唯一的当前 schema 为准：程序在空数据库首次启动时创建该结构；已有非空数据库若缺少新标记会被拒绝启动，不会自动补建或兼容旧结构。schema 变更需要全新数据库，部署脚本不执行结构变更或回滚，备份与恢复仍按后端产物进行。完整差异见 [`docs/database.md`](../docs/database.md)。
 
 ## 显式配置部署
 
@@ -78,7 +80,7 @@ cd deploy
 
 界面默认只监听 `127.0.0.1:8090`，启动后自动打开浏览器。使用 `./bin/atrium-install --expose --token <令牌> --tls-cert <证书> --tls-key <私钥>` 可显式开启远程安装；也可以用 `--tls-reverse-proxy` 确认由反向代理终止 TLS。首次运行若没有 `bin/atrium-install`，需要本机具备 Go 工具链；也可以先执行 `make build-installer`，或把构建好的二进制放到 `bin/`。安装选项覆盖部署方式、站点域名、自签名或上传证书、管理员，以及 Matrix 与归档参数；执行阶段实时显示脚本输出，完成后显示控制台地址、租户标识、管理员账号与初始口令，并提供 `bootstrap.json` 下载。检测到现有 `atrium.env` 时沿用数据库口令与签名密钥，只更新站点与集成参数。自签名证书在站点域名变化时自动重新生成；上传证书会覆盖现有证书。
 
-命令行方式一条命令完成：生成密钥与最小配置、启动数据库、执行迁移、创建租户与管理员、启动服务。Matrix 融合层参考编排见 `deploy/matrix/README.md`。
+命令行方式一条命令完成：生成密钥与最小配置、启动数据库、初始化数据库与租户管理员、启动服务。Matrix 融合层参考编排见 `deploy/matrix/README.md`。
 
 显式配置模式（`compose.env.yaml`）把 `deploy/atrium.env` 以 **rw** 挂载给 identityd，否则以 UID 65532 运行的非 root 进程无法保存控制台中的 Matrix、品牌与上游设置。`up.sh` 启动前会执行 `chmod 600` 并尽力 `chown 65532:65532`；修改属主需要 root，非 root 运行时 `up.sh` 继续但控制台可能无法写回。此后在宿主机直接编辑该文件也需要 root 或 UID 65532 的权限；`syncsd`/`archiver` 的挂载仍是只读。
 
@@ -212,18 +214,18 @@ docker compose --env-file atrium.env -f compose.yaml -f compose.postgres.yaml lo
 # 备份（数据库、密钥、归档状态；libSQL 本地文件会短暂停止写入服务）
 ./backup.sh
 
-# 升级与回滚（会校验快照、检查迁移状态并保留升级前数据库；远程 Turso 需在 Turso 侧备份）
-./upgrade.sh status
+# 升级与回滚（会校验快照并保留升级前数据库；schema 变更需要全新数据库；远程 Turso 需在 Turso 侧备份）
+./upgrade.sh snapshot
 ./upgrade.sh apply --yes
 ./upgrade.sh rollback backups/upgrade-<时间戳>
 
 # 手工等价命令
 ./backup.sh
-docker compose --env-file atrium.env -f compose.yaml -f compose.postgres.yaml run --rm identityd /usr/local/bin/identityd migrate status --require-current
-docker compose --env-file atrium.env -f compose.yaml -f compose.postgres.yaml up -d --build
+docker compose --env-file atrium.env -f compose.yaml -f compose.postgres.yaml build identityd syncsd
+docker compose --env-file atrium.env -f compose.yaml -f compose.postgres.yaml up -d identityd syncsd
 ```
 
-`upgrade.sh apply` 的升级前快照依赖 `backup.sh`：远程 `libsql://` 部署会在生成快照时得到明确错误并停止，此时应先按 Turso 流程完成快照，再手动执行迁移与回滚核对。
+`upgrade.sh apply` 的升级前快照依赖 `backup.sh`：远程 `libsql://` 部署会在生成快照时得到明确错误并停止，此时应先按 Turso 流程完成快照，再手动构建并重启服务；schema 变更需要全新数据库，不能通过升级脚本完成。
 
 ## 端口
 

@@ -1275,15 +1275,20 @@ mod integration_tests {
         libsql_timestamp, ArchiveStore, LibSqlBuilder, NewAttachment, NewMessage, SearchFilter,
     };
 
-    /// 与 libSQL 迁移 0004、0017、0018 等价的归档最小结构。
+    /// 与 schema/libsql.sql 中归档表定义一致的测试结构。
     const LIBSQL_ARCHIVE_SCHEMA: &str = "
 CREATE TABLE app_tenant (
     id TEXT PRIMARY KEY,
-    slug TEXT UNIQUE NOT NULL,
+    slug TEXT NOT NULL UNIQUE,
     name TEXT NOT NULL,
-    status TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('active', 'suspended', 'archived')),
     created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
+    updated_at TEXT NOT NULL,
+    brand_name TEXT NOT NULL DEFAULT '',
+    brand_color TEXT NOT NULL DEFAULT '',
+    logo_data TEXT NOT NULL DEFAULT '',
+    support_email TEXT NOT NULL DEFAULT '',
+    locale TEXT NOT NULL DEFAULT 'zh-CN' CHECK (locale IN ('zh-CN', 'en-US'))
 );
 CREATE TABLE archive_message (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

@@ -290,7 +290,7 @@ func TestJobCancel(t *testing.T) {
 	deadline := time.Now().Add(10 * time.Second)
 	for manager.Snapshot(0).State == StateRunning && time.Now().Before(deadline) {
 		time.Sleep(50 * time.Millisecond)
-		if manager.Snapshot(0).Step == "启动数据库与执行迁移" {
+		if manager.Snapshot(0).Step == "启动数据库并初始化结构" {
 			break
 		}
 	}

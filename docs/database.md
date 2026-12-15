@@ -40,20 +40,25 @@ ATRIUM_DATABASE_URL=postgres://atrium:口令@127.0.0.1:5432/atrium?sslmode=disab
 - **参数与结果转换**：libSQL 驱动在写入前转换 `uuid.UUID`（文本）、`time.Time`（UTC 微秒固定格式）、布尔值（`0/1`）、文本数组（JSON 文本）与 JSON 值；读取时自动还原 UUID、时间、数组、布尔与数值类型。PostgreSQL 路径直接交给 pgx 原生编解码。
 - **语句翻译**：libSQL 路径会处理存储层实际使用的 PostgreSQL 表达：去除类型转换（`::uuid`、`::text`、`::timestamptz`、`::inet` 等）、把 `ILIKE` 转为 `LIKE`、把 `now()` 转为固定格式的 UTC 时间表达式、把 `strpos` 转为 `instr`、把 `btrim` 转为 `trim`、把 `host(source_ip)` 转为列值，并移除 `FOR UPDATE`（由事务写锁保证互斥）。无法等价翻译的语句（例如 `SKIP LOCKED`、`FOR SHARE`、`unnest`、`DISTINCT ON`、`to_regclass` 或未知类型转换）会直接返回错误，不会静默执行。
 - **错误分类**：`IsUniqueViolation`、`IsForeignKeyViolation` 与 `ErrNoRows` 在两种后端上语义一致，存储层不再判断数据库专用错误码。
-- **专用连接与锁**：PostgreSQL 的迁移锁和同步消费锁继续使用 `pg_advisory_lock`。libSQL 使用 `runtime_lock` 表中的租约行：获取时检查未过期占用，释放时停止续期并删除行，进程异常退出后租约到期自动失效。
+- **专用连接与锁**：PostgreSQL 的数据库结构初始化锁和同步消费锁使用 `pg_advisory_lock`。libSQL 使用 `runtime_lock` 表中的租约行：获取时检查未过期占用，释放时停止续期并删除行，进程异常退出后租约到期自动失效。
 - **审计只追加**：PostgreSQL 使用触发器与事务级设置 `atrium.audit_prune` 控制清理例外；libSQL 使用同名触发器与事务内许可表 `audit_prune_permit`，清理函数在同一事务内写入并清除许可，正常提交后不会留下可绕过的状态。
-- **平台身份触发器**：迁移 `0020_platform_identity.sql` 在两种后端都安装账号租户变化时同步更新 `platform_identity_member.tenant_id` 的触发器。
+- **平台身份触发器**：数据库结构初始化时在两种后端都安装账号租户变化时同步更新 `platform_identity_member.tenant_id` 的触发器。
 
-## 迁移管理
+## 数据库结构初始化
 
-PostgreSQL 迁移文件保留在 `migrations/0001_identity.sql` 至 `migrations/0025_saml.sql`（编号 `0019` 不存在），文件内容与校验和保持不变；新增的 `migrations/0026_runtime_lock.sql` 创建运行锁表。libSQL 迁移位于 `migrations/libsql/`，使用完全相同的版本文件名，覆盖全部 PostgreSQL 迁移的等价结构、约束、部分唯一索引、种子数据、触发器与生成列。
+Atrium 只维护每个后端一份当前数据库结构，分别位于 `schema/postgres.sql` 与 `schema/libsql.sql`，由 `schema` 包嵌入并通过 `schema.For(dialect)` 读取。仓库没有版本化迁移文件、迁移历史、校验和记录或升级路径；结构文件使用普通 `CREATE` 与种子 `INSERT` 语句，只用于初始化全新空数据库。
 
-`migrations.For(dialect)` 返回当前后端的迁移文件系统；`Store.Migrate` 与 `Store.MigrationStatus` 按后端读取对应目录，校验和按文件名记录在 `schema_migration` 中，已应用迁移内容变化时拒绝继续：
+每个结构文件都创建单行 `schema_state` 表（`singleton`、`initialized_at`），它是唯一的初始化标记。`Store.EnsureSchema(ctx)` 在 `identityd serve`、`identityd bootstrap`、`syncsd` 启动以及安装程序初始化流程中调用：
 
-- PostgreSQL：获取 `hashtext('atrium.migrations')` 咨询锁，逐个迁移在独立事务中执行并记录；已应用部分会保留。
-- libSQL：在专用连接上以 `BEGIN IMMEDIATE` 开启事务并持有写锁，整批迁移与记录在同一事务内提交；任意迁移失败会回滚整批，重试时从第一个未应用版本继续。并发启动的多个迁移流程会在写锁上串行等待，不会重复执行。
+1. 获取当前后端的写锁：PostgreSQL 在专用连接上获取 `pg_advisory_lock(hashtext('atrium.schema'))`；libSQL 使用 `BEGIN IMMEDIATE`。
+2. 若 `schema_state` 已存在标记行，立即释放锁并返回，不修改任何对象。
+3. 若标记不存在且当前数据库（PostgreSQL 使用 `current_schema()`，libSQL 检查 `sqlite_master` 中非内部表）没有任何数据表，则在同一个事务内执行该后端的完整结构文件、写入 `schema_state` 标记行并提交。
+4. 若标记不存在但数据库中已存在任何数据表（包括旧版本结构、部分结构或无关数据表），立即返回 `ErrIncompatibleSchema`，错误信息为“数据库结构不兼容：数据库不为空且缺少 schema_state 初始化标记，请使用全新的空数据库重新初始化”。不会尝试修复、接管或兼容旧结构。
+5. 并发启动的多个进程会在写锁上串行等待，只有第一个进程执行初始化，其余进程看到标记后直接返回。
 
-libSQL 的 `search_vector` 无法使用 PostgreSQL 的 `tsvector` 与 GIN 索引，迁移 `0017_archive_search.sql` 将其实现为小写正文的生成列并建立普通索引，归档检索在 libSQL 上使用大小写无关的匹配方式；PostgreSQL 继续使用全文检索与 GIN 索引。
+数据库结构发生变化时，必须使用全新的空数据库重新初始化，不能原地升级。此前创建的旧结构数据库没有 `schema_state` 标记，启动时会被上述检查拒绝。
+
+libSQL 的 `search_vector` 无法使用 PostgreSQL 的 `tsvector` 与 GIN 索引，结构文件将其实现为小写正文的生成列并建立普通索引，归档检索在 libSQL 上使用大小写无关的匹配方式；PostgreSQL 继续使用全文检索与 GIN 索引。
 
 ## 类型与语义约定
 
@@ -74,12 +79,12 @@ libSQL 的 `search_vector` 无法使用 PostgreSQL 的 `tsvector` 与 GIN 索引
 - libSQL 的字符串大小写转换与 `LIKE` 仅对 ASCII 字符完全等价于 PostgreSQL；中文等非 ASCII 文本的精确大小写折叠仍按原样比较。
 - libSQL 本地文件为单写者模型，事务开始即获取写锁，写入并发由 `_busy_timeout=5000` 排队；长事务会阻塞其他写入，应用层应保持事务短小。
 - libSQL 远程连接与消费锁依赖数据库端时间与各节点时钟；多节点部署应保持节点时间同步，租约时长为 30 秒、续期间隔为 10 秒。
-- 本地 libSQL 文件不应被多个 `ATRIUM_DATABASE_URL` 指向不同路径的进程同时迁移；备份应在停止服务或使用 SQLite 在线备份方式时进行，不能使用 `pg_dump`。
+- 同一本地 libSQL 文件只应由同一组服务共享；备份应在停止服务或使用 SQLite 在线备份方式时进行，不能使用 `pg_dump`。
 - 存储层查询不使用 `SKIP LOCKED`、`DISTINCT ON`、JSON 操作符或 PostgreSQL 专用数组运算；新增查询时如果出现无法翻译的表达式，应改写为两后端均支持的标准 SQL，而不是增加静默回退。
 
 ## 测试
 
-普通单元测试与迁移测试不需要外部数据库；本地 libSQL 测试文件统一创建在仓库根目录的 `.tmp/` 下并在测试结束后删除：
+普通单元测试与数据库结构初始化测试不需要外部数据库；本地 libSQL 测试文件统一创建在仓库根目录的 `.tmp/` 下并在测试结束后删除：
 
 ```bash
 go test ./...
@@ -93,4 +98,4 @@ ATRIUM_TEST_DATABASE_URL='file:.tmp/atrium-integration.db' \
   go test -tags integration ./internal/identity/... ./internal/setup ./internal/platform/...
 ```
 
-使用 PostgreSQL 运行同一套集成测试时，把 `ATRIUM_TEST_DATABASE_URL` 指向具备建表权限的测试数据库；远程 libSQL 测试可同时设置 `ATRIUM_TEST_DATABASE_AUTH_TOKEN`。PostgreSQL 集成测试包会共享同一数据库，建议使用 `-p 1` 串行运行测试包。
+使用 PostgreSQL 运行同一套集成测试时，把 `ATRIUM_TEST_DATABASE_URL` 指向具备建表权限的测试数据库；数据库结构初始化测试会创建独立的临时模式并在结束后删除。远程 libSQL 测试可同时设置 `ATRIUM_TEST_DATABASE_AUTH_TOKEN`。PostgreSQL 集成测试包会共享同一数据库，建议使用 `-p 1` 串行运行测试包。

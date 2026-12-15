@@ -6,20 +6,22 @@ package store
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
-	"io/fs"
 	"log/slog"
-	"sort"
 	"time"
 
 	"github.com/atrium-platform/atrium/internal/platform/database"
+	"github.com/atrium-platform/atrium/schema"
 )
 
 // ErrNotFound reports a lookup without a matching row.
 var ErrNotFound = errors.New("store: not found")
+
+// ErrIncompatibleSchema reports a database that already contains tables but has no
+// schema_state initialization marker. Such a database must be replaced with a fresh
+// empty database because Atrium has no schema upgrade path.
+var ErrIncompatibleSchema = errors.New("数据库结构不兼容：数据库不为空且缺少 schema_state 初始化标记，请使用全新的空数据库重新初始化")
 
 // DBTX is satisfied by a database, a transaction or a dedicated connection.
 type DBTX = database.Executor
@@ -88,189 +90,90 @@ func (s *Store) InTx(ctx context.Context, fn func(tx *Store) error) error {
 	return nil
 }
 
-// MigrationStatus is the forward-only migration state of one database. The account server
-// never runs down migrations; a rollback restores a verified snapshot instead.
-type MigrationStatus struct {
-	CurrentVersion    string
-	SchemaInitialized bool
-	UpToDate          bool
-	Applied           []AppliedMigration
-	Pending           []string
-	Drifted           []string
-	Unknown           []string
-}
-
-// AppliedMigration is one recorded migration row.
-type AppliedMigration struct {
-	Version   string
-	Checksum  string
-	AppliedAt time.Time
-}
-
-// MigrationStatus compares the embedded migrations with schema_migration. Drifted lists
-// migrations whose file changed after being applied; Unknown lists versions applied by a
-// newer binary that this binary does not embed.
-func (s *Store) MigrationStatus(ctx context.Context, migrations fs.FS) (MigrationStatus, error) {
-	names, checksums, err := migrationContents(migrations)
-	if err != nil {
-		return MigrationStatus{}, err
-	}
-	status := MigrationStatus{Applied: []AppliedMigration{}}
-	initialized, err := s.db.TableExists(ctx, "public", "schema_migration")
-	if err != nil {
-		return MigrationStatus{}, fmt.Errorf("store: migration state: %w", err)
-	}
-	status.SchemaInitialized = initialized
-	if !status.SchemaInitialized {
-		status.Pending = names
-		return status, nil
-	}
-	rows, err := s.q().Query(ctx, `SELECT version, checksum, applied_at FROM schema_migration ORDER BY version`)
-	if err != nil {
-		return MigrationStatus{}, fmt.Errorf("store: migration rows: %w", err)
-	}
-	defer rows.Close()
-	applied := map[string]AppliedMigration{}
-	for rows.Next() {
-		var row AppliedMigration
-		if err := rows.Scan(&row.Version, &row.Checksum, &row.AppliedAt); err != nil {
-			return MigrationStatus{}, fmt.Errorf("store: migration row: %w", err)
-		}
-		applied[row.Version] = row
-	}
-	if err := rows.Err(); err != nil {
-		return MigrationStatus{}, fmt.Errorf("store: migration rows: %w", err)
-	}
-	for _, name := range names {
-		row, ok := applied[name]
-		if !ok {
-			status.Pending = append(status.Pending, name)
-			continue
-		}
-		status.Applied = append(status.Applied, row)
-		if row.Checksum != checksums[name] {
-			status.Drifted = append(status.Drifted, name)
-		}
-	}
-	for version := range applied {
-		if _, ok := checksums[version]; !ok {
-			status.Unknown = append(status.Unknown, version)
-		}
-	}
-	sort.Strings(status.Drifted)
-	sort.Strings(status.Unknown)
-	versions := make([]string, 0, len(applied))
-	for version := range applied {
-		versions = append(versions, version)
-	}
-	if len(versions) > 0 {
-		sort.Strings(versions)
-		status.CurrentVersion = versions[len(versions)-1]
-	}
-	status.UpToDate = len(status.Pending) == 0 && len(status.Drifted) == 0 && len(status.Unknown) == 0
-	return status, nil
-}
-
-func migrationContents(migrations fs.FS) ([]string, map[string]string, error) {
-	entries, err := fs.ReadDir(migrations, ".")
-	if err != nil {
-		return nil, nil, fmt.Errorf("store: read migrations: %w", err)
-	}
-	names := make([]string, 0, len(entries))
-	for _, entry := range entries {
-		if !entry.IsDir() {
-			names = append(names, entry.Name())
-		}
-	}
-	sort.Strings(names)
-	checksums := make(map[string]string, len(names))
-	for _, name := range names {
-		body, err := fs.ReadFile(migrations, name)
-		if err != nil {
-			return nil, nil, fmt.Errorf("store: read %s: %w", name, err)
-		}
-		sum := sha256.Sum256(body)
-		checksums[name] = hex.EncodeToString(sum[:])
-	}
-	return names, checksums, nil
-}
-
-// Migrate applies every embedded migration in lexical order under a dialect lock.
-// An already applied migration whose checksum changed aborts the whole run.
-func (s *Store) Migrate(ctx context.Context, migrations fs.FS) error {
-	names, checksums, err := migrationContents(migrations)
+// EnsureSchema initializes the current schema on an empty database. The dialect write
+// lock serialises concurrent startups so exactly one process applies the schema. A
+// second call on an initialized database returns nil. A non-empty database without the
+// schema_state marker is rejected because Atrium has no schema upgrade path.
+func (s *Store) EnsureSchema(ctx context.Context) error {
+	script, err := schema.SQL(s.db.Dialect())
 	if err != nil {
 		return err
 	}
 	switch s.db.Dialect() {
 	case database.DialectPostgres:
-		return s.migratePostgres(ctx, migrations, names, checksums)
+		return s.ensurePostgresSchema(ctx, script)
 	case database.DialectLibSQL:
-		return s.migrateLibSQL(ctx, migrations, names, checksums)
+		return s.ensureLibSQLSchema(ctx, script)
 	default:
 		return fmt.Errorf("store: unsupported dialect %q", s.db.Dialect())
 	}
 }
 
-func (s *Store) migratePostgres(ctx context.Context, migrations fs.FS, names []string, checksums map[string]string) error {
-	if _, err := s.db.Exec(ctx, `
-		CREATE TABLE IF NOT EXISTS schema_migration (
-			version text PRIMARY KEY,
-			checksum text NOT NULL,
-			applied_at timestamptz NOT NULL
-		)`); err != nil {
-		return fmt.Errorf("store: migration table: %w", err)
-	}
+func (s *Store) ensurePostgresSchema(ctx context.Context, script string) error {
 	conn, err := s.db.Acquire(ctx)
 	if err != nil {
-		return fmt.Errorf("store: acquire: %w", err)
+		return fmt.Errorf("store: acquire schema connection: %w", err)
 	}
 	defer conn.Close()
-	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock(hashtext('atrium.migrations'))`); err != nil {
-		return fmt.Errorf("store: migration lock: %w", err)
+	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock(hashtext('atrium.schema'))`); err != nil {
+		return fmt.Errorf("store: acquire schema lock: %w", err)
 	}
 	defer func() {
-		_, _ = conn.Exec(context.WithoutCancel(ctx), `SELECT pg_advisory_unlock(hashtext('atrium.migrations'))`)
+		unlockCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if _, err := conn.Exec(unlockCtx, `SELECT pg_advisory_unlock(hashtext('atrium.schema'))`); err != nil {
+			_ = conn.Discard(unlockCtx)
+		}
 	}()
-	for _, name := range names {
-		var stored string
-		err := conn.QueryRow(ctx, `SELECT checksum FROM schema_migration WHERE version = $1`, name).Scan(&stored)
-		switch {
-		case err == nil:
-			if stored != checksums[name] {
-				return fmt.Errorf("store: migration %s checksum mismatch; refusing to continue", name)
-			}
-			continue
-		case !errors.Is(err, database.ErrNoRows):
-			return fmt.Errorf("store: migration state: %w", err)
-		}
-		body, err := fs.ReadFile(migrations, name)
-		if err != nil {
-			return fmt.Errorf("store: read %s: %w", name, err)
-		}
-		if err := conn.ExecScript(ctx, "BEGIN;\n"+string(body)+"\nCOMMIT;"); err != nil {
+	initialized, err := schemaInitialized(ctx, conn, database.DialectPostgres)
+	if err != nil {
+		return fmt.Errorf("store: inspect schema state: %w", err)
+	}
+	if initialized {
+		return nil
+	}
+	if _, err := conn.Exec(ctx, "BEGIN"); err != nil {
+		return fmt.Errorf("store: begin schema initialization: %w", err)
+	}
+	committed := false
+	defer func() {
+		if !committed {
 			_ = conn.ExecScript(context.WithoutCancel(ctx), "ROLLBACK")
-			return fmt.Errorf("store: apply %s: %w", name, err)
 		}
-		if _, err := conn.Exec(ctx,
-			`INSERT INTO schema_migration (version, checksum, applied_at) VALUES ($1, $2, now())`,
-			name, checksums[name]); err != nil {
-			return fmt.Errorf("store: record %s: %w", name, err)
-		}
-		s.log.InfoContext(ctx, "migration applied", "version", name)
+	}()
+	tables, err := applicationTableCount(ctx, conn, database.DialectPostgres)
+	if err != nil {
+		return fmt.Errorf("store: inspect database tables: %w", err)
+	}
+	if tables > 0 {
+		return ErrIncompatibleSchema
+	}
+	if err := conn.ExecScript(ctx, script); err != nil {
+		return fmt.Errorf("store: apply schema: %w", err)
+	}
+	if _, err := conn.Exec(ctx,
+		`INSERT INTO schema_state (singleton, initialized_at) VALUES (TRUE, now())`); err != nil {
+		return fmt.Errorf("store: record schema initialization: %w", err)
+	}
+	if _, err := conn.Exec(ctx, "COMMIT"); err != nil {
+		return fmt.Errorf("store: commit schema initialization: %w", err)
+	}
+	committed = true
+	if s.log != nil {
+		s.log.InfoContext(ctx, "database schema initialized")
 	}
 	return nil
 }
 
-func (s *Store) migrateLibSQL(ctx context.Context, migrations fs.FS, names []string, checksums map[string]string) error {
+func (s *Store) ensureLibSQLSchema(ctx context.Context, script string) error {
 	conn, err := s.db.Acquire(ctx)
 	if err != nil {
-		return fmt.Errorf("store: acquire: %w", err)
+		return fmt.Errorf("store: acquire schema connection: %w", err)
 	}
 	defer conn.Close()
 	tx, err := conn.Begin(ctx)
 	if err != nil {
-		return fmt.Errorf("store: migration lock: %w", err)
+		return fmt.Errorf("store: acquire schema lock: %w", err)
 	}
 	committed := false
 	defer func() {
@@ -278,51 +181,94 @@ func (s *Store) migrateLibSQL(ctx context.Context, migrations fs.FS, names []str
 			_ = tx.Rollback(context.WithoutCancel(ctx))
 		}
 	}()
-	if _, err := tx.Exec(ctx, `
-		CREATE TABLE IF NOT EXISTS schema_migration (
-			version TEXT PRIMARY KEY,
-			checksum TEXT NOT NULL,
-			applied_at TEXT NOT NULL
-		)`); err != nil {
-		return fmt.Errorf("store: migration table: %w", err)
+	initialized, err := schemaInitialized(ctx, tx, database.DialectLibSQL)
+	if err != nil {
+		return fmt.Errorf("store: inspect schema state: %w", err)
 	}
-	for _, name := range names {
-		var stored string
-		err := tx.QueryRow(ctx, `SELECT checksum FROM schema_migration WHERE version = $1`, name).Scan(&stored)
-		switch {
-		case err == nil:
-			if stored != checksums[name] {
-				return fmt.Errorf("store: migration %s checksum mismatch; refusing to continue", name)
-			}
-			continue
-		case !errors.Is(err, database.ErrNoRows):
-			return fmt.Errorf("store: migration state: %w", err)
+	if initialized {
+		if err := tx.Commit(ctx); err != nil {
+			return fmt.Errorf("store: release schema lock: %w", err)
 		}
-		body, err := fs.ReadFile(migrations, name)
-		if err != nil {
-			return fmt.Errorf("store: read %s: %w", name, err)
+		committed = true
+		return nil
+	}
+	tables, err := applicationTableCount(ctx, tx, database.DialectLibSQL)
+	if err != nil {
+		return fmt.Errorf("store: inspect database tables: %w", err)
+	}
+	if tables > 0 {
+		return ErrIncompatibleSchema
+	}
+	statements, err := database.SplitStatements(script)
+	if err != nil {
+		return fmt.Errorf("store: parse schema: %w", err)
+	}
+	for _, statement := range statements {
+		if _, err := tx.Exec(ctx, statement); err != nil {
+			return fmt.Errorf("store: apply schema: %w", err)
 		}
-		statements, err := database.SplitStatements(string(body))
-		if err != nil {
-			return fmt.Errorf("store: split %s: %w", name, err)
-		}
-		for _, statement := range statements {
-			if _, err := tx.Exec(ctx, statement); err != nil {
-				return fmt.Errorf("store: apply %s: %w", name, err)
-			}
-		}
-		if _, err := tx.Exec(ctx,
-			`INSERT INTO schema_migration (version, checksum, applied_at) VALUES ($1, $2, now())`,
-			name, checksums[name]); err != nil {
-			return fmt.Errorf("store: record %s: %w", name, err)
-		}
-		s.log.InfoContext(ctx, "migration applied", "version", name)
+	}
+	if _, err := tx.Exec(ctx,
+		`INSERT INTO schema_state (singleton, initialized_at) VALUES (TRUE, now())`); err != nil {
+		return fmt.Errorf("store: record schema initialization: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("store: commit migrations: %w", err)
+		return fmt.Errorf("store: commit schema initialization: %w", err)
 	}
 	committed = true
+	if s.log != nil {
+		s.log.InfoContext(ctx, "database schema initialized")
+	}
 	return nil
+}
+
+func schemaInitialized(ctx context.Context, q DBTX, dialect database.Dialect) (bool, error) {
+	var tableExists bool
+	switch dialect {
+	case database.DialectPostgres:
+		if err := q.QueryRow(ctx, `SELECT to_regclass('schema_state') IS NOT NULL`).Scan(&tableExists); err != nil {
+			return false, err
+		}
+	case database.DialectLibSQL:
+		if err := q.QueryRow(ctx,
+			`SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schema_state')`).
+			Scan(&tableExists); err != nil {
+			return false, err
+		}
+	default:
+		return false, fmt.Errorf("store: unsupported dialect %q", dialect)
+	}
+	if !tableExists {
+		return false, nil
+	}
+	var initialized bool
+	if err := q.QueryRow(ctx,
+		`SELECT EXISTS (SELECT 1 FROM schema_state WHERE singleton = TRUE)`).Scan(&initialized); err != nil {
+		return false, err
+	}
+	return initialized, nil
+}
+
+func applicationTableCount(ctx context.Context, q DBTX, dialect database.Dialect) (int, error) {
+	var count int
+	switch dialect {
+	case database.DialectPostgres:
+		if err := q.QueryRow(ctx,
+			`SELECT count(*) FROM information_schema.tables
+			  WHERE table_schema = current_schema()
+			    AND table_type = 'BASE TABLE'`).Scan(&count); err != nil {
+			return 0, err
+		}
+	case database.DialectLibSQL:
+		if err := q.QueryRow(ctx,
+			`SELECT count(*) FROM sqlite_master
+			  WHERE type = 'table' AND name NOT LIKE 'sqlite_%'`).Scan(&count); err != nil {
+			return 0, err
+		}
+	default:
+		return 0, fmt.Errorf("store: unsupported dialect %q", dialect)
+	}
+	return count, nil
 }
 
 func notFound(err error) error {

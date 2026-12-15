@@ -939,7 +939,7 @@ func (s *Store) MergePlatformIdentities(ctx context.Context, sourceID, targetID 
 // MoveUserTenant transfers an account to another tenant and clears the authorisation state
 // that belonged to the old tenant: sessions, refresh tokens, pending OAuth/account tokens,
 // directory memberships, role bindings and upstream links. The platform membership follows
-// the account through the database trigger installed by migration 0020. The caller owns the
+// the account through the database trigger in the current schema. The caller owns the
 // surrounding transaction; a username or email collision in the target tenant fails the
 // whole move.
 func (s *Store) MoveUserTenant(ctx context.Context, userID, targetTenantID uuid.UUID, at time.Time) error {

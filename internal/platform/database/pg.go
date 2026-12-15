@@ -108,8 +108,7 @@ func (c *pgConn) Begin(ctx context.Context) (Tx, error) {
 	return &pgTx{tx: tx}, nil
 }
 
-// ExecScript runs a multi-statement migration script through the simple query
-// protocol, matching the historical migration executor.
+// ExecScript runs a multi-statement schema script through the simple query protocol.
 func (c *pgConn) ExecScript(ctx context.Context, script string) error {
 	if c.conn == nil {
 		return errors.New("database: connection is closed")

@@ -233,32 +233,6 @@ func (db *DB) libSQLQueryRow(ctx context.Context, query string, args ...any) Row
 	return libSQLQuerier{ex: db.sql}.QueryRow(ctx, query, args...)
 }
 
-// TableExists reports whether a table is present in the current schema.
-func (db *DB) TableExists(ctx context.Context, schema, table string) (bool, error) {
-	var exists bool
-	switch db.dialect {
-	case DialectPostgres:
-		var name string
-		if schema != "" {
-			name = schema + "." + table
-		} else {
-			name = table
-		}
-		if err := db.QueryRow(ctx, `SELECT to_regclass($1) IS NOT NULL`, name).Scan(&exists); err != nil {
-			return false, err
-		}
-	case DialectLibSQL:
-		if err := db.QueryRow(ctx,
-			`SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = $1)`, table).
-			Scan(&exists); err != nil {
-			return false, err
-		}
-	default:
-		return false, fmt.Errorf("database: unsupported dialect %q", db.dialect)
-	}
-	return exists, nil
-}
-
 type errorRow struct{ err error }
 
 func (r errorRow) Scan(dest ...any) error { return r.err }

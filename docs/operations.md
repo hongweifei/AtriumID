@@ -21,7 +21,7 @@
 
 ### 字段密钥
 
-`ATRIUM_FIELD_KEY` 是 32 字节随机数的 base64 编码，用于封装 TOTP 密钥与待确认的绑定材料。生产环境由密钥管理服务注入。更换字段密钥会使既有 TOTP 密钥不可解密，因此轮换必须配合重新绑定流程：先以新旧密钥双写，再迁移，最后退役旧密钥。
+`ATRIUM_FIELD_KEY` 是 32 字节随机数的 base64 编码，用于封装 TOTP 密钥与待确认的绑定材料。生产环境由密钥管理服务注入。更换字段密钥会使既有 TOTP 密钥不可解密，因此轮换必须配合重新绑定流程：先以新旧密钥双写，再切换，最后退役旧密钥。
 
 ### 服务凭据
 
@@ -40,7 +40,7 @@
 | `command` | `ATRIUM_SECRETS_COMMAND='...'` | 执行外部程序，解析其标准输出的 `KEY=VALUE` 行或 JSON 对象；非零退出、超时或格式错误时拒绝启动 |
 | `vault` | `ATRIUM_VAULT_ADDRESS`、`ATRIUM_VAULT_TOKEN` | 原生读取 HashiCorp Vault KV v2 的 `data.data`；非 200、超时或格式错误时拒绝启动 |
 
-`file`/`command`/`vault` 是覆盖层：未提供的键仍回落到环境变量，因此可以只迁移一部分密钥。文件或命令中显式写空值会清除该键。`ATRIUM_SECRETS_COMMAND_TIMEOUT` 默认 15 秒；`ATRIUM_SECRETS_STRICT_PERMISSIONS=true` 会拒绝权限宽于 0600 的密钥文件（Docker secret 通常以 0444 挂载，此时保持默认 false）。
+`file`/`command`/`vault` 是覆盖层：未提供的键仍回落到环境变量，因此可以只覆盖一部分密钥。文件或命令中显式写空值会清除该键。`ATRIUM_SECRETS_COMMAND_TIMEOUT` 默认 15 秒；`ATRIUM_SECRETS_STRICT_PERMISSIONS=true` 会拒绝权限宽于 0600 的密钥文件（Docker secret 通常以 0444 挂载，此时保持默认 false）。
 
 ### Vault KV v2
 
@@ -112,7 +112,7 @@ ATRIUM_SECRETS_COMMAND='aws secretsmanager get-secret-value --secret-id atrium/p
 
 - 登录、自助注册、找回密码、令牌、内省与撤销接口按来源地址、账号或客户端施加固定窗口速率限制，计数保存在数据库的 `request_rate_limit` 表中，窗口由 `ATRIUM_RATE_LIMIT_WINDOW` 配置，各接口上限见 `.env.example` 的 `ATRIUM_RATE_LIMIT_*`。超限返回 429 与 `Retry-After`；限流存储不可达时请求直接返回 503，不会放行。健康检查与内嵌静态资源不参与限流。
 - 设置 `ATRIUM_PASSWORD_MAX_AGE` 后，超过该期限的本地口令在登录时先完成口令校验，随后被拒绝并提示通过找回密码重置；通行密钥与第三方登录不受口令年龄限制。`ATRIUM_PASSWORD_MAX_AGE=0` 关闭过期检查。
-- 同一平台身份的关联账号共用一个凭据主账号（`platform_identity.credential_user_id`）：口令、密码历史、TOTP、WebAuthn、恢复码与锁定状态都以主账号为准，但会话、角色、权限与账号状态仍属于本次登录的目标租户账号。主账号选择优先有可用本地口令的 active 关联账号；只有全部关联账号都没有口令时才回退到无口令账号，此时口令登录会失败，直到管理员设置口令。自助修改密码或重置密码会撤销该身份下所有关联账号的旧会话与刷新令牌；停用/归档主账号会自动迁移到最早的、有口令的 active 关联账号（其次才是无口令账号）。
+- 同一平台身份的关联账号共用一个凭据主账号（`platform_identity.credential_user_id`）：口令、密码历史、TOTP、WebAuthn、恢复码与锁定状态都以主账号为准，但会话、角色、权限与账号状态仍属于本次登录的目标租户账号。主账号选择优先有可用本地口令的 active 关联账号；只有全部关联账号都没有口令时才回退到无口令账号，此时口令登录会失败，直到管理员设置口令。自助修改密码或重置密码会撤销该身份下所有关联账号的旧会话与刷新令牌；停用/归档主账号会自动转移到最早的、有口令的 active 关联账号（其次才是无口令账号）。
 - 管理员为任一关联账号设置新口令使用 `POST /admin/v1/users/{userID}/password`，请求体为 `{"password":"..."}`，需要 `identity.user.modify`（服务凭据可操作任意租户）。服务端只更新该身份的凭据主账号，撤销所有关联账号的会话与刷新令牌，并在审计 `identity.password.admin_reset` 中同时记录目标账号与 `credential_user_id`；不会写入目标租户账号自己的哈希。
 - 通行密钥只有在断言完成用户验证（UV，AMR 含 `mfa`）时才满足租户的多因素策略；未经 UV 的断言仍可登录，但不能通过需要 MFA 的授权或控制台写入检查。通行密钥登录同样记录设备与地理位置观测，并参与 `new_device`、`geo_anomaly` 触发。WebAuthn user handle 固定为凭据主账号，因此在关联账号（包括其他租户）登录时仍能验证既有注册；会话随后属于目标租户账号。
 - GitHub、QQ、微信与通用 OIDC 的外部账号绑定以 `(tenant_id, provider, subject)` 为键。同一外部身份在不同租户中分别解析、分别绑定，不会把一个租户的账号带入另一个租户；已验证邮箱的合并同样只在当前登录请求所属租户内查找。
@@ -216,11 +216,11 @@ curl -H "Authorization: Bearer $ATRIUM_METRICS_TOKEN" https://id.example.com/met
 - `libsql://<主机>`：远程 Turso/libSQL，必须设置 `ATRIUM_DATABASE_AUTH_TOKEN`；地址不能携带查询参数。令牌也可由秘密提供者按逻辑键 `database_auth_token` 提供。多节点部署应保持节点时钟同步，消费锁租约为 30 秒、续期间隔为 10 秒。
 - `file:<路径>` 或本地绝对/相对路径：本地 libSQL/SQLite 文件，自动启用外键、WAL 与 5 秒忙等待。Docker 部署中文件必须位于持久化命名卷 `atrium-data` 的 `/var/lib/atrium` 目录下（例如 `file:/var/lib/atrium/atrium.db`）；`permissions` 服务在启动前把该卷递归归属为 `65532:65532`。原生部署应使用服务账号可读写的绝对路径。
 
-本地 libSQL 为单写者模型，事务以 `BEGIN IMMEDIATE` 开始并持有写锁，长事务会阻塞其他写入；应用层应保持事务短小。本地文件部署只支持单节点，且不能让多个指向不同路径的进程同时迁移同一份文件；多节点共享状态应选择 PostgreSQL 或远程 Turso/libSQL。
+本地 libSQL 为单写者模型，事务以 `BEGIN IMMEDIATE` 开始并持有写锁，长事务会阻塞其他写入；应用层应保持事务短小。本地文件部署只支持单节点，且不能让多个指向不同路径的进程同时初始化同一份文件的结构；多节点共享状态应选择 PostgreSQL 或远程 Turso/libSQL。
 
 经过 PgBouncer 事务池连接 PostgreSQL 时，必须追加 `default_query_exec_mode=simple_protocol`（或为连接设置 `statement_cache_capacity=0`），否则预处理语句名在共用后端时冲突，表现为 `prepared statement ... already exists`。
 
-迁移按后端自动选择：PostgreSQL 使用 `migrations/` 并在咨询锁下逐条应用；libSQL 使用 `migrations/libsql/` 并在 `BEGIN IMMEDIATE` 写锁内整批应用。部署脚本无需指定方言，但升级前必须确认目标后端具备对应的备份能力。两种后端的完整语义差异见 [`database.md`](database.md)。
+数据库结构以 `schema/` 下每个方言唯一的当前 schema 为准：程序在空数据库首次启动时创建该结构；已有非空数据库若缺少新标记会被拒绝启动，不会自动补建或兼容旧结构。schema 变更需要全新数据库，部署脚本不执行结构变更或回滚；升级前应确认目标后端具备对应的备份能力。两种后端的完整语义差异见 [`database.md`](database.md)。
 
 ## 备份与恢复
 
@@ -246,36 +246,27 @@ curl -H "Authorization: Bearer $ATRIUM_METRICS_TOKEN" https://id.example.com/met
 
 ## 升级与回滚
 
-迁移是只进不退的前向迁移。`schema_migration` 记录版本与 SQL 校验和；`Migrate` 在应用前校验已记录迁移，文件被改动时直接拒绝启动，不会静默跳过。仓库不提供 `down` 迁移，因为对账号、审计与加密材料执行猜测式的逆向 DDL 可能损坏数据。
-
-升级前先检查状态：
-
-```bash
-./upgrade.sh status                 # 或 docker compose ... run --rm identityd /usr/local/bin/identityd migrate status
-./upgrade.sh status --require-consistent
-```
-
-`status` 的 JSON（`--json`）与文本输出包含：当前版本、已应用、待应用、校验不一致、高于当前二进制。`--require-current` 要求数据库与二进制完全一致；`--require-consistent` 只要求在应用升级前没有漂移或更高版本。
+账号服务器只在空数据库首次启动时按方言创建 `schema/` 下的当前结构；已有非空数据库若缺少新标记会被拒绝启动。schema 变更需要全新数据库，不执行自动结构升级，也不提供 schema 回滚。
 
 Docker Compose 的安全路径：
 
 ```bash
 cd deploy
-./upgrade.sh snapshot          # 导出数据库/密钥/归档，记录迁移状态、镜像与 git 版本，生成 SHA256SUMS
-./upgrade.sh apply --yes       # 先校验状态，再快照、构建、迁移、核对、重启
+./upgrade.sh snapshot          # 导出数据库/密钥/归档，记录镜像与 git 版本，生成 SHA256SUMS
+./upgrade.sh apply --yes       # 生成快照、构建镜像并重启服务
 ./upgrade.sh rollback <目录>   # 校验快照，恢复数据库/密钥/归档并保持服务停止
 ```
 
-`apply` 在任何步骤失败都会保留快照路径。`rollback` 只恢复升级前的数据，不会把新二进制重新指向恢复前的数据库；恢复后必须部署快照 `revision.txt` 对应的二进制或镜像，再启动服务并执行 `./upgrade.sh status --require-current`。否则新二进制启动时的自动迁移会再次把数据库推进到新版本。
+`apply` 不执行任何 schema 工作；新版本启动时只对空数据库创建当前结构，遇到已有非空数据库且缺少新标记时会快速失败。`apply` 在任何步骤失败都会保留快照路径。`rollback` 只恢复升级前的数据、配置与密钥，不会把新二进制重新指向恢复前的数据库；恢复后必须部署快照 `revision.txt` 对应的二进制或镜像，再启动服务并核对启动日志与健康检查。若本次升级包含 schema 变更，应按全新数据库重新部署，不能依赖 `apply` 或 `rollback` 完成结构转换。
 
-`upgrade.sh` 根据 `ATRIUM_DATABASE_URL` 决定是否启动 `compose.postgres.yaml` 的 `postgres` 服务与服务等待。PostgreSQL 内置部署由脚本直接快照；外部托管 PostgreSQL 与远程 Turso 不由脚本创建数据库服务：外部 PostgreSQL 的数据库快照应由云厂商或 `pg_dump` 完成，远程 Turso 由 Turso 托管备份，`upgrade.sh snapshot`/`apply` 会明确拒绝并停止，需要先在 Turso 侧完成快照与恢复准备。本地 libSQL 部署的快照包含数据库文件与 WAL/SHM（Docker）或 sqlite3 在线备份（原生），完成同样的“先验证、再恢复”流程，并把迁移状态与快照时间一起记录；恢复后同样先部署与快照匹配的二进制。`deploy/distributed.md` 的多节点部署不会自动执行本脚本。
+`upgrade.sh` 根据 `ATRIUM_DATABASE_URL` 决定是否启动 `compose.postgres.yaml` 的 `postgres` 服务与服务等待。PostgreSQL 内置部署由脚本直接快照；外部托管 PostgreSQL 与远程 Turso 不由脚本创建数据库服务：外部 PostgreSQL 的数据库快照应由云厂商或 `pg_dump` 完成，远程 Turso 由 Turso 托管备份，`upgrade.sh snapshot`/`apply` 会明确拒绝并停止，需要先在 Turso 侧完成快照与恢复准备。本地 libSQL 部署的快照包含数据库文件与 WAL/SHM（Docker）或 sqlite3 在线备份（原生），完成同样的“先验证、再恢复”流程，并把快照时间与镜像版本一起记录；恢复后同样先部署与快照匹配的二进制。`deploy/distributed.md` 的多节点部署不会自动执行本脚本。
 
-原生部署对等流程：`backup-native.sh` → 停止服务 → 部署与快照匹配的二进制 → `restore-native.sh <目录> --yes` → 启动 → `identityd migrate status --require-current`。Windows 使用 `backup-native.ps1`/`restore-native.ps1 -Backup <目录>`。Linux 备份脚本会校验 gzip/tar 并生成 `SHA256SUMS`，恢复脚本在删除 schema 或覆盖本地数据库文件前再次校验；Windows 脚本校验归档可读性与数据库产物非空，恢复前同样完成校验。
+原生部署对等流程：`backup-native.sh` → 停止服务 → 部署与快照匹配的二进制 → `restore-native.sh <目录> --yes` → 启动 → 核对启动日志与健康检查。Windows 使用 `backup-native.ps1`/`restore-native.ps1 -Backup <目录>`。Linux 备份脚本会校验 gzip/tar 并生成 `SHA256SUMS`，恢复脚本在删除 schema 或覆盖本地数据库文件前再次校验；Windows 脚本校验归档可读性与数据库产物非空，恢复前同样完成校验。
 
 能回滚与不能回滚的边界：
 
 - 能回滚：整个数据库、密钥目录与归档参与者在快照时刻的一致状态；应用二进制与配置版本（配置另有 `.bak` 回滚）。
-- 不能回滚：单条迁移的逆操作、部分 schema、快照之后新写入的数据（恢复会丢失）、已轮换并移除的字段密钥（旧 TOTP 材料仍不可解密）、Matrix/MAS 层数据（由 `deploy/matrix` 独立编排与备份）。
+- 不能回滚：schema 变更（需要全新数据库，不提供结构回滚）、快照之后新写入的数据（恢复会丢失）、已轮换并移除的字段密钥（旧 TOTP 材料仍不可解密）、Matrix/MAS 层数据（由 `deploy/matrix` 独立编排与备份）。
 - 回滚后不要保留新版本写入的数据副本，也不要让新二进制连接恢复前的数据库；数据库与二进制必须成对恢复。
 
 ## 配置回滚与日志

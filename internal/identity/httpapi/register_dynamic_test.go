@@ -16,7 +16,6 @@ import (
 	"github.com/atrium-platform/atrium/internal/identity/store"
 	"github.com/atrium-platform/atrium/internal/platform/config"
 	"github.com/atrium-platform/atrium/internal/platform/database/dbtest"
-	"github.com/atrium-platform/atrium/migrations"
 )
 
 func dynamicRegistrationServer(t *testing.T) (*Server, *store.Store, time.Time) {
@@ -28,8 +27,8 @@ func dynamicRegistrationServer(t *testing.T) (*Server, *store.Store, time.Time) 
 		t.Fatalf("open store: %v", err)
 	}
 	t.Cleanup(st.Close)
-	if err := st.Migrate(ctx, migrations.For(st.Dialect())); err != nil {
-		t.Fatalf("migrate: %v", err)
+	if err := st.EnsureSchema(ctx); err != nil {
+		t.Fatalf("ensure schema: %v", err)
 	}
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	server := &Server{

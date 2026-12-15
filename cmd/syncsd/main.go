@@ -81,6 +81,9 @@ func run(ctx context.Context) error {
 		return err
 	}
 	defer st.Close()
+	if err := st.EnsureSchema(ctx); err != nil {
+		return err
+	}
 	client := matrix.New(matrix.Config{
 		HomeserverURL:   cfg.Matrix.HomeserverURL,
 		ServerName:      cfg.Matrix.ServerName,

@@ -76,12 +76,12 @@ func TestLocalizeJobViewEnglish(t *testing.T) {
 	localizer := bundle.Localizer("en-US")
 	view := localizeJobView(JobView{
 		State:  StateRunning,
-		Step:   "启动数据库与执行迁移",
+		Step:   "启动数据库并初始化结构",
 		Lines:  []string{"部署完成。管理控制台： https://id.example"},
 		Error:  "写入环境文件失败：permission denied",
 		Result: &JobResult{NextSteps: []string{"配置文件：/etc/atrium/atrium.env", "把应用服务注册文件注册到 Synapse：/tmp/appservice.yaml"}},
 	}, localizer)
-	if view.StateLabel != "Deploying" || view.Step != "Start the database and run migrations" {
+	if view.StateLabel != "Deploying" || view.Step != "Start the database and initialize the schema" {
 		t.Fatalf("state/step = %q/%q", view.StateLabel, view.Step)
 	}
 	if view.Error != "Could not write the environment file: permission denied" {

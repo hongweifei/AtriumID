@@ -98,7 +98,7 @@ func (j *job) appendLine(line string) {
 func stepForLine(line string) string {
 	switch {
 	case strings.Contains(line, "启动数据库"):
-		return "启动数据库与执行迁移"
+		return "启动数据库并初始化结构"
 	case strings.Contains(line, "初始化租户"):
 		return "创建租户与管理员"
 	case strings.Contains(line, "启动服务"):

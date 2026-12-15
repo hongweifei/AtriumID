@@ -315,7 +315,7 @@
       setPanel("form");
       return;
     }
-    if (!window.confirm(AtriumT("开始部署会写入配置、执行数据库迁移并启动服务，可能持续数分钟。确认继续？"))) { return; }
+    if (!window.confirm(AtriumT("开始部署会写入配置、初始化数据库结构并启动服务，可能持续数分钟。确认继续？"))) { return; }
     state.busy = true;
     el("startDeploy").disabled = true;
     try {
