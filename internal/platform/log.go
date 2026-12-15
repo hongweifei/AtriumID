@@ -31,7 +31,9 @@ func NewLoggerWithFile(level, environment, path string) (*slog.Logger, io.Closer
 		if err != nil {
 			return nil, nil, err
 		}
-		writer = io.MultiWriter(os.Stderr, file)
+		// A Windows service has no console, so writing to stderr fails; io.MultiWriter
+		// would then abandon the file as well and every log line would be lost.
+		writer = teeWriter{os.Stderr, file}
 		closer = file
 	}
 	var handler slog.Handler
@@ -53,6 +55,20 @@ func rotateLogFile(path string) {
 	}
 	_ = os.Remove(path + ".1")
 	_ = os.Rename(path, path+".1")
+}
+
+// teeWriter writes to every sink even when one of them fails, so a log file still
+// receives lines when the process has no usable standard error (a Windows service).
+type teeWriter []io.Writer
+
+func (w teeWriter) Write(p []byte) (int, error) {
+	var firstErr error
+	for _, target := range w {
+		if _, err := target.Write(p); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return len(p), firstErr
 }
 
 func parseLevel(level string) slog.Level {

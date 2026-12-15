@@ -1,4 +1,4 @@
-﻿﻿#Requires -RunAsAdministrator
+﻿#Requires -RunAsAdministrator
 # 注册 Windows 原生服务；首次启动后在浏览器完成安装。
 param([string]$DataDir = "")
 $ErrorActionPreference = "Stop"
@@ -15,7 +15,7 @@ $DataDir = [System.IO.Path]::GetFullPath($DataDir)
 $EnvFile = Join-Path $DataDir "atrium.env"
 
 $IdentityExe = Join-Path $InstallDir "identityd.exe"
-if (-not (Test-Path $IdentityExe)) {
+if (-not (Test-Path (Join-Path $Source "identityd.exe"))) {
     throw "缺少 identityd.exe：$Source"
 }
 
@@ -30,16 +30,30 @@ if (Test-Path (Join-Path $Source "matrix")) {
     Copy-Item (Join-Path $Source "matrix\*") (Join-Path $InstallDir "matrix") -Recurse -Force
 }
 icacls $DataDir /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" /T | Out-Null
+# (OI)(CI) is not valid on files, so icacls drops that ACE and existing files are left
+# with an empty DACL (the database and logs of a re-install). Grant file access again.
+icacls $DataDir /T /grant "*S-1-5-18:(F)" "*S-1-5-32-544:(F)" | Out-Null
 
 function Install-Service($Name, $Display, $BinPath, $Start) {
-    $existing = sc.exe query $Name 2>$null
-    if ($LASTEXITCODE -eq 0) {
-        sc.exe stop $Name | Out-Null
-        sc.exe config $Name binPath= $BinPath start= $Start | Out-Null
-    } else {
-        sc.exe create $Name binPath= $BinPath start= $Start obj= LocalSystem DisplayName= $Display | Out-Null
+    # sc.exe cannot receive a quoted binPath through PowerShell's native argument
+    # handling (the quotes are lost and sc rejects the line with error 1639), so an
+    # existing service is replaced instead of reconfigured. Both paths use cmdlets
+    # that pass the binary path as a single string.
+    $startup = if ($Start -eq "auto") { "Automatic" } else { "Manual" }
+    $existing = Get-Service -Name $Name -ErrorAction SilentlyContinue
+    if ($existing) {
+        if ($existing.Status -ne "Stopped") {
+            Stop-Service -Name $Name -Force -ErrorAction SilentlyContinue
+            try { (Get-Service -Name $Name).WaitForStatus("Stopped", "00:00:30") } catch { }
+        }
+        sc.exe delete $Name | Out-Null
+        for ($attempt = 0; $attempt -lt 60; $attempt++) {
+            if (-not (Get-Service -Name $Name -ErrorAction SilentlyContinue)) { break }
+            Start-Sleep -Milliseconds 500
+        }
     }
-    sc.exe description $Name $Display | Out-Null
+    New-Service -Name $Name -BinaryPathName $BinPath -DisplayName $Display -StartupType $startup | Out-Null
+    New-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Services\$Name" -Name Description -Value $Display -PropertyType String -Force | Out-Null
     sc.exe failure $Name reset= 86400 actions= restart/5000/restart/10000/restart/30000 | Out-Null
 }
 
@@ -58,7 +72,7 @@ if (-not (Get-NetFirewallRule -DisplayName "Atrium-HTTPS" -ErrorAction SilentlyC
     New-NetFirewallRule -DisplayName "Atrium-HTTPS" -Direction Inbound -Action Allow -Protocol TCP -LocalPort 8443 | Out-Null
 }
 
-sc.exe start atrium-identityd | Out-Null
+Start-Service -Name atrium-identityd
 
 Write-Host ""
 Write-Host "服务已注册并启动。"
