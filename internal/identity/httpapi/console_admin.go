@@ -646,7 +646,7 @@ func (s *Server) consoleCreateSpace(w http.ResponseWriter, r *http.Request) {
 
 type consoleAuditData struct {
 	consoleView
-	Entries       []store.AuditEntry
+	Entries       []auditRow
 	Action        string
 	Query         string
 	Outcome       string
@@ -687,8 +687,13 @@ func (s *Server) consoleAudit(w http.ResponseWriter, r *http.Request) {
 		platform.InternalError(w, r, s.log, err)
 		return
 	}
+	rows, err := s.auditRows(ctx, state.Tenant.ID, entries)
+	if err != nil {
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
 	data := consoleAuditData{
-		Entries: entries, Action: action, Query: action, Outcome: outcome,
+		Entries: rows, Action: action, Query: action, Outcome: outcome,
 		Page: pager.Page, PageSize: pager.PageSize, Total: pager.Total, PageCount: pager.PageCount,
 		PrevURL: pager.PrevURL, NextURL: pager.NextURL,
 		VerifyURL:   consoleAuditVerifyURL(action, outcome),

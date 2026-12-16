@@ -122,7 +122,7 @@ func (s *Server) registerSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.verifyPublicCSRF(r, r.PostFormValue("csrf")) {
-		s.renderAccountPage(w, r, http.StatusForbidden, "register", accountPageData{Title: "创建账号", Tenant: tenant.Name, Error: "页面已过期，请重新打开。", CSRF: s.publicCSRF(w)})
+		s.renderRegisterForm(w, r, tenant, http.StatusForbidden, "页面已过期，请重新打开。")
 		return
 	}
 	if !s.allowRateLimit(w, r, "register:ip", s.clientIP(r), s.cfg.RateLimit.RegistrationPerIP) {
@@ -133,14 +133,18 @@ func (s *Server) registerSubmit(w http.ResponseWriter, r *http.Request) {
 	display := strings.TrimSpace(r.PostFormValue("display_name"))
 	password := r.PostFormValue("password")
 	if username == "" || email == "" || display == "" || password == "" {
-		s.renderAccountPage(w, r, http.StatusBadRequest, "register", accountPageData{Title: "创建账号", Tenant: tenant.Name, Error: "所有字段均为必填。", CSRF: s.publicCSRF(w)})
+		s.renderRegisterForm(w, r, tenant, http.StatusBadRequest, "所有字段均为必填。")
+		return
+	}
+	if password != r.PostFormValue("confirm_password") {
+		s.renderRegisterForm(w, r, tenant, http.StatusBadRequest, "两次输入的新密码不一致。")
 		return
 	}
 	policy := s.passwordPolicy()
 	if err := policy.Validate(r.Context(), auth.PasswordChange{
 		New: password, Attributes: []string{username, email, display}, Now: s.now().UTC(), Breach: s.breach,
 	}); err != nil {
-		s.renderAccountPage(w, r, http.StatusBadRequest, "register", accountPageData{Title: "创建账号", Tenant: tenant.Name, Error: i18n.FromContext(r.Context()).Tf("口令不满足策略：%s", err), CSRF: s.publicCSRF(w)})
+		s.renderRegisterForm(w, r, tenant, http.StatusBadRequest, passwordPolicyMessage(err))
 		return
 	}
 	hash, err := auth.HashPassword(password)
@@ -176,7 +180,7 @@ func (s *Server) registerSubmit(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		if store.IsUniqueViolation(err) {
-			s.renderAccountPage(w, r, http.StatusConflict, "register", accountPageData{Title: "创建账号", Tenant: tenant.Name, Error: "账号或邮箱已存在。", CSRF: s.publicCSRF(w)})
+			s.renderRegisterForm(w, r, tenant, http.StatusConflict, "账号或邮箱已存在。")
 			return
 		}
 		platform.InternalError(w, r, s.log, err)
@@ -194,6 +198,17 @@ func (s *Server) registerSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.renderAccountMessage(w, r, http.StatusOK, accountPageData{Title: "检查邮箱", Message: "验证邮件已发送，请打开邮件中的链接完成注册。"})
+}
+
+// renderRegisterForm answers a rejected registration with the same page and keeps what
+// the visitor already typed, so a duplicate name or weak password costs one correction.
+func (s *Server) renderRegisterForm(w http.ResponseWriter, r *http.Request, tenant *store.Tenant, status int, message string) {
+	s.renderAccountPage(w, r, status, "register", accountPageData{
+		Title: "创建账号", Tenant: tenant.Name, Error: message, CSRF: s.publicCSRF(w),
+		Username:    strings.TrimSpace(r.PostFormValue("username")),
+		DisplayName: strings.TrimSpace(r.PostFormValue("display_name")),
+		Email:       strings.TrimSpace(r.PostFormValue("email")),
+	})
 }
 
 func (s *Server) verifyEmail(w http.ResponseWriter, r *http.Request) {
@@ -350,7 +365,7 @@ func (s *Server) resetSubmit(w http.ResponseWriter, r *http.Request) {
 		New: password, Attributes: passwordAttributes(owner), History: history,
 		ChangedAt: owner.PasswordUpdatedAt, Now: s.now().UTC(), Breach: s.breach,
 	}); err != nil {
-		s.renderAccountPage(w, r, http.StatusBadRequest, "reset", accountPageData{Title: "设置新密码", Token: token, Error: i18n.FromContext(r.Context()).Tf("口令不满足策略：%s", err), CSRF: s.publicCSRF(w)})
+		s.renderAccountPage(w, r, http.StatusBadRequest, "reset", accountPageData{Title: "设置新密码", Token: token, Error: passwordPolicyMessage(err), CSRF: s.publicCSRF(w)})
 		return
 	}
 	hash, err := auth.HashPassword(password)

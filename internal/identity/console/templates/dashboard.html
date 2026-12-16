@@ -111,8 +111,8 @@
       <tbody>
       {{range .Recent}}<tr>
         <td class="muted" data-label="{{T "时间"}}">{{timefmt .OccurredAt}}</td>
-        <td data-label="{{T "操作"}}"><div>{{actionName .Action}}</div><span class="muted mono">{{.Action}}</span></td>
-        <td class="mono" data-label="{{T "操作者"}}">{{if gt (len .ActorID) 12}}{{printf "%.8s" .ActorID}}…{{else}}{{.ActorID}}{{end}}</td>
+        <td data-label="{{T "操作"}}">{{actionName .Action}}</td>
+        <td data-label="{{T "操作者"}}">{{.Actor}}</td>
         <td data-label="{{T "结果"}}"><span class="badge {{statusTone .Outcome}}">{{statusName .Outcome}}</span></td>
       </tr>
       {{else}}<tr><td colspan="4" class="empty"><p>{{T "暂无审计记录"}}</p><a class="btn small secondary" href="/console/audit">{{T "查看全部"}}</a></td></tr>{{end}}

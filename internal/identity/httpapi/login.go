@@ -578,6 +578,7 @@ func (s *Server) loginEnroll(w http.ResponseWriter, r *http.Request) {
 			CSRF:       s.setLoginCSRF(w, request.ID.String()),
 			Error:      localizer.T("验证码不正确，请核对验证器时间后重试"),
 			Secret:     string(secret),
+			OTPAuthURI: s.totp.URI(owner.Email, string(secret)),
 		}
 		s.renderLoginPage(w, http.StatusUnauthorized, "enroll", view, request)
 		return

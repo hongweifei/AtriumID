@@ -13,8 +13,14 @@
     status.classList.add("hidden");
     status.textContent = "";
   }
+  const csrfMeta = document.querySelector('meta[name="atrium-csrf"]');
+  function csrfToken() {
+    return csrfMeta ? csrfMeta.getAttribute("content") : "";
+  }
   async function request(url, options) {
-    const requestOptions = Object.assign({ credentials: "same-origin" }, options || {});
+    const settings = Object.assign({}, options || {});
+    const headers = Object.assign({ "X-CSRF-Token": csrfToken() }, settings.headers || {});
+    const requestOptions = Object.assign({ credentials: "same-origin" }, settings, { headers: headers });
     if (requestOptions.body instanceof FormData) {
       // Go's ParseForm does not read multipart bodies. The self-service forms
       // contain no files, so encode them as application/x-www-form-urlencoded
@@ -236,11 +242,11 @@
         time.className = "muted";
         time.textContent = entry.occurred_at ? new Date(entry.occurred_at).toLocaleString() : "—";
         const action = document.createElement("td");
-        action.textContent = entry.action;
+        action.textContent = entry.action_name || entry.action;
         const outcome = document.createElement("td");
         const badge = document.createElement("span");
         badge.className = "badge " + (entry.outcome === "success" ? "success" : "danger");
-        badge.textContent = entry.outcome;
+        badge.textContent = entry.outcome_name || entry.outcome;
         outcome.appendChild(badge);
         const source = document.createElement("td");
         source.className = "mono";

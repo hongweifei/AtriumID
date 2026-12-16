@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -276,6 +277,37 @@ func (s *Store) GroupsForUser(ctx context.Context, userID uuid.UUID) ([]Group, e
 const userColumns = `id, tenant_id, username, email, display_name, locale, status, password_hash,
 	password_updated_at, failed_attempts, locked_until, created_at, updated_at,
 	disabled_at, archived_at, purge_after, email_verified_at`
+
+// UsersByIDs resolves several accounts of one tenant in a single query so listings can
+// show names instead of raw identifiers.
+func (s *Store) UsersByIDs(ctx context.Context, tenantID uuid.UUID, ids []uuid.UUID) (map[uuid.UUID]*User, error) {
+	out := make(map[uuid.UUID]*User, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	placeholders := make([]string, 0, len(ids))
+	args := make([]any, 0, len(ids)+1)
+	args = append(args, tenantID)
+	for index, id := range ids {
+		placeholders = append(placeholders, "$"+strconv.Itoa(index+2))
+		args = append(args, id)
+	}
+	rows, err := s.q().Query(ctx,
+		`SELECT `+userColumns+` FROM app_user WHERE tenant_id = $1 AND id IN (`+strings.Join(placeholders, ",")+`)`,
+		args...)
+	if err != nil {
+		return nil, fmt.Errorf("store: users by ids: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		user, err := scanUser(rows)
+		if err != nil {
+			return nil, err
+		}
+		out[user.ID] = user
+	}
+	return out, rows.Err()
+}
 
 func scanUser(row database.Row) (*User, error) {
 	var u User

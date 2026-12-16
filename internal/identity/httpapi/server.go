@@ -394,10 +394,13 @@ func (s *Server) Handler() http.Handler {
 		r.Get("/", s.selfServicePage)
 		r.Group(func(pr chi.Router) {
 			pr.Use(s.sessionOnly)
-			pr.Post("/locale", s.selfServiceLocale)
 			pr.Get("/login-history", s.selfServiceLoginHistory)
-			pr.Post("/password", s.selfServicePassword)
 			pr.Get("/mfa", s.selfServiceMFAStatus)
+		})
+		r.Group(func(pr chi.Router) {
+			pr.Use(s.sessionOnly, s.selfServiceGuard)
+			pr.Post("/locale", s.selfServiceLocale)
+			pr.Post("/password", s.selfServicePassword)
 			pr.Post("/mfa/totp/begin", s.selfServiceTOTPBegin)
 			pr.Post("/mfa/totp/confirm", s.selfServiceTOTPConfirm)
 			pr.Post("/mfa/totp/delete", s.selfServiceTOTPDelete)

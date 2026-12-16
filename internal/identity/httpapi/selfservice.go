@@ -9,6 +9,7 @@ import (
 
 	"github.com/atrium-platform/atrium/internal/domain/events"
 	"github.com/atrium-platform/atrium/internal/identity/auth"
+	"github.com/atrium-platform/atrium/internal/identity/console"
 	"github.com/atrium-platform/atrium/internal/identity/detect"
 	"github.com/atrium-platform/atrium/internal/identity/store"
 	"github.com/atrium-platform/atrium/internal/platform"
@@ -22,6 +23,26 @@ func parseSelfServiceForm(r *http.Request) error {
 		return r.ParseMultipartForm(1 << 20)
 	}
 	return r.ParseForm()
+}
+
+// selfServiceGuard protects every state-changing self-service call with the page token.
+// The page's scripts send it as a header, its forms as a field, so one guard covers both.
+func (s *Server) selfServiceGuard(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := parseSelfServiceForm(r); err != nil {
+			platform.WriteProblem(w, r, http.StatusBadRequest, "invalid_request", "表单无法解析")
+			return
+		}
+		token := r.PostFormValue("csrf")
+		if token == "" {
+			token = r.Header.Get("X-CSRF-Token")
+		}
+		if !s.verifyPublicCSRF(r, token) {
+			platform.WriteProblem(w, r, http.StatusForbidden, "page_expired", "页面已过期，请刷新后重试")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func (s *Server) passwordPolicy() auth.PasswordPolicy {
@@ -137,14 +158,6 @@ func (s *Server) selfServiceLocale(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if err := parseSelfServiceForm(r); err != nil {
-		platform.WriteProblem(w, r, http.StatusBadRequest, "invalid_request", "表单无法解析")
-		return
-	}
-	if !s.verifyPublicCSRF(r, r.PostFormValue("csrf")) {
-		platform.WriteProblem(w, r, http.StatusForbidden, "invalid_request", "页面已过期，请重新打开。")
-		return
-	}
 	locale := strings.TrimSpace(r.PostFormValue("locale"))
 	if locale != "" && !s.i18n.Bundle.Supports(locale) {
 		platform.WriteProblem(w, r, http.StatusBadRequest, "invalid_request", "不支持的语言")
@@ -198,14 +211,17 @@ func (s *Server) selfServiceLoginHistory(w http.ResponseWriter, r *http.Request)
 	if len(entries) > 50 {
 		entries = entries[:50]
 	}
+	localizer := i18n.FromContext(r.Context())
 	out := make([]map[string]any, 0, len(entries))
 	for _, entry := range entries {
 		out = append(out, map[string]any{
-			"occurred_at": entry.OccurredAt,
-			"action":      entry.Action,
-			"outcome":     entry.Outcome,
-			"source_ip":   entry.SourceIP,
-			"detail":      entry.Detail,
+			"occurred_at":  entry.OccurredAt,
+			"action":       entry.Action,
+			"action_name":  console.ActionName(localizer, entry.Action),
+			"outcome":      entry.Outcome,
+			"outcome_name": console.OutcomeName(localizer, entry.Outcome),
+			"source_ip":    entry.SourceIP,
+			"detail":       entry.Detail,
 		})
 	}
 	platform.WriteJSON(w, http.StatusOK, map[string]any{"entries": out})
@@ -259,7 +275,7 @@ func (s *Server) selfServicePassword(w http.ResponseWriter, r *http.Request) {
 		if err == auth.ErrPasswordBreached {
 			status = http.StatusUnprocessableEntity
 		}
-		platform.WriteProblem(w, r, status, "password_policy", err.Error())
+		platform.WriteProblem(w, r, status, "password_policy", passwordPolicyMessage(err))
 		return
 	}
 	hash, err := auth.HashPassword(next)

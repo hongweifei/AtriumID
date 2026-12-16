@@ -4,6 +4,8 @@ import (
 	"crypto/subtle"
 	"errors"
 	"fmt"
+	"net/url"
+	"strconv"
 	"time"
 
 	"github.com/pquerna/otp"
@@ -46,6 +48,19 @@ func (e TOTPEngine) NewSecret(account string) (string, string, error) {
 		return "", "", fmt.Errorf("auth: totp generate: %w", err)
 	}
 	return key.Secret(), key.URL(), nil
+}
+
+// URI renders the otpauth URI for an existing secret, so a retried enrolment offers the
+// same link as the first attempt.
+func (e TOTPEngine) URI(account, secret string) string {
+	label := url.PathEscape(e.Issuer + ":" + account)
+	params := url.Values{}
+	params.Set("secret", secret)
+	params.Set("issuer", e.Issuer)
+	params.Set("algorithm", "SHA1")
+	params.Set("digits", "6")
+	params.Set("period", strconv.Itoa(TOTPPeriod))
+	return "otpauth://totp/" + label + "?" + params.Encode()
 }
 
 // StepFor returns the TOTP step that contains the given instant.

@@ -601,7 +601,7 @@ type dashboardData struct {
 	Stats      store.TenantStats
 	E2EE       policy.Level
 	MFA        policy.Requirement
-	Recent     []store.AuditEntry
+	Recent     []auditRow
 	MFAWarning bool
 }
 
@@ -624,10 +624,14 @@ func (s *Server) consoleDashboard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Recent audit entries are only loaded for operators allowed to read the audit log.
-	var recent []store.AuditEntry
+	var recent []auditRow
 	if state.Permissions.Has("audit.read") {
-		recent, err = s.st.RecentAudit(ctx, store.AuditFilter{TenantID: &state.Tenant.ID, Limit: 10})
+		entries, err := s.st.RecentAudit(ctx, store.AuditFilter{TenantID: &state.Tenant.ID, Limit: 10})
 		if err != nil {
+			platform.InternalError(w, r, s.log, err)
+			return
+		}
+		if recent, err = s.auditRows(ctx, state.Tenant.ID, entries); err != nil {
 			platform.InternalError(w, r, s.log, err)
 			return
 		}

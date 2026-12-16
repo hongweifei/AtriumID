@@ -9,11 +9,14 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
+	"runtime/debug"
 	"strings"
 	"time"
 
@@ -40,24 +43,53 @@ func run(ctx context.Context) error {
 	flags := flag.NewFlagSet("identityd", flag.ContinueOnError)
 	envFile := flags.String("env-file", "", "环境变量文件")
 	dataDir := flags.String("data-dir", "", "数据目录，默认 ./data")
-	if err := flags.Parse(os.Args[1:]); err != nil {
+	// Flags may appear before or after the subcommand, so both
+	// `identityd --env-file=... schema plan` and `identityd schema plan --env-file=...` work.
+	var flagArgs, positional []string
+	args := os.Args[1:]
+	// The scan keeps explicit indexing because it consumes a flag value that follows
+	// its flag, which a range over the slice cannot express.
+	for index := 0; index < len(args); index++ {
+		arg := args[index]
+		if arg == "--" {
+			positional = append(positional, args[index+1:]...)
+			break
+		}
+		if strings.HasPrefix(arg, "-") && arg != "-" {
+			flagArgs = append(flagArgs, arg)
+			if !strings.Contains(arg, "=") && index+1 < len(args) {
+				index++
+				flagArgs = append(flagArgs, args[index])
+			}
+			continue
+		}
+		positional = append(positional, arg)
+	}
+	if err := flags.Parse(flagArgs); err != nil {
 		return err
+	}
+	command := "serve"
+	if len(positional) > 0 {
+		command = positional[0]
 	}
 	if strings.TrimSpace(*dataDir) != "" {
 		if err := os.Setenv("ATRIUM_DATA_DIR", strings.TrimSpace(*dataDir)); err != nil {
 			return err
 		}
 	}
-	command := flags.Arg(0)
-	if command == "" {
-		command = "serve"
+	if command == "version" {
+		writeVersion(os.Stdout)
+		return nil
 	}
 	if command != "serve" && command != "bootstrap" && command != "schema" {
 		return fmt.Errorf("identityd: 未知子命令 %q", command)
 	}
 	schemaSubcommand := ""
 	if command == "schema" {
-		schemaSubcommand = flags.Arg(1)
+		if len(positional) < 2 {
+			return fmt.Errorf("identityd: schema 子命令必须是 plan 或 apply")
+		}
+		schemaSubcommand = positional[1]
 		if schemaSubcommand != "plan" && schemaSubcommand != "apply" {
 			return fmt.Errorf("identityd: schema 子命令必须是 plan 或 apply")
 		}
@@ -412,4 +444,35 @@ func splitList(raw string) []string {
 		}
 	}
 	return out
+}
+
+// writeVersion prints the build identity, which deployment checks compare before and
+// after an upgrade.
+func writeVersion(out io.Writer) {
+	info, ok := debug.ReadBuildInfo()
+	if !ok {
+		fmt.Fprintln(out, "identityd (build information unavailable)")
+		return
+	}
+	revision, modified, at := "", false, ""
+	for _, setting := range info.Settings {
+		switch setting.Key {
+		case "vcs.revision":
+			revision = setting.Value
+		case "vcs.modified":
+			modified = setting.Value == "true"
+		case "vcs.time":
+			at = setting.Value
+		}
+	}
+	if revision == "" {
+		revision = "unknown"
+	}
+	if len(revision) > 12 {
+		revision = revision[:12]
+	}
+	if modified {
+		revision += "+dirty"
+	}
+	fmt.Fprintf(out, "identityd %s %s/%s go=%s vcs=%s %s\n", info.Main.Version, runtime.GOOS, runtime.GOARCH, info.GoVersion, revision, at)
 }

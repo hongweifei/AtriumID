@@ -5,13 +5,14 @@
 <body><div class="login-wrap"><div class="login-card">
 <div class="login-brand"><span class="brand-mark">A</span><span class="brand-text"><strong>Atrium</strong><small>{{.Tenant}}</small></span></div>
 <h1>{{T "创建账号"}}</h1><p class="muted">{{T "注册后需要通过邮箱验证才能登录。"}}</p>
-{{if .Error}}<div class="alert">{{T .Error}}</div>{{end}}
+{{if .Error}}<div class="alert" role="alert">{{T .Error}}</div>{{end}}
 <form method="post" action="/register">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
-<label class="field"><span>{{T "账号"}}</span><input name="username" required autocomplete="username"></label>
-<label class="field"><span>{{T "姓名"}}</span><input name="display_name" required autocomplete="name"></label>
-<label class="field"><span>{{T "邮箱"}}</span><input name="email" type="email" required autocomplete="email"></label>
+<label class="field"><span>{{T "账号"}}</span><input name="username" value="{{.Username}}" required autocomplete="username"></label>
+<label class="field"><span>{{T "姓名"}}</span><input name="display_name" value="{{.DisplayName}}" required autocomplete="name"></label>
+<label class="field"><span>{{T "邮箱"}}</span><input name="email" type="email" value="{{.Email}}" required autocomplete="email"></label>
 <label class="field"><span>{{T "密码"}}</span><input name="password" type="password" required autocomplete="new-password"></label>
+<label class="field"><span>{{T "确认密码"}}</span><input name="confirm_password" type="password" required autocomplete="new-password"></label>
 <button class="btn primary" type="submit">{{T "创建账号"}}</button>
 </form>
 <p class="login-foot lang-switch">{{range locales}}<a href="?lang={{.Code}}">{{.Name}}</a>{{end}}</p><p class="login-foot"><a href="/login">{{T "返回登录"}}</a> · <a href="/forgot-password">{{T "忘记密码"}}</a></p>

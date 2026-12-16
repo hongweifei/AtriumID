@@ -50,6 +50,9 @@ func (s *Server) allowRateLimit(w http.ResponseWriter, r *http.Request, scope, s
 	w.Header().Set("X-RateLimit-Limit", strconv.FormatInt(decision.Limit, 10))
 	w.Header().Set("X-RateLimit-Remaining", "0")
 	w.Header().Set("X-RateLimit-Reset", strconv.FormatInt(decision.ResetAt.Unix(), 10))
+	if s.renderRateLimited(w, r) {
+		return false
+	}
 	platform.WriteProblem(w, r, http.StatusTooManyRequests, "rate_limited", "请求过于频繁，请稍后重试")
 	return false
 }

@@ -220,6 +220,16 @@ func statusName(localizer *i18n.Localizer, value string) string {
 
 // actionName gives the console a human label for the known audit vocabulary.
 // Unknown codes stay raw so operators can still filter by them.
+// ActionName exposes the audit label table to other surfaces that show audit entries.
+func ActionName(localizer *i18n.Localizer, value string) string {
+	return actionName(localizer, value)
+}
+
+// OutcomeName exposes the outcome labels to other surfaces that show audit entries.
+func OutcomeName(localizer *i18n.Localizer, value string) string {
+	return statusName(localizer, value)
+}
+
 func actionName(localizer *i18n.Localizer, value string) string {
 	labels := map[string]string{
 		"auth.login.success":                "登录成功",

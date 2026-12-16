@@ -4,13 +4,14 @@
 <body><div class="login-wrap"><div class="login-card">
 <div class="login-brand"><span class="brand-mark">A</span><span class="brand-text"><strong>Atrium</strong><small>{{T "多因素认证"}}</small></span></div>
 <h1>{{T "绑定动态验证码"}}</h1><p class="muted">{{T "该账号启用了多因素认证，需要先完成绑定。"}}</p>
-{{if .Error}}<div class="alert">{{T .Error}}</div>{{end}}
+{{if .Error}}<div class="alert" role="alert">{{T .Error}}</div>{{end}}
 <p class="muted">{{T "在验证器应用中添加以下密钥："}}</p><pre>{{.Secret}}</pre>
-<p class="muted">{{T "otpauth 地址："}}</p><pre>{{.OTPAuthURI}}</pre>
+{{if .OTPAuthURI}}<p class="muted">{{T "或在本机点击链接直接添加："}}</p><p><a href="{{.OTPAuthURI}}">{{T "在验证器应用中打开"}}</a></p>{{end}}
 <form method="post" action="/login/enroll">
 <input type="hidden" name="rid" value="{{.RID}}"><input type="hidden" name="csrf" value="{{.CSRF}}">
 <label class="field"><span>{{T "验证器当前验证码"}}</span><input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" required></label>
 <button class="btn primary" type="submit">{{T "完成绑定并登录"}}</button>
 </form>
-<p class="login-foot lang-switch">{{range locales}}<a href="?lang={{.Code}}&rid={{$.RID}}">{{.Name}}</a>{{end}}</p>
+<p class="login-foot lang-switch">{{range locales}}<a href="/login?lang={{.Code}}&rid={{$.RID}}">{{.Name}}</a>{{end}}</p>
+<p class="login-foot"><a href="/login?rid={{.RID}}">{{T "返回登录"}}</a></p>
 </div></div></body></html>{{end}}
