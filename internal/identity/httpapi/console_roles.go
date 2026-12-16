@@ -140,9 +140,30 @@ func (s *Server) renderConsoleRoleError(w http.ResponseWriter, r *http.Request, 
 	s.renderConsole(w, http.StatusBadRequest, "console_roles", data)
 }
 
+// roleKeyFromName derives a role key the policy accepts: underscores instead of
+// hyphens, a leading letter when the name starts with a digit, and a random suffix for
+// names without ASCII words.
+func roleKeyFromName(name string) string {
+	slug := strings.Trim(strings.ReplaceAll(slugIdentifier(name), "-", "_"), "_")
+	if slug == "" {
+		raw := strings.ReplaceAll(id.New().String(), "-", "")
+		return "role_" + raw[len(raw)-8:]
+	}
+	if slug[0] >= '0' && slug[0] <= '9' {
+		slug = "role_" + slug
+	}
+	if len(slug) > 64 {
+		slug = slug[:64]
+	}
+	return slug
+}
+
 func validateConsoleRole(key, name, description string) (string, bool) {
-	if key == "" || name == "" {
-		return "角色标识与名称均为必填", false
+	if name == "" {
+		return "请填写角色名称", false
+	}
+	if key == "" {
+		return "角色标识无效，请使用小写字母、数字、下划线或点号，例如 billing.viewer", false
 	}
 	if err := policy.ValidateRoleKey(key); err != nil {
 		return "角色标识无效，请使用小写字母、数字、下划线或点号，例如 billing.viewer", false
@@ -181,6 +202,9 @@ func (s *Server) consoleCreateRole(w http.ResponseWriter, r *http.Request) {
 	key := strings.TrimSpace(r.PostFormValue("key"))
 	name := strings.TrimSpace(r.PostFormValue("name"))
 	description := strings.TrimSpace(r.PostFormValue("description"))
+	if key == "" && name != "" {
+		key = roleKeyFromName(name)
+	}
 	if message, ok := validateConsoleRole(key, name, description); !ok {
 		s.renderConsoleRoleError(w, r, message)
 		return

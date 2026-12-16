@@ -80,8 +80,8 @@
 <form method="post" action="/console/config" data-dirty-guard>
   <input type="hidden" name="csrf" value="{{.CSRF}}">
   {{range .Groups}}
-  <section class="panel config-section" id="config-{{.Key}}">
-    <div class="panel-head"><h2>{{.Label}}</h2></div>
+  <details class="panel config-section" id="config-{{.Key}}"{{if .Open}} open{{end}}>
+    <summary class="panel-head"><h2>{{.Label}}</h2>{{if .Configured}}<span class="badge success">{{T "已自定义"}}</span>{{else}}<span class="badge neutral">{{T "默认值"}}</span>{{end}}</summary>
     <div class="panel-body">
       {{if .Help}}<p class="muted-block">{{.Help}}</p>{{end}}
       <div class="config-grid">
@@ -140,7 +140,7 @@
         {{end}}
       </div>
     </div>
-  </section>
+  </details>
   {{end}}
   <div class="form-actions sticky">
     <div class="config-actions-text">
@@ -151,8 +151,8 @@
   </div>
 </form>
 
-<section class="panel config-section" id="bootstrap">
-  <div class="panel-head"><h2>{{T "启动配置"}}</h2><span class="muted">{{T "只读"}}</span></div>
+<details class="panel config-section" id="bootstrap">
+  <summary class="panel-head"><h2>{{T "启动配置"}}</h2><span class="muted">{{T "只读"}}</span></summary>
   <div class="panel-body">
     <div class="split">
       <dl class="dl">
@@ -170,7 +170,7 @@
     </div>
     <p class="muted-block">{{T "这些是启动时的环境配置，需要修改配置文件或服务设置后重启，不能在本页修改。"}}</p>
   </div>
-</section>
+</details>
 {{end}}
 
 {{define "settings_policies"}}

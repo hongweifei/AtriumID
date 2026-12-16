@@ -50,12 +50,12 @@
   <form method="post" action="/console/spaces" data-dirty-guard>
     <input type="hidden" name="csrf" value="{{.CSRF}}">
     <div class="form-grid three">
-      <label class="field required"><span>{{T "标识"}}</span><input name="key" required autocomplete="off"></label>
-      <label class="field required"><span>{{T "名称"}}</span><input name="name" required autocomplete="off"></label>
-      <label class="field"><span>{{T "加密房间"}}</span><select name="encrypt"><option value="true">{{T "是"}}</option><option value="false">{{T "否"}}</option></select></label>
+      <label class="field required"><span>{{T "名称"}}</span><input name="name" required autocomplete="off" placeholder="{{T "例如：研发协作"}}"></label>
+      <label class="field"><span>{{T "标识（可选）"}}</span><input name="key" autocomplete="off" placeholder="{{T "留空自动生成"}}"></label>
+      <label class="field"><span>{{T "加密房间"}}</span><select name="encrypt"><option value="false">{{T "否"}}</option><option value="true">{{T "是"}}</option></select></label>
     </div>
     <p class="field-hint">{{T "勾选组织单元，成员获得 50 级权限；创建者与同步服务保留最高权限。"}}</p>
-    <div class="check-list">{{range .Units}}<label><input type="checkbox" name="units" value="{{.ID}}"> {{.Path}}</label>{{end}}</div>
+    <div class="check-list">{{range .Units}}<label><input type="checkbox" name="units" value="{{.ID}}"> {{.Name}} <small class="muted">{{.Path}}</small></label>{{end}}</div>
     <div class="form-actions sticky"><button class="btn primary" type="submit">{{T "新建协作空间"}}</button></div>
   </form>
 </section>

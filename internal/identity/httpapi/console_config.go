@@ -25,10 +25,12 @@ type ConfigData struct {
 
 // ConfigGroup is one rendered group of runtime settings.
 type ConfigGroup struct {
-	Key    string
-	Label  string
-	Help   string
-	Fields []ConfigField
+	Key        string
+	Label      string
+	Help       string
+	Configured bool
+	Open       bool
+	Fields     []ConfigField
 }
 
 // ConfigField is one rendered setting. Input name is "setting.<Key>". For Secret fields
@@ -65,7 +67,7 @@ func configPageData(values map[string]string) ConfigData {
 		Groups:      make([]ConfigGroup, 0, 8),
 		RestartNote: "保存后账号服务器将在数秒后自动重启，未提交的空白密钥保持原值。",
 	}
-	for _, group := range settings.Groups() {
+	for index, group := range settings.Groups() {
 		entry := ConfigGroup{Key: group.Key, Label: group.Label, Help: group.Help}
 		for _, definition := range group.Definitions {
 			stored := values[definition.Key]
@@ -79,8 +81,14 @@ func configPageData(values map[string]string) ConfigData {
 			} else {
 				field.Value = stored
 			}
+			if field.Configured || field.Value != "" {
+				entry.Configured = true
+			}
 			entry.Fields = append(entry.Fields, field)
 		}
+		// The everyday groups lead the page and stay open; optional integrations stay
+		// folded until someone configures them.
+		entry.Open = index < 4 || entry.Configured
 		data.Groups = append(data.Groups, entry)
 	}
 	return data

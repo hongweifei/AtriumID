@@ -559,6 +559,23 @@
         const query = input.value.trim().toLowerCase();
         let visible = 0;
         rows.forEach(function (row) {
+          const groups = row.querySelectorAll("fieldset.perm-group");
+          if (groups.length > 0) {
+            let shown = 0;
+            Array.prototype.forEach.call(groups, function (group) {
+              let any = false;
+              Array.prototype.forEach.call(group.querySelectorAll("label"), function (label) {
+                const matches = query === "" || (label.textContent || "").toLowerCase().indexOf(query) !== -1;
+                label.hidden = !matches;
+                if (matches) any = true;
+              });
+              group.hidden = !any;
+              if (any) shown += 1;
+            });
+            row.hidden = shown === 0;
+            if (shown > 0) visible += 1;
+            return;
+          }
           const matches = query === "" || (row.textContent || "").toLowerCase().indexOf(query) !== -1;
           row.hidden = !matches;
           if (matches) visible += 1;

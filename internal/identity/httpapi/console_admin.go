@@ -125,9 +125,12 @@ func (s *Server) consoleCreateOrgUnit(w http.ResponseWriter, r *http.Request) {
 	}
 	key := strings.TrimSpace(r.PostFormValue("key"))
 	name := strings.TrimSpace(r.PostFormValue("name"))
-	if key == "" || name == "" {
-		s.consoleFormRejected(w, r, "组织单元标识与名称均为必填")
+	if name == "" {
+		s.consoleFormRejected(w, r, "请填写组织单元名称")
 		return
+	}
+	if key == "" {
+		key = autoIdentifier(name, "unit")
 	}
 	path := "/" + key
 	var parentID *uuid.UUID
@@ -174,9 +177,12 @@ func (s *Server) consoleCreateGroup(w http.ResponseWriter, r *http.Request) {
 	}
 	key := strings.TrimSpace(r.PostFormValue("key"))
 	name := strings.TrimSpace(r.PostFormValue("name"))
-	if key == "" || name == "" {
-		s.consoleFormRejected(w, r, "用户组标识与名称均为必填")
+	if name == "" {
+		s.consoleFormRejected(w, r, "请填写用户组名称")
 		return
+	}
+	if key == "" {
+		key = autoIdentifier(name, "group")
 	}
 	now := s.now().UTC()
 	group := &store.Group{ID: id.New(), TenantID: state.Tenant.ID, Key: key, Name: name, CreatedAt: now}
@@ -490,11 +496,14 @@ func (s *Server) consoleCreateClient(w http.ResponseWriter, r *http.Request) {
 	}
 	clientID := strings.TrimSpace(r.PostFormValue("client_id"))
 	redirects := splitLines(r.PostFormValue("redirect_uris"))
-	if clientID == "" {
-		s.consoleFormRejected(w, r, "客户端标识为必填")
+	name := strings.TrimSpace(r.PostFormValue("name"))
+	if name == "" && clientID == "" {
+		s.consoleFormRejected(w, r, "请填写应用名称")
 		return
 	}
-	name := strings.TrimSpace(r.PostFormValue("name"))
+	if clientID == "" {
+		clientID = autoIdentifier(name, "app")
+	}
 	if name == "" {
 		name = clientID
 	}
@@ -553,7 +562,9 @@ func (s *Server) consoleCreateClient(w http.ResponseWriter, r *http.Request) {
 	}
 	data.NewClientID = clientID
 	data.NewSecret = secret
-	data.Notice = i18n.FromContext(ctx).T("客户端已创建，密钥只显示一次。")
+	if secret == "" {
+		data.Notice = i18n.FromContext(ctx).T("客户端已创建。")
+	}
 	s.renderConsole(w, http.StatusCreated, "console_clients", data)
 }
 
@@ -649,9 +660,12 @@ func (s *Server) consoleCreateSpace(w http.ResponseWriter, r *http.Request) {
 	}
 	key := strings.TrimSpace(r.PostFormValue("key"))
 	name := strings.TrimSpace(r.PostFormValue("name"))
-	if key == "" || name == "" {
-		s.consoleFormRejected(w, r, "协作空间标识与名称均为必填")
+	if name == "" {
+		s.consoleFormRejected(w, r, "请填写协作空间名称")
 		return
+	}
+	if key == "" {
+		key = autoIdentifier(name, "space")
 	}
 	level, err := s.st.E2EEPolicy(ctx, state.Tenant.ID, nil)
 	if err != nil {

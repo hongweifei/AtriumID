@@ -767,3 +767,19 @@ details.panel > summary + .panel-body { border-top: 1px solid var(--line); }
     scroll-behavior: auto !important;
   }
 }
+
+/* Advanced option disclosure inside creation forms: the everyday fields stay visible
+   while protocol knobs wait behind one summary line. */
+details.advanced { margin: 12px 0; padding: 12px 14px; background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--radius); }
+details.advanced > summary { list-style: none; cursor: pointer; color: var(--muted); font-size: 13px; font-weight: 500; display: flex; align-items: center; gap: 8px; }
+details.advanced > summary::-webkit-details-marker { display: none; }
+details.advanced > summary::before { content: "+"; font-size: 15px; }
+details.advanced[open] > summary::before { content: "−"; }
+details.advanced[open] > summary { color: var(--fg); margin-bottom: 10px; }
+
+/* Permission picker grouped by capability domain. */
+.perm-groups { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 20px; margin-top: 8px; }
+.perm-group { border: 0; margin: 0; padding: 0; min-width: 0; }
+.perm-group > legend { padding: 0; margin-bottom: 4px; color: var(--muted); font-size: 12px; font-weight: 600; letter-spacing: .02em; }
+.perm-key { font-family: var(--font-mono); font-size: 11px; }
+@media (max-width: 760px) { .perm-groups { grid-template-columns: 1fr; } }

@@ -59,18 +59,20 @@ const (
 	GroupAlert     = "alert"
 )
 
+// groupOrder lists the groups from everyday administration to optional integrations, so
+// the settings page opens with what an operator usually changes.
 var groupOrder = []struct{ key, label, help string }{
 	{GroupSMTP, "邮件与告警邮件", "用于发送安全告警与账号邮件的 SMTP 账号；主机留空即关闭邮件。"},
+	{GroupGeneral, "注册与界面", "默认注册租户与界面语言。"},
+	{GroupPassword, "口令策略", "租户的默认口令强度与有效期。"},
+	{GroupSession, "会话与令牌", "浏览器会话、授权码与各类令牌的生命周期。"},
+	{GroupSecurity, "审计、登录与网络防护", "审计日志保留期、登录失败锁定、邮箱关联策略与反向代理来源。"},
+	{GroupRateLimit, "访问频率限制", "固定窗口内各接口的请求上限，所有账号服务器节点共享。"},
+	{GroupArchive, "归档保留", "归档消息的保留与清理期限。"},
+	{GroupWebAuthn, "通行密钥", "WebAuthn 依赖方标识、显示名称与允许的来源。"},
 	{GroupMatrix, "Matrix 融合", "账号服务器连接 Matrix 消息服务的地址、账号与应用服务凭据。"},
 	{GroupSocial, "第三方登录", "GitHub、QQ 与微信登录的应用凭据；客户端 ID 与密钥必须同时配置。"},
 	{GroupUpstream, "外部身份提供者", "通用 OIDC 上游提供者；签发者留空即关闭。"},
-	{GroupSecurity, "审计、登录与网络防护", "审计日志保留期、登录失败锁定、邮箱关联策略与反向代理来源。"},
-	{GroupPassword, "口令策略", "租户的默认口令强度与有效期。"},
-	{GroupSession, "会话与令牌", "浏览器会话、授权码与各类令牌的生命周期。"},
-	{GroupRateLimit, "访问频率限制", "固定窗口内各接口的请求上限，所有账号服务器节点共享。"},
-	{GroupWebAuthn, "通行密钥", "WebAuthn 依赖方标识、显示名称与允许的来源。"},
-	{GroupGeneral, "注册与界面", "默认注册租户与界面语言。"},
-	{GroupArchive, "归档保留", "归档消息的保留与清理期限。"},
 	{GroupSync, "同步服务", "Matrix 变更流消费者的批大小、轮询与重放限制。"},
 	{GroupJML, "离职同步", "JML 请求的重放窗口。"},
 	{GroupAlert, "安全告警", "安全事件 webhook 的地址、密钥与超时。"},

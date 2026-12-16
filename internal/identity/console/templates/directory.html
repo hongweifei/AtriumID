@@ -35,9 +35,9 @@
       <form method="post" action="/console/org-units" data-dirty-guard>
         <input type="hidden" name="csrf" value="{{.CSRF}}">
         <div class="form-grid three">
-          <label class="field required"><span>{{T "标识"}}</span><input name="key" required autocomplete="off"></label>
-          <label class="field required"><span>{{T "名称"}}</span><input name="name" required autocomplete="off"></label>
-          <label class="field"><span>{{T "上级"}}</span><select name="parent"><option value="">{{T "根节点"}}</option>{{range .Units}}<option value="{{.Key}}">{{.Path}}</option>{{end}}</select></label>
+          <label class="field required"><span>{{T "名称"}}</span><input name="name" required autocomplete="off" placeholder="{{T "例如：研发部"}}"></label>
+          <label class="field"><span>{{T "标识（可选）"}}</span><input name="key" autocomplete="off" placeholder="{{T "留空自动生成"}}"></label>
+          <label class="field"><span>{{T "上级"}}</span><select name="parent"><option value="">{{T "根节点"}}</option>{{range .Units}}<option value="{{.Key}}">{{.Name}}（{{.Path}}）</option>{{end}}</select></label>
         </div>
         <div class="form-actions"><button class="btn primary" type="submit">{{T "创建组织单元"}}</button></div>
       </form>
@@ -70,8 +70,8 @@
       <form method="post" action="/console/groups" data-dirty-guard>
         <input type="hidden" name="csrf" value="{{.CSRF}}">
         <div class="form-grid two">
-          <label class="field required"><span>{{T "标识"}}</span><input name="key" required autocomplete="off"></label>
-          <label class="field required"><span>{{T "名称"}}</span><input name="name" required autocomplete="off"></label>
+          <label class="field required"><span>{{T "名称"}}</span><input name="name" required autocomplete="off" placeholder="{{T "例如：财务审批"}}"></label>
+          <label class="field"><span>{{T "标识（可选）"}}</span><input name="key" autocomplete="off" placeholder="{{T "留空自动生成"}}"></label>
         </div>
         <div class="form-actions"><button class="btn primary" type="submit">{{T "创建用户组"}}</button></div>
       </form>

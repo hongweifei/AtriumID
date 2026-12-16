@@ -45,8 +45,8 @@
           </div>
           <p class="field-hint">{{T "留空自动生成"}}</p>
         </div>
-        <label class="field"><span>{{T "组织单元"}}</span><select name="org_unit"><option value="">{{T "不加入"}}</option>{{range .Units}}<option value="{{.ID}}">{{.Path}}</option>{{end}}</select></label>
-        <label class="field"><span>{{T "角色"}}</span><select name="role"><option value="">{{T "不分配"}}</option>{{range .Roles}}<option value="{{.Key}}">{{.Key}} · {{.Name}}</option>{{end}}</select></label>
+        <label class="field"><span>{{T "组织单元"}}</span><select name="org_unit"><option value="">{{T "不加入"}}</option>{{range .Units}}<option value="{{.ID}}">{{.Name}}（{{.Path}}）</option>{{end}}</select></label>
+        <label class="field"><span>{{T "角色"}}</span><select name="role"><option value="">{{T "不分配"}}</option>{{range .Roles}}<option value="{{.Key}}">{{.Name}}</option>{{end}}</select></label>
       </div>
       <div class="form-actions"><button class="btn primary" type="submit">{{T "创建用户"}}</button></div>
     </form>
@@ -164,9 +164,9 @@
           <summary class="muted">{{T "编辑组织归属"}}</summary>
           <form method="post" action="/console/users/{{.Target.ID}}/memberships" class="mt-sm" data-dirty-guard>
             <input type="hidden" name="csrf" value="{{.CSRF}}">
-            <div class="check-list">{{range .AllUnits}}<label><input type="checkbox" name="units" value="{{.ID}}" {{if has $.UserUnitIDs (uuidstring .ID)}}checked{{end}}> {{.Path}}</label>{{end}}</div>
+            <div class="check-list">{{range .AllUnits}}<label><input type="checkbox" name="units" value="{{.ID}}" {{if has $.UserUnitIDs (uuidstring .ID)}}checked{{end}}> {{.Name}} <small class="muted">{{.Path}}</small></label>{{end}}</div>
             <div class="form-grid two">
-              <label class="field"><span>{{T "主组织单元"}}</span><select name="primary"><option value="">—</option>{{range .AllUnits}}<option value="{{.ID}}"{{if eq (uuidstring .ID) $.PrimaryOrgUnit}} selected{{end}}>{{.Path}}</option>{{end}}</select></label>
+              <label class="field"><span>{{T "主组织单元"}}</span><select name="primary"><option value="">—</option>{{range .AllUnits}}<option value="{{.ID}}"{{if eq (uuidstring .ID) $.PrimaryOrgUnit}} selected{{end}}>{{.Name}}（{{.Path}}）</option>{{end}}</select></label>
             </div>
             <div class="form-actions"><button class="btn" type="submit">{{T "保存归属"}}</button></div>
           </form>
@@ -201,7 +201,7 @@
             <legend>{{T "范围"}}</legend>
             <div class="form-grid two">
               <label class="field required"><span>{{T "范围"}}</span><select name="scope_kind" required><option value="tenant">{{T "租户"}}</option><option value="org_unit">{{T "组织单元"}}</option></select></label>
-              <label class="field required" data-show-when="scope_kind=org_unit"><span>{{T "组织单元"}}</span><select name="scope_id" data-required-when="scope_kind=org_unit"><option value="">—</option>{{range .AllUnits}}<option value="{{.ID}}">{{.Path}}</option>{{end}}</select></label>
+              <label class="field required" data-show-when="scope_kind=org_unit"><span>{{T "组织单元"}}</span><select name="scope_id" data-required-when="scope_kind=org_unit"><option value="">—</option>{{range .AllUnits}}<option value="{{.ID}}">{{.Name}}（{{.Path}}）</option>{{end}}</select></label>
             </div>
           </fieldset>
           <div class="form-actions"><button class="btn primary" type="submit">{{T "分配角色"}}</button></div>
