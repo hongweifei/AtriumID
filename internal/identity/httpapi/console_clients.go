@@ -37,6 +37,7 @@ type consoleClientBindingRow struct {
 	RoleID    uuid.UUID
 	Username  string
 	RoleKey   string
+	RoleName  string
 	CreatedAt time.Time
 }
 
@@ -76,14 +77,17 @@ func (s *Server) clientPageData(ctx context.Context, state *consoleContext, clie
 		return consoleClientData{}, err
 	}
 	roleKeys := make(map[uuid.UUID]string, len(loaded.Roles))
+	roleNames := make(map[uuid.UUID]string, len(loaded.Roles))
 	for _, role := range loaded.Roles {
 		roleKeys[role.ID] = role.Key
+		roleNames[role.ID] = role.Name
 	}
 	rows := make([]consoleClientBindingRow, 0, len(loaded.Bindings))
 	for _, binding := range loaded.Bindings {
 		rows = append(rows, consoleClientBindingRow{
 			UserID: binding.Binding.UserID, RoleID: binding.Binding.ClientRoleID,
 			Username: binding.Username, RoleKey: roleKeys[binding.Binding.ClientRoleID],
+			RoleName:  roleNames[binding.Binding.ClientRoleID],
 			CreatedAt: binding.Binding.CreatedAt,
 		})
 	}
@@ -270,13 +274,20 @@ func (s *Server) consoleCreateClientRole(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	key := strings.TrimSpace(r.PostFormValue("key"))
+	name := strings.TrimSpace(r.PostFormValue("name"))
+	if name == "" && key == "" {
+		s.renderClientError(w, r, state, clientID, "请填写应用角色名称")
+		return
+	}
+	if key == "" {
+		key = roleKeyFromName(name)
+	}
+	if name == "" {
+		name = key
+	}
 	if !validClientRoleKey(key) {
 		s.renderClientError(w, r, state, clientID, "角色标识只能包含小写字母、数字、点、下划线和连字符")
 		return
-	}
-	name := strings.TrimSpace(r.PostFormValue("name"))
-	if name == "" {
-		name = key
 	}
 	role := &store.ClientRole{
 		ID: id.New(), ClientID: clientID, Key: key, Name: name,

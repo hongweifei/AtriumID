@@ -31,9 +31,9 @@
     <form method="post" action="/console/users" data-dirty-guard>
       <input type="hidden" name="csrf" value="{{.CSRF}}">
       <div class="form-grid three">
-        <label class="field required"><span>{{T "账号"}}</span><input name="username" required autocomplete="off"></label>
-        <label class="field required"><span>{{T "姓名"}}</span><input name="display_name" required autocomplete="off"></label>
-        <label class="field required"><span>{{T "邮箱"}}</span><input name="email" type="email" required autocomplete="off"></label>
+        <label class="field required"><span>{{T "账号"}}</span><input name="username" required autocomplete="off" placeholder="{{T "登录用，例如 zhangsan"}}"><p class="field-hint">{{T "创建后可在用户资料中修改。"}}</p></label>
+        <label class="field required"><span>{{T "姓名"}}</span><input name="display_name" required autocomplete="off" placeholder="{{T "真实姓名"}}"></label>
+        <label class="field required"><span>{{T "邮箱"}}</span><input name="email" type="email" required autocomplete="off" placeholder="name@example.com"></label>
         <div class="field">
           <label for="initialPassword">{{T "初始口令"}}</label>
           <div class="input-group">
@@ -43,7 +43,7 @@
               <span class="sr-only" data-reveal-label></span>
             </button>
           </div>
-          <p class="field-hint">{{T "留空自动生成"}}</p>
+          <p class="field-hint">{{T "留空自动生成，创建后只显示一次。"}}</p>
         </div>
         <label class="field"><span>{{T "组织单元"}}</span><select name="org_unit"><option value="">{{T "不加入"}}</option>{{range .Units}}<option value="{{.ID}}">{{.Name}}（{{.Path}}）</option>{{end}}</select></label>
         <label class="field"><span>{{T "角色"}}</span><select name="role"><option value="">{{T "不分配"}}</option>{{range .Roles}}<option value="{{.Key}}">{{.Name}}</option>{{end}}</select></label>

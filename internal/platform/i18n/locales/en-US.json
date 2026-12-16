@@ -1803,6 +1803,14 @@
     "保存后不可修改；只能包含小写字母、数字、下划线或点号。": "Cannot be changed after saving; lowercase letters, digits, underscores or dots only.",
     "已自定义": "Customised",
     "默认值": "Defaults",
-    "客户端已创建。": "Application created."
+    "客户端已创建。": "Application created.",
+    "请填写应用角色名称": "Enter an application role name",
+    "标识（不可修改）": "Identifier (cannot be changed)",
+    "例如：报表查看": "e.g. Report viewer",
+    "浏览器或移动应用可填写 https、回环 http 或以应用自己的 scheme 开头（例如 myapp://callback）；服务端应用只填写 https 或回环 http。": "Browser or mobile applications may use https, loopback http or their own scheme (for example myapp://callback); server-side applications use https or loopback http only.",
+    "登录用，例如 zhangsan": "Used to sign in, e.g. zhangsan",
+    "创建后可在用户资料中修改。": "Can be changed later on the user profile.",
+    "真实姓名": "Real name",
+    "留空自动生成，创建后只显示一次。": "Leave empty to generate one; shown once after creation."
   }
 }

@@ -17,41 +17,45 @@
   <div>
     <section class="form-section" id="client-config">
       <h2>{{T "客户端配置"}}</h2>
-      <p class="field-hint">{{T "标识不可修改"}}</p>
       <form method="post" action="/console/clients/{{.Client.ClientID}}/update" data-dirty-guard>
         <input type="hidden" name="csrf" value="{{.CSRF}}">
         <div class="form-grid two">
-          <label class="field"><span>{{T "标识"}}</span><input value="{{.Client.ClientID}}" disabled></label>
-          <label class="field required"><span>{{T "名称"}}</span><input name="name" value="{{.Client.Name}}" required autocomplete="off"></label>
-        </div>
-        <label class="field"><span>{{T "回调地址，每行一个"}}</span><textarea name="redirect_uris">{{range .Client.RedirectURIs}}{{.}}
-{{end}}</textarea></label>
-        <p class="field-hint">{{T "授权码客户端需要回调地址；公共客户端可使用 https、回环 http 或自定义 scheme（例如 myapp://callback），机密客户端仅支持 https 或回环 http；仅使用客户端凭证的机器客户端可留空。"}}</p>
-        <label class="field"><span>{{T "登出后回调地址，每行一个"}}</span><textarea name="post_logout_redirect_uris">{{range .Client.PostLogoutRedirectURIs}}{{.}}
-{{end}}</textarea></label>
-        <div class="form-grid two">
-          <div class="field"><span>{{T "授权类型"}}</span>
-            <div class="check-list">
-              <label><input type="checkbox" name="grant_types" value="authorization_code" {{if has .Client.GrantTypes "authorization_code"}}checked{{end}}> {{T "授权码登录"}}</label>
-              <label><input type="checkbox" name="grant_types" value="refresh_token" {{if has .Client.GrantTypes "refresh_token"}}checked{{end}}> {{T "刷新令牌授权"}}</label>
-              <label><input type="checkbox" name="grant_types" value="client_credentials" {{if has .Client.GrantTypes "client_credentials"}}checked{{end}}> {{T "客户端凭证（机器对机器）"}}</label>
-            </div>
-          </div>
-          <div class="field"><span>{{T "范围"}}</span>
-            <div class="check-list">
-              {{range (listScopes)}}<label><input type="checkbox" name="scopes" value="{{.}}" {{if has $.Client.Scopes .}}checked{{end}}> {{scopeName .}}</label>{{end}}
+          <label class="field required"><span>{{T "应用名称"}}</span><input name="name" value="{{.Client.Name}}" required autocomplete="off"></label>
+          <div class="field"><span>{{T "应用类型"}}</span>
+            <div class="choice-grid">
+              <label class="choice"><input type="radio" name="public" value="false" {{if not .Client.IsPublic}}checked{{end}}> <span>{{T "服务端应用（推荐）"}}</span></label>
+              <label class="choice"><input type="radio" name="public" value="true" {{if .Client.IsPublic}}checked{{end}}> <span>{{T "浏览器或移动应用"}}</span></label>
             </div>
           </div>
         </div>
-        <div class="form-grid">
-          <label class="field"><span>{{T "后通道登出地址"}}</span><input name="backchannel_logout_uri" type="url" value="{{.Client.BackchannelLogoutURI}}"></label>
-        </div>
-        <div class="field"><span>{{T "类型"}}</span>
-          <div class="choice-grid">
-            <label class="choice"><input type="radio" name="public" value="false" {{if not .Client.IsPublic}}checked{{end}}> <span>{{T "机密客户端（推荐，服务端应用，有客户端密钥）"}}</span></label>
-            <label class="choice"><input type="radio" name="public" value="true" {{if .Client.IsPublic}}checked{{end}}> <span>{{T "公共客户端（单页或移动应用，无密钥，必须 PKCE）"}}</span></label>
+        <label class="field"><span>{{T "回调地址"}}</span><textarea name="redirect_uris" rows="2">{{range .Client.RedirectURIs}}{{.}}
+{{end}}</textarea>
+          <p class="field-hint">{{T "用户登录完成后浏览器返回这个地址，由对接方提供；多个地址每行一个。"}}</p>
+        </label>
+        <details class="advanced">
+          <summary>{{T "高级设置"}}</summary>
+          <div class="form-grid two">
+            <label class="field"><span>{{T "标识（不可修改）"}}</span><input value="{{.Client.ClientID}}" disabled></label>
+            <label class="field"><span>{{T "后通道登出地址"}}</span><input name="backchannel_logout_uri" type="url" value="{{.Client.BackchannelLogoutURI}}" placeholder="https://app.example.com/oidc/backchannel-logout"></label>
           </div>
-        </div>
+          <div class="form-grid two">
+            <div class="field"><span>{{T "授权类型"}}</span>
+              <div class="check-list">
+                <label><input type="checkbox" name="grant_types" value="authorization_code" {{if has .Client.GrantTypes "authorization_code"}}checked{{end}}> {{T "授权码登录"}}</label>
+                <label><input type="checkbox" name="grant_types" value="refresh_token" {{if has .Client.GrantTypes "refresh_token"}}checked{{end}}> {{T "刷新令牌授权"}}</label>
+                <label><input type="checkbox" name="grant_types" value="client_credentials" {{if has .Client.GrantTypes "client_credentials"}}checked{{end}}> {{T "客户端凭证（机器对机器）"}}</label>
+              </div>
+            </div>
+            <div class="field"><span>{{T "可访问范围"}}</span>
+              <div class="check-list">
+                {{range (listScopes)}}<label><input type="checkbox" name="scopes" value="{{.}}" {{if has $.Client.Scopes .}}checked{{end}}> {{scopeName .}}</label>{{end}}
+              </div>
+            </div>
+          </div>
+          <label class="field"><span>{{T "登出后回调地址"}}</span><textarea name="post_logout_redirect_uris">{{range .Client.PostLogoutRedirectURIs}}{{.}}
+{{end}}</textarea></label>
+          <p class="field-hint">{{T "浏览器或移动应用可填写 https、回环 http 或以应用自己的 scheme 开头（例如 myapp://callback）；服务端应用只填写 https 或回环 http。"}}</p>
+        </details>
         <div class="form-actions sticky"><button class="btn primary" type="submit">{{T "保存配置"}}</button></div>
       </form>
     </section>
@@ -76,8 +80,8 @@
           <form method="post" action="/console/clients/{{.Client.ClientID}}/roles" class="mt-sm" data-dirty-guard>
             <input type="hidden" name="csrf" value="{{.CSRF}}">
             <div class="form-grid two">
-              <label class="field required"><span>{{T "标识"}}</span><input name="key" required autocomplete="off" placeholder="report.viewer"></label>
-              <label class="field"><span>{{T "名称"}}</span><input name="name" autocomplete="off"></label>
+              <label class="field required"><span>{{T "名称"}}</span><input name="name" required autocomplete="off" placeholder="{{T "例如：报表查看"}}"></label>
+              <label class="field"><span>{{T "标识（可选）"}}</span><input name="key" autocomplete="off" placeholder="{{T "留空自动生成"}}"></label>
             </div>
             <label class="field"><span>{{T "说明"}}</span><input name="description" autocomplete="off"></label>
             <div class="form-actions"><button class="btn" type="submit">{{T "创建角色"}}</button></div>
@@ -100,7 +104,7 @@
           <input type="hidden" name="csrf" value="{{.CSRF}}">
           <div class="form-grid two">
             <label class="field required"><span>{{T "用户"}}</span><select name="user_id" required>{{range .Users}}<option value="{{.ID}}">{{.Username}} · {{.DisplayName}}</option>{{end}}</select></label>
-            <label class="field required"><span>{{T "应用角色"}}</span><select name="role_id" required>{{range .Roles}}<option value="{{.ID}}">{{.Key}} · {{.Name}}</option>{{end}}</select></label>
+            <label class="field required"><span>{{T "应用角色"}}</span><select name="role_id" required>{{range .Roles}}<option value="{{.ID}}">{{.Name}}</option>{{end}}</select></label>
           </div>
           <div class="form-actions"><button class="btn primary" type="submit">{{T "分配角色"}}</button></div>
         </form>
@@ -111,7 +115,7 @@
             <tbody>
             {{range .Bindings}}<tr>
               <td data-label="{{T "用户"}}">{{if .Username}}{{.Username}}{{else}}<span class="mono">{{.UserID}}</span>{{end}}</td>
-              <td class="mono" data-label="{{T "角色"}}">{{.RoleKey}}</td><td class="muted" data-label="{{T "分配时间"}}">{{timefmt .CreatedAt}}</td>
+              <td data-label="{{T "角色"}}">{{if .RoleName}}{{.RoleName}}{{else}}{{.RoleKey}}{{end}}</td><td class="muted" data-label="{{T "分配时间"}}">{{timefmt .CreatedAt}}</td>
               <td><form method="post" action="/console/clients/{{$.Client.ClientID}}/bindings/delete" data-confirm="{{T "确认移除该应用角色绑定？"}}">
                 <input type="hidden" name="csrf" value="{{$.CSRF}}">
                 <input type="hidden" name="user_id" value="{{.UserID}}">
