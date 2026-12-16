@@ -181,6 +181,21 @@ func (s *Store) ReplaceMemberships(ctx context.Context, userID uuid.UUID, ids []
 	return nil
 }
 
+// PrimaryOrgUnitForUser returns the organisation node a user carries as primary, or
+// nil when no membership is marked primary.
+func (s *Store) PrimaryOrgUnitForUser(ctx context.Context, userID uuid.UUID) (*uuid.UUID, error) {
+	var unitID uuid.UUID
+	err := s.q().QueryRow(ctx,
+		`SELECT org_unit_id FROM membership WHERE user_id = $1 AND is_primary LIMIT 1`, userID).Scan(&unitID)
+	if errors.Is(err, database.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("store: primary org unit: %w", err)
+	}
+	return &unitID, nil
+}
+
 // CreateGroup inserts a membership group.
 func (s *Store) CreateGroup(ctx context.Context, g *Group) error {
 	_, err := s.q().Exec(ctx,

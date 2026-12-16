@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/atrium-platform/atrium/internal/domain/events"
+	"github.com/atrium-platform/atrium/internal/identity/aggregate"
 	"github.com/atrium-platform/atrium/internal/identity/auth"
 	"github.com/atrium-platform/atrium/internal/identity/policy"
 	"github.com/atrium-platform/atrium/internal/identity/store"
@@ -39,15 +40,18 @@ type consoleUsersData struct {
 
 type consoleUserData struct {
 	consoleView
-	Target      *store.User
-	AllUnits    []store.OrgUnit
-	UserUnits   []store.OrgUnit
-	UserUnitIDs []string
-	Groups      []store.Group
-	Bindings    []store.Binding
-	Perms       []string
-	Sessions    []store.Session
-	Roles       []store.Role
+	Target         *store.User
+	AllUnits       []store.OrgUnit
+	UserUnits      []store.OrgUnit
+	UserUnitIDs    []string
+	PrimaryOrgUnit string
+	Groups         []store.Group
+	Bindings       []store.Binding
+	Perms          []string
+	Sessions       []store.Session
+	Roles          []store.Role
+	Platform       *store.PlatformIdentity
+	Audit          []store.AuditEntry
 }
 
 func (s *Server) consoleForbidden(w http.ResponseWriter, r *http.Request, detail string) {
@@ -311,38 +315,11 @@ func (s *Server) consoleUser(w http.ResponseWriter, r *http.Request) {
 
 // userPageData loads everything the user detail page renders.
 func (s *Server) userPageData(ctx context.Context, state *consoleContext, targetID uuid.UUID) (consoleUserData, error) {
-	target, err := s.st.UserByID(ctx, targetID)
+	account, err := aggregate.LoadUser(ctx, s.st, state.Tenant.ID, targetID, 10)
 	if err != nil {
 		return consoleUserData{}, err
-	}
-	if target.TenantID != state.Tenant.ID {
-		return consoleUserData{}, store.ErrNotFound
 	}
 	units, err := s.st.ListOrgUnits(ctx, state.Tenant.ID)
-	if err != nil {
-		return consoleUserData{}, err
-	}
-	userUnits, err := s.st.OrgUnitsForUser(ctx, target.ID)
-	if err != nil {
-		return consoleUserData{}, err
-	}
-	unitIDs := make([]string, 0, len(userUnits))
-	for _, unit := range userUnits {
-		unitIDs = append(unitIDs, unit.ID.String())
-	}
-	groups, err := s.st.GroupsForUser(ctx, target.ID)
-	if err != nil {
-		return consoleUserData{}, err
-	}
-	bindings, err := s.st.BindingsForUser(ctx, state.Tenant.ID, target.ID)
-	if err != nil {
-		return consoleUserData{}, err
-	}
-	permissions, err := s.st.EffectivePermissions(ctx, state.Tenant.ID, target.ID)
-	if err != nil {
-		return consoleUserData{}, err
-	}
-	sessions, err := s.st.ListSessions(ctx, state.Tenant.ID, target.ID)
 	if err != nil {
 		return consoleUserData{}, err
 	}
@@ -350,10 +327,20 @@ func (s *Server) userPageData(ctx context.Context, state *consoleContext, target
 	if err != nil {
 		return consoleUserData{}, err
 	}
+	unitIDs := make([]string, 0, len(account.OrgUnits))
+	for _, unit := range account.OrgUnits {
+		unitIDs = append(unitIDs, unit.ID.String())
+	}
+	primary := ""
+	if account.PrimaryOrgUnit != nil {
+		primary = account.PrimaryOrgUnit.String()
+	}
 	return consoleUserData{
-		consoleView: s.newConsoleView(ctx, target.Username, "users"),
-		Target:      target, AllUnits: units, UserUnits: userUnits, UserUnitIDs: unitIDs,
-		Groups: groups, Bindings: bindings, Perms: permissions.Sorted(), Sessions: sessions, Roles: roles,
+		consoleView: s.newConsoleView(ctx, account.Account.Username, "users"),
+		Target:      &account.Account, AllUnits: units, UserUnits: account.OrgUnits, UserUnitIDs: unitIDs,
+		PrimaryOrgUnit: primary, Groups: account.Groups, Bindings: account.Bindings,
+		Perms: account.Permissions, Sessions: account.Sessions, Roles: roles,
+		Platform: account.Platform, Audit: account.Audit,
 	}, nil
 }
 
@@ -612,6 +599,77 @@ func (s *Server) consoleUserRole(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	consoleRedirect(w, r, "/console/users/"+target.ID.String(), "角色已分配")
+}
+
+// consoleUserRoleRevoke withdraws one role binding from a user. The console creates
+// bindings, so it also has to be able to take them back; the management API exposes the
+// same operation as DELETE /admin/v1/users/{userID}/roles/{bindingID}.
+func (s *Server) consoleUserRoleRevoke(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	state := consoleFrom(ctx)
+	targetID, err := uuid.Parse(chi.URLParam(r, "userID"))
+	if err != nil {
+		s.consoleForbidden(w, r, "用户标识无效")
+		return
+	}
+	bindingID, err := uuid.Parse(chi.URLParam(r, "bindingID"))
+	if err != nil {
+		s.consoleForbidden(w, r, "角色绑定标识无效")
+		return
+	}
+	if !s.consoleMutation(w, r, state, "identity.user.role.assign") {
+		return
+	}
+	target, err := s.st.UserByID(ctx, targetID)
+	if err != nil || target.TenantID != state.Tenant.ID {
+		s.consoleForbidden(w, r, "用户不存在")
+		return
+	}
+	bindings, err := s.st.BindingsForUser(ctx, state.Tenant.ID, target.ID)
+	if err != nil {
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	var binding *store.Binding
+	for index := range bindings {
+		if bindings[index].ID == bindingID {
+			binding = &bindings[index]
+			break
+		}
+	}
+	if binding == nil || binding.SubjectKind != "user" || binding.SubjectID != target.ID {
+		s.consoleForbidden(w, r, "角色绑定不存在")
+		return
+	}
+	role, permissions, err := s.roleForGrant(w, r, state.Tenant.ID, binding.RoleKey)
+	if err != nil {
+		return
+	}
+	if err := s.consoleGrantCheck(ctx, state, binding.ScopeKind, binding.ScopeID, role, permissions); err != nil {
+		s.consoleForbidden(w, r, err.Error())
+		return
+	}
+	err = s.st.InTx(ctx, func(tx *store.Store) error {
+		if err := tx.DeleteBinding(ctx, bindingID); err != nil {
+			return err
+		}
+		if err := s.appendAudit(ctx, tx, r, auditInput{
+			TenantID: &state.Tenant.ID, ActorType: "user", ActorID: state.User.ID.String(),
+			Action: "identity.role.revoked", TargetType: "user", TargetID: target.ID.String(),
+			Outcome: "success", Detail: map[string]any{"role": binding.RoleKey, "binding_id": bindingID},
+		}); err != nil {
+			return err
+		}
+		return s.publish(tx, events.KindRoleBindingRemoved, events.AggregateRoleBinding, bindingID, &state.Tenant.ID, events.RoleBindingChanged{
+			BindingID: bindingID, TenantID: state.Tenant.ID, RoleKey: binding.RoleKey,
+			SubjectKind: "user", SubjectID: target.ID, ScopeKind: binding.ScopeKind, ScopeID: binding.ScopeID,
+		})
+	})
+	if err != nil {
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	consoleRedirect(w, r, "/console/users/"+target.ID.String(), "角色已撤销")
 }
 
 func (s *Server) consoleUserMemberships(w http.ResponseWriter, r *http.Request) {

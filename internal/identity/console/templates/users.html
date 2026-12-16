@@ -147,9 +147,10 @@
     <section class="panel">
       <div class="panel-head"><h2>{{T "角色绑定"}}</h2></div>
       <div class="panel-body flush table-wrap">
-        <table class="table-cards"><thead><tr><th>{{T "角色"}}</th><th>{{T "范围"}}</th><th>{{T "范围标识"}}</th></tr></thead><tbody>
-        {{range .Bindings}}<tr><td data-label="{{T "角色"}}">{{.RoleKey}}</td><td data-label="{{T "范围"}}">{{scopeKindName .ScopeKind}}</td><td class="mono" data-label="{{T "范围标识"}}">{{if .ScopeID}}{{.ScopeID}}{{else}}—{{end}}</td></tr>
-        {{else}}<tr><td colspan="3" class="empty">{{T "没有角色绑定"}}</td></tr>{{end}}
+        <table class="table-cards"><thead><tr><th>{{T "角色"}}</th><th>{{T "范围"}}</th><th>{{T "范围标识"}}</th><th></th></tr></thead><tbody>
+        {{range .Bindings}}<tr><td data-label="{{T "角色"}}">{{.RoleKey}}</td><td data-label="{{T "范围"}}">{{scopeKindName .ScopeKind}}</td><td class="mono" data-label="{{T "范围标识"}}">{{if .ScopeID}}{{.ScopeID}}{{else}}—{{end}}</td>
+        <td><div class="actions">{{if $.Allow "identity.user.role.assign"}}<form method="post" action="/console/users/{{$.Target.ID}}/roles/{{.ID}}/delete" data-confirm="{{T "确认撤销此角色绑定？"}}"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="btn danger small" type="submit">{{T "撤销"}}</button></form>{{end}}</div></td></tr>
+        {{else}}<tr><td colspan="4" class="empty">{{T "没有角色绑定"}}</td></tr>{{end}}
         </tbody></table>
       </div>
     </section>
@@ -165,7 +166,7 @@
             <input type="hidden" name="csrf" value="{{.CSRF}}">
             <div class="check-list">{{range .AllUnits}}<label><input type="checkbox" name="units" value="{{.ID}}" {{if has $.UserUnitIDs (uuidstring .ID)}}checked{{end}}> {{.Path}}</label>{{end}}</div>
             <div class="form-grid two">
-              <label class="field"><span>{{T "主组织单元"}}</span><select name="primary"><option value="">—</option>{{range .AllUnits}}<option value="{{.ID}}">{{.Path}}</option>{{end}}</select></label>
+              <label class="field"><span>{{T "主组织单元"}}</span><select name="primary"><option value="">—</option>{{range .AllUnits}}<option value="{{.ID}}"{{if eq (uuidstring .ID) $.PrimaryOrgUnit}} selected{{end}}>{{.Path}}</option>{{end}}</select></label>
             </div>
             <div class="form-actions"><button class="btn" type="submit">{{T "保存归属"}}</button></div>
           </form>
@@ -211,6 +212,29 @@
     <section class="panel">
       <div class="panel-head"><h2>{{T "用户组"}}</h2></div>
       <div class="panel-body"><div class="stack-list">{{range .Groups}}<div><code>{{.Key}}</code> <span class="muted">{{.Name}}</span></div>{{else}}<span class="muted">{{T "不在任何用户组"}}</span>{{end}}</div></div>
+    </section>
+    {{if .Platform}}
+    <section class="panel">
+      <div class="panel-head"><h2>{{T "平台身份"}}</h2></div>
+      <div class="panel-body">
+        <dl class="dl">
+          <dt>{{T "身份标识"}}</dt><dd class="mono">{{.Platform.ID}}</dd>
+          <dt>{{T "目录姓名"}}</dt><dd>{{.Platform.DisplayName}}</dd>
+          <dt>{{T "目录邮箱"}}</dt><dd>{{.Platform.PrimaryEmail}}</dd>
+          <dt>{{T "状态"}}</dt><dd><span class="badge {{statusTone .Platform.Status}}">{{statusName .Platform.Status}}</span></dd>
+        </dl>
+        <p class="field-hint">{{T "该账号与同一平台身份下的其他租户账号共用口令、多因素因子与恢复码。"}}</p>
+      </div>
+    </section>
+    {{end}}
+    <section class="panel">
+      <div class="panel-head"><h2>{{T "最近操作"}}</h2><span class="muted">{{T "针对此账号"}}</span></div>
+      <div class="panel-body flush table-wrap">
+        <table class="table-cards"><thead><tr><th>{{T "时间"}}</th><th>{{T "操作"}}</th><th>{{T "结果"}}</th></tr></thead><tbody>
+        {{range .Audit}}<tr><td class="muted" data-label="{{T "时间"}}">{{timefmt .OccurredAt}}</td><td data-label="{{T "操作"}}">{{actionName .Action}}</td><td data-label="{{T "结果"}}"><span class="badge {{statusTone .Outcome}}">{{statusName .Outcome}}</span></td></tr>
+        {{else}}<tr><td colspan="3" class="empty">{{T "没有相关操作"}}</td></tr>{{end}}
+        </tbody></table>
+      </div>
     </section>
   </div>
 </div>

@@ -626,7 +626,7 @@ func (s *Server) consoleDashboard(w http.ResponseWriter, r *http.Request) {
 	// Recent audit entries are only loaded for operators allowed to read the audit log.
 	var recent []store.AuditEntry
 	if state.Permissions.Has("audit.read") {
-		recent, err = s.st.QueryAudit(ctx, store.AuditFilter{TenantID: &state.Tenant.ID, Limit: 10})
+		recent, err = s.st.RecentAudit(ctx, store.AuditFilter{TenantID: &state.Tenant.ID, Limit: 10})
 		if err != nil {
 			platform.InternalError(w, r, s.log, err)
 			return

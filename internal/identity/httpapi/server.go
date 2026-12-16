@@ -247,6 +247,7 @@ func (s *Server) Handler() http.Handler {
 			pr.Post("/users/{userID}/profile", s.consoleUserProfile)
 			pr.Post("/users/{userID}/status", s.consoleUserStatus)
 			pr.Post("/users/{userID}/roles", s.consoleUserRole)
+			pr.Post("/users/{userID}/roles/{bindingID}/delete", s.consoleUserRoleRevoke)
 			pr.Post("/users/{userID}/memberships", s.consoleUserMemberships)
 			pr.Get("/roles", s.consoleRoles)
 			pr.Post("/roles", s.consoleCreateRole)

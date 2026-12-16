@@ -151,6 +151,47 @@ func (s *Store) QueryAudit(ctx context.Context, filter AuditFilter) ([]AuditEntr
 	return out, rows.Err()
 }
 
+// RecentAudit returns the newest matching entries, newest first. Dashboards and object
+// pages summarise what just happened, so they must not read the start of the chain.
+func (s *Store) RecentAudit(ctx context.Context, filter AuditFilter) ([]AuditEntry, error) {
+	if filter.Limit <= 0 || filter.Limit > 1000 {
+		filter.Limit = 50
+	}
+	actionPattern := escapeLike(filter.ActionPrefix) + "%"
+	rows, err := s.q().Query(ctx,
+		`SELECT seq, id, occurred_at, tenant_id, actor_type, actor_id, action, target_type, target_id,
+		        outcome, COALESCE(host(source_ip), ''), request_id, detail_canonical, prev_hash, hash
+		   FROM audit_log
+		  WHERE ($1::uuid IS NULL OR tenant_id = $1::uuid)
+		    AND ($2::text = '' OR actor_id = $2)
+		    AND ($3::text = '' OR action LIKE $4 ESCAPE '\')
+		    AND ($5::text = '' OR target_id = $5)
+		    AND ($6::text = '' OR outcome = $6)
+		    AND ($7::timestamptz IS NULL OR occurred_at >= $7)
+		    AND ($8::timestamptz IS NULL OR occurred_at <= $8)
+		    AND seq > $9
+		  ORDER BY seq DESC
+		  LIMIT $10`,
+		filter.TenantID, filter.ActorID, filter.ActionPrefix, actionPattern, filter.TargetID,
+		filter.Outcome, filter.From, filter.To, filter.AfterSeq, filter.Limit)
+	if err != nil {
+		return nil, fmt.Errorf("store: recent audit: %w", err)
+	}
+	defer rows.Close()
+	out := make([]AuditEntry, 0, filter.Limit)
+	for rows.Next() {
+		var e AuditEntry
+		var detail string
+		if err := rows.Scan(&e.Seq, &e.ID, &e.OccurredAt, &e.TenantID, &e.ActorType, &e.ActorID, &e.Action,
+			&e.TargetType, &e.TargetID, &e.Outcome, &e.SourceIP, &e.RequestID, &detail, &e.PrevHash, &e.Hash); err != nil {
+			return nil, err
+		}
+		e.Detail = json.RawMessage(detail)
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
 // QueryAuditPage applies the same filters as QueryAudit and returns one ascending
 // sequence page together with the total number of matching entries. Action prefixes are
 // matched literally so % and _ are not wildcards.
