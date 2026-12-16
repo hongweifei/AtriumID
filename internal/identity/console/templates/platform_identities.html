@@ -17,26 +17,12 @@
   {{if or .Query .Status}}<a class="btn ghost" href="{{.ResetHref}}">{{T "清除"}}</a>{{end}}
 </form>
 <section class="panel">
-  {{if .Allow "platform.identity.manage"}}
-  <form method="post" action="{{.BulkAction}}" data-confirm="{{T "确认更新所选平台身份？暂停会撤销所有关联账号的登录会话与刷新令牌并阻止新的令牌签发；激活不会恢复已撤销的会话。"}}">
-    <input type="hidden" name="csrf" value="{{.CSRF}}">
-    <div class="panel-body">
-      <div class="toolbar">
-        <select name="status" aria-label="{{T "批量状态"}}">
-          <option value="suspended">{{statusName "suspended"}}</option>
-          <option value="active">{{statusName "active"}}</option>
-        </select>
-        <button class="btn secondary" type="submit">{{T "更新所选身份"}}</button>
-        <span class="muted">{{T "一次最多 100 个"}}</span>
-      </div>
-    </div>
-  {{end}}
   <div class="table-wrap">
     <table class="table-cards">
-      <thead><tr>{{if .Allow "platform.identity.manage"}}<th></th>{{end}}<th>{{T "邮箱"}}</th><th>{{T "姓名"}}</th><th>{{T "状态"}}</th><th>{{T "成员关系"}}</th><th>{{T "最近更新"}}</th></tr></thead>
+      <thead><tr>{{if .Allow "platform.identity.manage"}}<th><input type="checkbox" data-select-all aria-label="{{T "全选"}}"></th>{{end}}<th>{{T "邮箱"}}</th><th>{{T "姓名"}}</th><th>{{T "状态"}}</th><th>{{T "成员关系"}}</th><th>{{T "最近更新"}}</th></tr></thead>
       <tbody>
       {{range .Identities}}<tr>
-        {{if $.Allow "platform.identity.manage"}}<td><input type="checkbox" name="identity_ids" value="{{.ID}}" aria-label="{{T "选择平台身份"}}"></td>{{end}}
+        {{if $.Allow "platform.identity.manage"}}<td><input type="checkbox" name="identity_ids" form="platform-bulk-form" value="{{.ID}}" aria-label="{{T "选择平台身份"}}"></td>{{end}}
         <td data-label="{{T "邮箱"}}"><a class="table-link" href="/console/platform/identities/{{.ID}}">{{.PrimaryEmail}}</a></td>
         <td data-label="{{T "姓名"}}">{{.DisplayName}}</td>
         <td data-label="{{T "状态"}}"><span class="badge {{statusTone .Status}}">{{statusName .Status}}</span></td>
@@ -47,9 +33,29 @@
       </tbody>
     </table>
   </div>
-  {{if .Allow "platform.identity.manage"}}</form>{{end}}
 </section>
-{{if or .PrevHref .NextHref}}<div class="toolbar">{{if .PrevHref}}<a class="btn secondary" href="{{.PrevHref}}">{{T "上一页"}}</a>{{end}}{{if .NextHref}}<a class="btn secondary" href="{{.NextHref}}">{{T "下一页"}}</a>{{end}}</div>{{end}}
+{{if .Allow "platform.identity.manage"}}
+<form id="platform-bulk-form" method="post" action="{{.BulkAction}}" data-bulk-form data-confirm="{{T "确认更新所选平台身份？暂停会撤销所有关联账号的登录会话与刷新令牌并阻止新的令牌签发；激活不会恢复已撤销的会话。"}}">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <div class="form-actions sticky" data-bulk-bar>
+    <span class="muted" data-bulk-count data-count-template="{{Tf "已选择 %d 项" 0}}">{{Tf "已选择 %d 项" 0}}</span>
+    <select name="status" aria-label="{{T "批量状态"}}">
+      <option value="suspended">{{statusName "suspended"}}</option>
+      <option value="active">{{statusName "active"}}</option>
+    </select>
+    <button class="btn secondary" type="submit">{{T "更新所选身份"}}</button>
+    <span class="muted">{{T "一次最多 100 个"}}</span>
+  </div>
+</form>
+{{end}}
+{{if gt .Total 0}}
+<nav class="table-pager" role="navigation" aria-label="{{T "表格分页"}}">
+  <span class="table-pager-status" aria-live="polite">{{Tf "第 %d / %d 页" .Page .PageCount}} · {{TN "%d 项" .Total}}</span>
+  {{if .PrevHref}}<a class="btn small secondary" href="{{.PrevHref}}" rel="prev">{{T "上一页"}}</a>{{end}}
+  {{if .NextHref}}<a class="btn small secondary" href="{{.NextHref}}" rel="next">{{T "下一页"}}</a>{{end}}
+</nav>
+{{end}}
+<script src="{{asset "platform-identities.js"}}" defer></script>
 {{template "console_end" .}}{{end}}
 
 {{define "console_platform_identity"}}{{template "console_start" .}}

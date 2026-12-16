@@ -3,9 +3,9 @@
   <div>
     <p class="page-kicker">{{T "协作"}}</p>
     <h1>{{T "协作空间"}}</h1>
-    <p>{{T "空间由同步服务映射为 Matrix 房间，组织单元成员获得对应权限。"}}</p>
+    <p>{{T "协作空间由同步服务映射为 Matrix 房间，组织单元成员获得对应权限。"}}</p>
   </div>
-  <div class="actions"><a class="btn primary" href="#create-space">{{T "创建空间"}}</a></div>
+  <div class="actions"><a class="btn primary" href="#create-space">{{T "新建协作空间"}}</a></div>
 </div>
 <form class="toolbar" method="get" action="/console/spaces">
   <input type="search" name="q" value="{{.Query}}" placeholder="{{T "搜索"}}" aria-label="{{T "协作空间"}}" autocomplete="off">
@@ -21,17 +21,23 @@
   <div class="panel-head"><h2>{{T "协作空间"}}</h2><span class="muted">{{Tf "%d 个" .Total}}</span></div>
   <div class="panel-body flush table-wrap">
     <table class="table-cards">
-      <thead><tr><th>{{T "标识"}}</th><th>{{T "名称"}}</th><th>{{T "状态"}}</th><th>{{T "房间"}}</th><th>{{T "加密"}}</th></tr></thead>
+      <thead><tr><th>{{T "标识"}}</th><th>{{T "名称"}}</th><th>{{T "状态"}}</th><th>{{T "房间"}}</th><th>{{T "加密"}}</th><th>{{T "操作"}}</th></tr></thead>
       <tbody>
       {{range .Spaces}}<tr data-status="{{.Status}}">
-        <td class="mono" data-label="{{T "标识"}}">{{.Key}}</td>
+        <td class="mono" data-label="{{T "标识"}}"><code id="space-key-{{.ID}}">{{.Key}}</code></td>
         <td data-label="{{T "名称"}}">{{.Name}}</td>
         <td data-label="{{T "状态"}}">{{if eq .Status "ready"}}<span class="badge success">{{statusName "ready"}}</span>{{else}}<span class="badge {{statusTone .Status}}">{{statusName .Status}}</span>{{end}}</td>
         <td class="mono muted" data-label="{{T "房间"}}">{{.MatrixRoomID}}</td>
         <td data-label="{{T "加密"}}">{{if .Encrypted}}<span class="badge success">{{T "已加密"}}</span>{{else}}<span class="badge neutral">{{T "明文"}}</span>{{end}}</td>
+        <td data-label="{{T "操作"}}">
+          <div class="inline">
+            <button class="btn small secondary" type="button" data-copy="#space-key-{{.ID}}">{{T "复制标识"}}</button>
+            {{if and $.MatrixEnabled ($.Allow "deployment.settings.read")}}<a class="btn small secondary" href="/console/matrix">{{T "Matrix 房间"}}</a>{{end}}
+          </div>
+        </td>
       </tr>
-      {{else}}<tr><td colspan="5" class="empty">
-        {{if or .Query .Status}}<p>{{T "没有匹配的记录"}}</p><a class="btn small secondary" href="/console/spaces">{{T "清除"}}</a>{{else}}{{T "尚未创建空间"}}{{end}}
+      {{else}}<tr><td colspan="6" class="empty">
+        {{if or .Query .Status}}<p>{{T "没有匹配的记录"}}</p><a class="btn small secondary" href="/console/spaces">{{T "清除"}}</a>{{else}}{{T "尚未创建协作空间"}}{{end}}
       </td></tr>{{end}}
       </tbody>
     </table>
@@ -40,7 +46,7 @@
 </section>
 {{if .Allow "collab.space.manage"}}
 <section class="form-section" id="create-space">
-  <h2>{{T "创建空间"}}</h2>
+  <h2>{{T "新建协作空间"}}</h2>
   <form method="post" action="/console/spaces" data-dirty-guard>
     <input type="hidden" name="csrf" value="{{.CSRF}}">
     <div class="form-grid three">
@@ -50,7 +56,7 @@
     </div>
     <p class="field-hint">{{T "勾选组织单元，成员获得 50 级权限；创建者与同步服务保留最高权限。"}}</p>
     <div class="check-list">{{range .Units}}<label><input type="checkbox" name="units" value="{{.ID}}"> {{.Path}}</label>{{end}}</div>
-    <div class="form-actions sticky"><button class="btn primary" type="submit">{{T "创建空间"}}</button></div>
+    <div class="form-actions sticky"><button class="btn primary" type="submit">{{T "新建协作空间"}}</button></div>
   </form>
 </section>
 {{end}}

@@ -8,6 +8,7 @@
 <link rel="stylesheet" href="{{asset "console.css"}}">
 <script src="{{asset "i18n.js"}}" defer></script>
 <script src="{{asset "console.js"}}" defer></script>
+<script src="{{asset "lang-switch.js"}}" defer></script>
 </head>
 <body{{if .Error}} data-form-error="1"{{end}}>
 <a class="skip-link" href="#main">{{T "跳到主要内容"}}</a>
@@ -96,6 +97,9 @@
     <main id="main" class="page" tabindex="-1">
       {{if .Notice}}<div class="notice" role="status"><span class="flash-text">{{T .Notice}}</span><button class="flash-close" type="button" data-dismiss aria-label="{{T "关闭提示"}}"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>{{end}}
       {{if .Error}}<div class="alert" role="alert"><span class="flash-text">{{T .Error}}</span><button class="flash-close" type="button" data-dismiss aria-label="{{T "关闭提示"}}"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>{{end}}
+      {{with settingsTabs .}}<nav class="segmented" aria-label="{{T "设置分区"}}">
+        {{range .}}<a href="/console/settings?tab={{.Slug}}"{{if .Active}} aria-current="true"{{end}}>{{T .Label}}</a>{{end}}
+      </nav>{{end}}
 {{end}}
 
 {{define "console_end"}}

@@ -217,12 +217,12 @@ func TestMatrixNavVisibility(t *testing.T) {
 		view := server.newConsoleView(request.Context(), "Matrix", "matrix")
 		found := false
 		for _, entry := range view.Nav {
-			if entry.Key == "matrix" {
+			if entry.Key == "settings" {
 				found = true
 			}
 		}
 		if found != testCase.want {
-			t.Fatalf("%s: matrix nav visible = %v", testCase.name, found)
+			t.Fatalf("%s: settings nav visible = %v", testCase.name, found)
 		}
 	}
 }
@@ -453,7 +453,7 @@ func TestInstallationCoreModeWithManagerSkipsApply(t *testing.T) {
 	if manager.applyCalls != 0 || manager.enableCalls != 0 || manager.disableCalls != 0 {
 		t.Fatalf("core save called Matrix: apply=%d enable=%d disable=%d", manager.applyCalls, manager.enableCalls, manager.disableCalls)
 	}
-	if location := recorder.Header().Get("Location"); !strings.HasPrefix(location, "/console/settings?notice=") {
+	if location := recorder.Header().Get("Location"); !strings.HasPrefix(location, "/console/settings?tab=site&notice=") {
 		t.Fatalf("core save location = %q", location)
 	}
 	if notice := server.installationSavedNotice(false); notice != "安装配置已保存，服务将在数秒后重启" {

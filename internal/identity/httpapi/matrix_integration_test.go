@@ -36,9 +36,10 @@ func TestConsoleMatrixRoutesApplyAndAudit(t *testing.T) {
 	}
 	server, _, session := matrixIntegrationServer(t, st, manager, now)
 
-	recorder := consolePlatformServe(server, consolePlatformRequest(server, session, http.MethodGet, "/console/matrix", nil))
-	if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), "synapse") {
-		t.Fatalf("status page = %d: %s", recorder.Code, recorder.Body.String())
+	recorder := consolePlatformServe(server, consolePlatformRequest(server, session, http.MethodGet, "/console/settings?tab=matrix", nil))
+	if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), "synapse") ||
+		!strings.Contains(recorder.Body.String(), `<a href="/console/settings?tab=matrix" aria-current="true">Matrix</a>`) {
+		t.Fatalf("matrix settings tab = %d: %s", recorder.Code, recorder.Body.String())
 	}
 
 	// A POST without the session-bound CSRF token is rejected before apply.
@@ -84,9 +85,10 @@ func TestConsoleMatrixUnavailable(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	server, _, session := matrixIntegrationServer(t, st, nil, now)
 
-	recorder := consolePlatformServe(server, consolePlatformRequest(server, session, http.MethodGet, "/console/matrix", nil))
-	if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), "Matrix control plane is disabled") {
-		t.Fatalf("unavailable page = %d: %s", recorder.Code, recorder.Body.String())
+	recorder := consolePlatformServe(server, consolePlatformRequest(server, session, http.MethodGet, "/console/settings?tab=matrix", nil))
+	if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), "Matrix control plane is disabled") ||
+		!strings.Contains(recorder.Body.String(), `<a href="/console/settings?tab=matrix" aria-current="true">Matrix</a>`) {
+		t.Fatalf("unavailable matrix settings tab = %d: %s", recorder.Code, recorder.Body.String())
 	}
 
 	recorder = consolePlatformServe(server, consolePlatformRequest(server, session, http.MethodGet, "/console/matrix/users", nil))

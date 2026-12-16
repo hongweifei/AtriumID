@@ -1,0 +1,623 @@
+{{define "settings_site"}}
+<div class="page-head">
+  <div>
+    <p class="page-kicker">{{T "系统"}}</p>
+    <h1>{{T "安装配置"}}</h1>
+    <p>{{T "修改站点域名与 HTTPS 证书。保存后账号服务器自动重启。"}}</p>
+  </div>
+  <div class="actions"><a class="btn secondary" href="/console/settings">{{T "重新读取"}}</a></div>
+</div>
+
+{{if not .Available}}<div class="alert">{{T "当前进程没有通过环境文件启动，无法在控制台修改安装配置。"}}</div>{{else}}
+{{if .Error}}<div class="alert">{{T .Error}}</div>{{end}}
+<form method="post" action="/console/settings" data-dirty-guard>
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <section class="panel" id="site">
+    <div class="panel-head"><h2>{{T "站点"}}</h2><span class="muted">{{T "部署级"}}</span></div>
+    <div class="panel-body">
+      <div class="form-grid">
+        <label class="field required"><span>{{T "站点域名"}}</span><input name="domain" value="{{.Domain}}" required {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
+      </div>
+      <p class="muted-block">{{T "修改域名会改变签发者、WebAuthn RPID 与管理控制台地址，现有通行密钥需要重新注册。"}}</p>
+    </div>
+  </section>
+
+  <section class="panel" id="tls">
+    <div class="panel-head"><h2>{{T "HTTPS 证书"}}</h2>{{if .HasCertificate}}<span class="badge success">{{T "已配置"}}</span>{{else}}<span class="badge neutral">{{T "未配置"}}</span>{{end}}</div>
+    <div class="panel-body">
+      <div class="choice-grid">
+        {{if .HasCertificate}}<label class="choice"><input type="radio" name="tls_mode" value="keep"{{if eq .TLSMode "keep"}} checked{{end}}> <span>{{T "保留现有证书"}}</span></label>{{end}}
+        <label class="choice"><input type="radio" name="tls_mode" value="self_signed"{{if eq .TLSMode "self_signed"}} checked{{end}}> <span>{{T "为当前域名生成自签名证书"}}</span></label>
+        <label class="choice"><input type="radio" name="tls_mode" value="upload"> <span>{{T "上传证书与私钥 PEM"}}</span></label>
+      </div>
+      {{if .HasCertificate}}<p class="field-hint">{{T "选择生成或上传才会替换现有证书；修改域名后自签名证书需要重新签发，否则浏览器会提示域名不匹配。"}}</p>{{end}}
+      <div class="form-grid two mt-sm" data-show-when="tls_mode=upload" hidden>
+        <label class="field"><span>{{T "证书 PEM"}}</span><textarea name="tls_cert_pem" rows="5" data-required-when="tls_mode=upload" placeholder="-----BEGIN CERTIFICATE-----" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></textarea></label>
+        <label class="field"><span>{{T "私钥 PEM"}}</span><textarea name="tls_key_pem" rows="5" data-required-when="tls_mode=upload" placeholder="-----BEGIN PRIVATE KEY-----" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></textarea></label>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel" id="deployment-info">
+    <div class="panel-head"><h2>{{T "部署信息"}}</h2><span class="muted">{{T "只读"}}</span></div>
+    <div class="panel-body">
+      <dl class="dl">
+        <dt>{{T "部署方式"}}</dt><dd>{{modeName .Mode}}</dd>
+        <dt>{{T "数据目录"}}</dt><dd class="mono">{{.DataDir}}</dd>
+        <dt>{{T "配置文件"}}</dt><dd class="mono">{{.EnvFile}}</dd>
+      </dl>
+      <p class="muted-block">{{T "数据库连接、监听端口与数据目录不支持在线修改；这些变更需要重新执行首次安装或修改环境文件后重启。"}}</p>
+    </div>
+  </section>
+
+  <div class="form-actions">
+    <span class="muted">{{T "修改站点域名与 HTTPS 证书。保存后账号服务器自动重启。"}}</span>
+    {{if $.Allow "deployment.settings.write"}}<button class="btn primary" type="submit">{{T "保存并重启"}}</button>{{else}}<span class="muted">{{T "当前账号没有修改权限。"}}</span>{{end}}
+  </div>
+</form>
+
+{{if .HasBackup}}
+<section class="form-danger-zone" id="rollback">
+  <h2>{{T "回滚上一版配置"}}</h2>
+  <p class="muted-block">{{T "确认回滚上一版配置？服务会再次重启。"}}</p>
+  <form method="post" action="/console/settings/rollback" data-confirm="{{T "确认回滚上一版配置？服务会再次重启。"}}">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <div class="form-actions"><button class="btn danger" type="submit">{{T "回滚上一版配置"}}</button></div>
+  </form>
+</section>
+{{end}}
+{{end}}
+{{end}}
+
+{{define "settings_config"}}
+<div class="page-head">
+  <div>
+    <p class="page-kicker">{{T "系统"}}</p>
+    <h1>{{T "应用配置"}}</h1>
+    <p>{{T "以下设置存储在数据库中，保存后账号服务器会自动重启。"}}</p>
+  </div>
+</div>
+<form method="post" action="/console/config" data-dirty-guard>
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  {{range .Groups}}
+  <section class="panel config-section" id="config-{{.Key}}">
+    <div class="panel-head"><h2>{{.Label}}</h2></div>
+    <div class="panel-body">
+      {{if .Help}}<p class="muted-block">{{.Help}}</p>{{end}}
+      <div class="config-grid">
+        {{range .Fields}}
+        <label class="field">
+          <span>{{.Label}}{{if .Secret}} <span class="badge {{if .Configured}}success{{else}}neutral{{end}} config-secret-state">{{if .Configured}}{{T "已配置"}}{{else}}{{T "未配置"}}{{end}}</span>{{end}}</span>
+          {{$current := .Value}}
+          {{if .Options}}
+          <select name="setting.{{.Key}}" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}>
+            {{range .Options}}<option value="{{.}}"{{if eq . $current}} selected{{end}}>{{if eq . "starttls"}}{{T "STARTTLS（推荐）"}}{{else if eq . "tls"}}{{T "TLS 直连"}}{{else if eq . "plain"}}{{T "明文（不推荐）"}}{{else}}{{.}}{{end}}</option>{{end}}
+          </select>
+          {{else if .Secret}}
+          <div class="input-group">
+            <input type="password" name="setting.{{.Key}}" autocomplete="new-password" id="setting-{{.Key}}" placeholder="{{T "留空保持当前值"}}" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}} data-no-restore>
+            <button class="btn small secondary" type="button" data-reveal='[id="setting-{{.Key}}"]'><span data-reveal-label>{{T "查看"}}</span></button>
+          </div>
+          {{else if eq .Kind "bool"}}
+          <select name="setting.{{.Key}}" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}>
+            <option value="true" {{if eq $current "true"}}selected{{end}}>{{T "是"}}</option>
+            <option value="false" {{if eq $current "false"}}selected{{end}}>{{T "否"}}</option>
+          </select>
+          {{else if eq .Kind "duration"}}
+          {{$known := eq $current "5s" "10s" "30s" "1m" "5m" "15m" "30m" "1h" "4h" "12h" "24h" "168h" "720h" "2160h" "8760h" "17520h"}}
+          <select name="setting.{{.Key}}" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}>
+            {{if not $known}}<option value="{{$current}}" selected>{{if $current}}{{$current}}{{else}}—{{end}}</option>{{end}}
+            <option value="5s" {{if eq $current "5s"}}selected{{end}}>{{T "5秒"}}</option>
+            <option value="10s" {{if eq $current "10s"}}selected{{end}}>{{T "10秒"}}</option>
+            <option value="30s" {{if eq $current "30s"}}selected{{end}}>{{T "30秒"}}</option>
+            <option value="1m" {{if eq $current "1m"}}selected{{end}}>{{T "1分钟"}}</option>
+            <option value="5m" {{if eq $current "5m"}}selected{{end}}>{{T "5分钟"}}</option>
+            <option value="15m" {{if eq $current "15m"}}selected{{end}}>{{T "15分钟"}}</option>
+            <option value="30m" {{if eq $current "30m"}}selected{{end}}>{{T "30分钟"}}</option>
+            <option value="1h" {{if eq $current "1h"}}selected{{end}}>{{T "1小时"}}</option>
+            <option value="4h" {{if eq $current "4h"}}selected{{end}}>{{T "4小时"}}</option>
+            <option value="12h" {{if eq $current "12h"}}selected{{end}}>{{T "12小时"}}</option>
+            <option value="24h" {{if eq $current "24h"}}selected{{end}}>{{T "24小时"}}</option>
+            <option value="168h" {{if eq $current "168h"}}selected{{end}}>{{T "7天"}}</option>
+            <option value="720h" {{if eq $current "720h"}}selected{{end}}>{{T "30天"}}</option>
+            <option value="2160h" {{if eq $current "2160h"}}selected{{end}}>{{T "90天"}}</option>
+            <option value="8760h" {{if eq $current "8760h"}}selected{{end}}>{{T "365天"}}</option>
+            <option value="17520h" {{if eq $current "17520h"}}selected{{end}}>{{T "2年"}}</option>
+          </select>
+          {{else if eq .Kind "list"}}
+          <textarea name="setting.{{.Key}}" rows="2" placeholder="{{.Placeholder}}" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}>{{.Value}}</textarea>
+          {{else if eq .Kind "email"}}
+          <input type="email" name="setting.{{.Key}}" value="{{.Value}}" placeholder="{{.Placeholder}}" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}>
+          {{else if eq .Kind "url"}}
+          <input type="url" name="setting.{{.Key}}" value="{{.Value}}" placeholder="{{.Placeholder}}" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}>
+          {{else if eq .Kind "int"}}
+          <input type="text" inputmode="numeric" name="setting.{{.Key}}" value="{{.Value}}" placeholder="{{.Placeholder}}" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}>
+          {{else}}
+          <input type="text" name="setting.{{.Key}}" value="{{.Value}}" placeholder="{{.Placeholder}}" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}>
+          {{end}}
+          {{if .Help}}<small class="field-hint">{{.Help}}</small>{{end}}
+        </label>
+        {{end}}
+      </div>
+    </div>
+  </section>
+  {{end}}
+  <div class="form-actions sticky">
+    <div class="config-actions-text">
+      <strong>{{T "保存应用配置"}}</strong>
+      {{if .RestartNote}}<span>{{T .RestartNote}}</span>{{end}}
+    </div>
+    {{if $.Allow "deployment.settings.write"}}<button class="btn primary" type="submit">{{T "保存应用配置"}}</button>{{else}}<span class="muted">{{T "当前账号没有修改权限。"}}</span>{{end}}
+  </div>
+</form>
+
+<section class="panel config-section" id="bootstrap">
+  <div class="panel-head"><h2>{{T "启动配置"}}</h2><span class="muted">{{T "只读"}}</span></div>
+  <div class="panel-body">
+    <div class="split">
+      <dl class="dl">
+        <dt>{{T "签发者"}}</dt><dd class="mono">{{or .Bootstrap.Issuer "—"}}</dd>
+        <dt>{{T "HTTP 监听地址"}}</dt><dd class="mono">{{or .Bootstrap.HTTPAddr "—"}}</dd>
+        <dt>{{T "数据目录"}}</dt><dd class="mono">{{or .Bootstrap.DataDir "—"}}</dd>
+        <dt>{{T "数据库连接"}}</dt><dd class="mono">{{or .Bootstrap.DatabaseURL "—"}}</dd>
+      </dl>
+      <dl class="dl">
+        <dt>{{T "环境文件"}}</dt><dd class="mono">{{or .Bootstrap.EnvFile "—"}}</dd>
+        <dt>{{T "TLS 证书"}}</dt><dd class="mono">{{or .Bootstrap.TLSCertFile "—"}}</dd>
+        <dt>{{T "TLS 私钥"}}</dt><dd class="mono">{{or .Bootstrap.TLSKeyFile "—"}}</dd>
+        <dt>{{T "密钥提供方"}}</dt><dd class="mono">{{or .Bootstrap.SecretsProvider "—"}}</dd>
+      </dl>
+    </div>
+    <p class="muted-block">{{T "这些是启动时的环境配置，需要修改配置文件或服务设置后重启，不能在本页修改。"}}</p>
+  </div>
+</section>
+{{end}}
+
+{{define "settings_policies"}}
+<div class="page-head">
+  <div>
+    <p class="page-kicker">{{T "系统"}}</p>
+    <h1>{{T "策略"}}</h1>
+    <p>{{T "策略修改立即生效。加密策略只影响新建房间，不重写存量房间。"}}</p>
+  </div>
+</div>
+<div class="split">
+  <section class="panel">
+    <div class="panel-head"><h2>{{T "端到端加密"}}</h2><span class="badge neutral">{{policyName .E2EE}}</span></div>
+    <div class="panel-body">
+      <form method="post" action="/console/policies/e2ee" data-dirty-guard>
+        <input type="hidden" name="csrf" value="{{.CSRF}}">
+        <div class="choice-grid">
+          {{range .E2EEOptions}}<label class="choice"><input type="radio" name="policy" value="{{.}}" {{if eq (printf "%s" .) (printf "%s" $.E2EE)}}checked{{end}} required {{if not ($.Allow "policy.e2ee.write")}}disabled{{end}}><span>{{policyName .}}</span></label>{{end}}
+        </div>
+        <p class="field-hint">{{T "策略修改立即生效。加密策略只影响新建房间，不重写存量房间。"}}</p>
+        {{if .Allow "policy.e2ee.write"}}
+        <div class="form-actions sticky"><button class="btn primary" type="submit">{{T "保存加密策略"}}</button></div>
+        {{else}}<p class="muted">{{T "当前账号没有修改权限。"}}</p>{{end}}
+      </form>
+    </div>
+  </section>
+
+  <section class="panel">
+    <div class="panel-head"><h2>{{T "多因素认证"}}</h2><span class="badge neutral">{{mfaName .MFA}}</span></div>
+    <div class="panel-body">
+      <form method="post" action="/console/policies/mfa" data-dirty-guard>
+        <input type="hidden" name="csrf" value="{{.CSRF}}">
+        <div class="choice-grid">
+          {{range .MFAOptions}}<label class="choice"><input type="radio" name="requirement" value="{{.}}" {{if eq (printf "%s" .) (printf "%s" $.MFA)}}checked{{end}} required {{if not ($.Allow "policy.mfa.write")}}disabled{{end}}><span>{{mfaName .}}</span></label>{{end}}
+        </div>
+        <fieldset class="mt">
+          <legend>{{T "触发条件"}}</legend>
+          <div class="choice-grid">
+            {{range .TriggerOptions}}<label class="choice"><input type="checkbox" name="triggers" value="{{.}}" {{if has $.Triggers .}}checked{{end}} {{if not ($.Allow "policy.mfa.write")}}disabled{{end}}><span>{{triggerName .}}</span></label>{{end}}
+          </div>
+        </fieldset>
+        {{if .Allow "policy.mfa.write"}}
+        <div class="form-actions sticky"><button class="btn primary" type="submit">{{T "保存多因素策略"}}</button></div>
+        {{else}}<p class="muted">{{T "当前账号没有修改权限。"}}</p>{{end}}
+      </form>
+    </div>
+  </section>
+</div>
+{{end}}
+
+{{define "settings_branding"}}
+<div class="page-head">
+  <div>
+    <p class="page-kicker">{{T "系统"}}</p>
+    <h1>{{T "品牌"}}</h1>
+    <p>{{T "这些设置只影响当前租户的登录页。"}}</p>
+  </div>
+</div>
+<section class="form-section" id="tenant-branding">
+  <h2>{{T "品牌"}}</h2>
+  <p>{{T "这些设置只影响当前租户的登录页。"}}</p>
+  <form method="post" action="/console/branding" enctype="multipart/form-data" data-dirty-guard>
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <div class="form-grid two">
+      <label class="field required"><span>{{T "品牌名称"}}</span><input name="brand_name" value="{{.BrandName}}" required maxlength="80" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
+      <label class="field"><span>{{T "品牌颜色（#rrggbb）"}}</span><input type="color" name="brand_color" value="{{if .BrandColor}}{{.BrandColor}}{{else}}#1f5eff{{end}}" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
+    </div>
+    {{if .LogoData}}<div class="mt-sm"><span class="muted">{{T "当前 Logo"}}</span><div><img src="{{.LogoData}}" alt="{{T "当前 Logo"}}" width="180" height="56" loading="lazy"></div></div>{{end}}
+    <label class="field"><span>{{T "上传 Logo（支持 PNG、JPEG、WebP、GIF，自动缩放压缩）"}}</span><input type="file" name="logo" accept="image/png,image/jpeg,image/webp,image/gif" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}><small class="field-hint">PNG · JPEG · WebP · GIF</small></label>
+    {{if .LogoData}}<label class="inline"><input type="checkbox" name="remove_logo"> {{T "移除当前 Logo"}}</label>{{end}}
+    <div class="form-grid two mt-sm">
+      <label class="field"><span>{{T "支持邮箱"}}</span><input name="support_email" type="email" value="{{.SupportEmail}}" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></label>
+      <label class="field"><span>{{T "默认语言"}}</span>
+        <select name="locale" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}>
+          {{range .Locales}}<option value="{{.Code}}" {{if eq .Code $.TenantLocale}}selected{{end}}>{{.Name}}</option>{{end}}
+        </select>
+        <small class="field-hint">{{T "未登录页与未设置语言偏好的账号使用该语言。"}}</small>
+      </label>
+    </div>
+    <div class="form-actions sticky">
+      {{if .Allow "deployment.settings.write"}}<button class="btn primary" type="submit">{{T "保存品牌"}}</button>{{else}}<span class="muted">{{T "当前账号没有修改权限。"}}</span>{{end}}
+    </div>
+  </form>
+</section>
+<section class="panel" id="global-branding">
+  <div class="panel-head"><h2>{{T "全局 Matrix 品牌"}}</h2><span class="muted">{{T "部署级"}}</span></div>
+  <div class="panel-body">
+    <p class="muted-block">{{T "该操作把当前租户的品牌名称、颜色与 Logo 写入全局 ATRIUM_BRAND_NAME、ATRIUM_BRAND_PRIMARY_COLOR 与 ATRIUM_BRAND_LOGO_URI，并调用部署控制脚本应用。保存租户品牌不会自动修改全局品牌。"}}</p>
+    <dl class="dl">
+      <dt>{{T "品牌名称"}}</dt><dd>{{if .GlobalName}}{{.GlobalName}}{{else}}{{T "未设置"}}{{end}}</dd>
+      <dt>{{T "品牌颜色"}}</dt><dd class="mono">{{if .GlobalColor}}{{.GlobalColor}}{{else}}{{T "未设置"}}{{end}}</dd>
+      <dt>{{T "保持不变"}}</dt><dd class="mono">ATRIUM_BRAND_POLICY_URI · ATRIUM_BRAND_TOS_URI</dd>
+    </dl>
+    <p class="muted-block">{{T "隐私政策与服务条款 URI 由 Matrix 页面的部署品牌表单维护，此操作不会修改它们；租户没有 Logo 时保留全局 Logo。"}}</p>
+    {{if .GlobalAvailable}}
+      {{if .Allow "deployment.settings.write"}}
+      <form method="post" action="/console/branding/global" data-confirm="{{T "确认把租户品牌同步到全局 Matrix 配置并立即应用？"}}">
+        <input type="hidden" name="csrf" value="{{.CSRF}}">
+        <div class="form-grid">
+          <label class="field required"><span>{{T "输入 APPLY 确认"}}</span><input name="confirm" required placeholder="APPLY" autocomplete="off"></label>
+        </div>
+        <div class="form-actions"><button class="btn secondary" type="submit">{{T "同步全局品牌并应用"}}</button></div>
+      </form>
+      {{else}}<p class="muted">{{T "当前账号没有修改权限。"}}</p>{{end}}
+    {{else}}<div class="alert">{{T .GlobalDisabledReason}}</div>{{end}}
+  </div>
+</section>
+{{end}}
+
+{{define "settings_matrix"}}
+<div class="page-head">
+  <div>
+    <p class="page-kicker">{{T "协作"}}</p>
+    <h1>{{T "Matrix"}}</h1>
+    <p>{{T "查看并管理 Synapse / MAS 部署。状态由部署控制脚本读取，配置变更由 setup.sh 应用。"}}</p>
+  </div>
+  <div class="actions">
+    <a class="btn secondary" href="/console/matrix">{{T "刷新状态"}}</a>
+    {{if and .Available (.Allow "deployment.settings.write")}}
+    <form method="post" action="/console/matrix/apply" data-confirm="{{T "确认应用 Matrix 配置？控制脚本会重新渲染配置并按需重启容器。"}}">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <button class="btn primary" type="submit">{{T "应用配置"}}</button>
+    </form>
+    {{end}}
+  </div>
+</div>
+{{if not .Available}}
+<div class="alert">{{T "Matrix 控制面未启用。请启用 ATRIUM_MATRIX_MANAGE 并配置本地控制脚本（ATRIUM_MATRIX_CONTROL_SCRIPT），或配置远程控制地址与令牌（ATRIUM_MATRIX_CONTROL_URL 与 ATRIUM_MATRIX_CONTROL_TOKEN），然后重启。"}}</div>
+{{else}}
+{{if .StatusError}}<div class="alert">{{T "读取部署状态失败："}}{{.StatusError}}</div>{{end}}
+{{if .Apply}}<div class="notice"><span class="flash-text">{{T "配置应用完成。"}}{{T "变更："}}{{range .Apply.Changed}}<code>{{.}}</code> {{end}}{{T "重建："}}{{range .Apply.Recreated}}<code>{{.}}</code> {{end}}{{T "配置哈希："}}<code class="mono">{{.Apply.ConfigHash}}</code></span></div>{{end}}
+
+<nav class="segmented" data-scrollspy aria-label="Matrix">
+  {{if .HasStatus}}<a href="#matrix-status">{{T "状态"}}</a>{{end}}
+  {{if .Allow "deployment.settings.write"}}<a href="#matrix-lifecycle">{{T "Matrix 生命周期"}}</a>{{end}}
+  <a href="#deployment-branding">{{T "品牌"}}</a>
+  <a href="#matrix-upstreams">{{T "自定义提供方"}}</a>
+  <a href="#matrix-users">{{T "用户、房间与媒体"}}</a>
+  <a href="#matrix-control">{{T "控制面信息"}}</a>
+</nav>
+
+{{if .HasStatus}}
+<section class="panel scrollspy-target" id="matrix-status">
+  <div class="panel-head"><h2>{{T "部署状态"}}</h2></div>
+  <div class="panel-body">
+    {{with .Status}}
+    <div class="cards">
+      <div class="stat"><div class="stat-label">{{T "已配置"}}</div><div class="stat-value"><span class="badge {{if .Configured}}success{{else}}neutral{{end}}">{{if .Configured}}{{T "是"}}{{else}}{{T "否"}}{{end}}</span></div><div class="stat-note">{{T "Matrix 配置是否已渲染"}}</div></div>
+      <div class="stat"><div class="stat-label">{{T "运行中"}}</div><div class="stat-value"><span class="badge {{if .Running}}success{{else}}danger{{end}}">{{if .Running}}{{T "是"}}{{else}}{{T "否"}}{{end}}</span></div><div class="stat-note">{{T "所有服务是否运行"}}</div></div>
+      <div class="stat"><div class="stat-label">{{T "降级"}}</div><div class="stat-value"><span class="badge {{if .Degraded}}warning{{else}}success{{end}}">{{if .Degraded}}{{T "是"}}{{else}}{{T "否"}}{{end}}</span></div><div class="stat-note">{{T "存在不健康服务或不一致"}}</div></div>
+      <div class="stat"><div class="stat-label">{{T "配置漂移"}}</div><div class="stat-value"><span class="badge {{if .Drift}}warning{{else}}success{{end}}">{{if .Drift}}{{T "是"}}{{else}}{{T "否"}}{{end}}</span></div><div class="stat-note">{{T "当前哈希与应用记录不同"}}</div></div>
+    </div>
+    {{end}}
+  </div>
+</section>
+{{with .Status}}
+<section class="panel">
+  <div class="panel-head"><h2>{{T "版本与哈希"}}</h2></div>
+  <div class="panel-body">
+    <dl class="dl">
+      <dt>{{T "Synapse 版本"}}</dt><dd>{{if .SynapseVersion}}<span class="mono">{{.SynapseVersion}}</span>{{else}}{{T "未知"}}{{end}}{{if .SynapseVersionError}} <span class="muted">{{.SynapseVersionError}}</span>{{end}}</dd>
+      <dt>{{T "MAS 版本"}}</dt><dd>{{if .MASVersion}}<span class="mono">{{.MASVersion}}</span>{{else}}{{T "未知"}}{{end}}</dd>
+      <dt>{{T "配置哈希"}}</dt><dd class="mono">{{if .ConfigHash}}{{.ConfigHash}}{{else}}{{T "无"}}{{end}}</dd>
+      <dt>{{T "目标哈希"}}</dt><dd class="mono">{{if .DesiredHash}}{{.DesiredHash}}{{else}}{{T "无"}}{{end}}</dd>
+      <dt>{{T "同步待处理"}}</dt><dd>{{.SyncPending}}</dd>
+      <dt>{{T "同步死信"}}</dt><dd>{{.SyncDeadLetters}}</dd>
+      <dt>{{T "最近同步"}}</dt><dd>{{timeptr .LastSyncAt}}</dd>
+    </dl>
+  </div>
+</section>
+<section class="panel" id="matrix-services">
+  <div class="panel-head"><h2>{{T "服务状态"}}</h2><span class="muted">{{T "允许按服务重启"}}</span></div>
+  <form method="post" action="/console/matrix/restart" data-confirm="{{T "确认重启选中的服务？"}}">
+    <input type="hidden" name="csrf" value="{{$.CSRF}}">
+    <div class="panel-body flush table-wrap">
+      <table class="table-cards">
+        <thead><tr><th></th><th>{{T "服务"}}</th><th>{{T "状态"}}</th><th>{{T "健康"}}</th><th></th></tr></thead>
+        <tbody>
+        {{range .Services}}<tr>
+          <td>{{if $.Allow "deployment.settings.write"}}<input type="checkbox" name="services" value="{{.Name}}" aria-label="{{.Name}}">{{end}}</td>
+          <td class="mono" data-label="{{T "服务"}}">{{.Name}}</td>
+          <td data-label="{{T "状态"}}"><span class="badge {{statusTone .State}}">{{serviceStateName .State}}</span></td>
+          <td data-label="{{T "健康"}}"><span class="badge {{statusTone .Health}}">{{serviceHealthName .Health}}</span></td>
+          <td><a class="btn small secondary" href="/console/matrix/logs?service={{.Name}}">{{T "查看日志"}}</a></td>
+        </tr>
+        {{else}}<tr><td colspan="5" class="empty">{{T "控制脚本没有报告服务"}}</td></tr>{{end}}
+        </tbody>
+      </table>
+    </div>
+    {{if $.Allow "deployment.settings.write"}}<div class="panel-body"><button class="btn secondary" type="submit">{{T "重启选中服务"}}</button></div>{{end}}
+  </form>
+</section>
+{{end}}
+{{end}}
+
+{{if .Allow "deployment.settings.write"}}
+<section class="panel scrollspy-target" id="matrix-lifecycle">
+  <div class="panel-head"><h2>{{T "Matrix 生命周期"}}</h2></div>
+  <div class="panel-body">
+    <p class="muted-block">{{T "启用会写入缺失的 Matrix 令牌并启动部署；禁用只停止服务，不删除令牌或数据，重新启用会复用现有令牌。"}}</p>
+    <div class="grid two">
+      <form method="post" action="/console/matrix/enable" data-dirty-guard data-confirm="{{T "确认启用 Matrix？缺失的令牌会自动生成。"}}">
+        <input type="hidden" name="csrf" value="{{.CSRF}}">
+        <label class="field required"><span>{{T "输入 ENABLE 确认"}}</span><input name="confirm" required placeholder="ENABLE" autocomplete="off"></label>
+        <div class="form-actions"><button class="btn primary" type="submit">{{T "启用 Matrix"}}</button></div>
+      </form>
+      <form method="post" action="/console/matrix/disable" data-dirty-guard data-confirm="{{T "确认禁用 Matrix？服务会停止，但令牌与数据保留。"}}">
+        <input type="hidden" name="csrf" value="{{.CSRF}}">
+        <label class="field required"><span>{{T "输入 DISABLE 确认"}}</span><input name="confirm" required placeholder="DISABLE" autocomplete="off"></label>
+        <div class="form-actions"><button class="btn danger" type="submit">{{T "禁用 Matrix"}}</button></div>
+      </form>
+    </div>
+  </div>
+</section>
+{{end}}
+
+<section class="panel scrollspy-target" id="deployment-branding">
+  <div class="panel-head"><h2>{{T "部署品牌"}}</h2><span class="muted">{{T "部署级"}}</span></div>
+  <div class="panel-body">
+    {{if .BrandAvailable}}
+      {{if .Allow "deployment.settings.write"}}
+      <form method="post" action="/console/matrix/branding" data-dirty-guard>
+        <input type="hidden" name="csrf" value="{{.CSRF}}">
+        <div class="form-grid two">
+          <label class="field required"><span>{{T "品牌名称"}}</span><input name="brand_name" value="{{.Brand.Name}}" required maxlength="80"></label>
+          <label class="field"><span>{{T "品牌颜色（#rrggbb）"}}</span><input name="brand_color" value="{{.Brand.PrimaryColor}}" placeholder="#2563eb"><small class="field-hint">#rrggbb</small></label>
+          <label class="field"><span>{{T "Logo URI"}}</span><input name="brand_logo_uri" value="{{.Brand.LogoURI}}" placeholder="https://..."></label>
+          <label class="field"><span>{{T "隐私政策 URI"}}</span><input name="brand_policy_uri" value="{{.Brand.PolicyURI}}" placeholder="https://..."></label>
+          <label class="field"><span>{{T "服务条款 URI"}}</span><input name="brand_tos_uri" value="{{.Brand.TOSURI}}" placeholder="https://..."></label>
+        </div>
+        <p class="muted-block">{{T "保存后写入 ATRIUM_BRAND_* 并调用部署控制脚本应用。留空 URI 会清除对应配置项。"}}</p>
+        <div class="form-actions sticky"><button class="btn primary" type="submit">{{T "保存部署品牌并应用"}}</button></div>
+      </form>
+      {{else}}
+      <dl class="dl">
+        <dt>{{T "品牌名称"}}</dt><dd>{{.Brand.Name}}</dd>
+        <dt>{{T "品牌颜色"}}</dt><dd class="mono">{{.Brand.PrimaryColor}}</dd>
+        <dt>Logo URI</dt><dd class="mono">{{.Brand.LogoURI}}</dd>
+        <dt>{{T "隐私政策 URI"}}</dt><dd class="mono">{{.Brand.PolicyURI}}</dd>
+        <dt>{{T "服务条款 URI"}}</dt><dd class="mono">{{.Brand.TOSURI}}</dd>
+      </dl>
+      {{end}}
+    {{else}}
+    <div class="alert">{{T "需要环境文件与可用的 Matrix 控制面才能修改部署品牌。"}}</div>
+    {{end}}
+  </div>
+</section>
+
+<section class="panel scrollspy-target" id="matrix-upstreams">
+  <div class="panel-head"><h2>{{T "直连 MAS 上游"}}</h2><span class="muted">{{Tf "%d 个自定义提供方" .MASUpstreamCount}}</span></div>
+  <div class="panel-body">
+    <div class="alert">{{T "自定义 MAS 提供方追加在账号服务器 provider 之后，并绕过 Atrium 的多因素认证、SCIM 与策略。"}}</div>
+    {{if .MASUpstreamsError}}<div class="alert">{{.MASUpstreamsError}}</div>{{end}}
+    <p class="muted-block">{{T "自定义提供方保存在 ATRIUM_MAS_UPSTREAMS，由部署控制脚本渲染到 MAS 配置。"}}</p>
+    <div class="actions"><a class="btn secondary" href="/console/matrix/upstreams">{{T "管理上游提供方"}}</a></div>
+  </div>
+</section>
+
+<section class="panel" id="matrix-account-upstreams">
+  <div class="panel-head"><h2>{{T "账号服务器上游"}}</h2><span class="muted">{{T "只读"}}</span></div>
+  <div class="panel-body">
+    {{if .UpstreamError}}<div class="alert">{{T "读取环境文件失败："}}{{.UpstreamError}}</div>{{end}}
+    <div class="table-wrap">
+      <table class="table-cards">
+        <thead><tr><th>{{T "名称"}}</th><th>{{T "签发者"}}</th></tr></thead>
+        <tbody>
+        {{range .Upstreams}}<tr><td data-label="{{T "名称"}}">{{.Name}}</td><td class="mono" data-label="{{T "签发者"}}">{{if .Issuer}}{{.Issuer}}{{else}}{{T "内置"}}{{end}}</td></tr>
+        {{else}}<tr><td colspan="2" class="empty">{{T "环境文件中没有上游提供方"}}</td></tr>{{end}}
+        </tbody>
+      </table>
+    </div>
+    <p class="muted-block">{{T "ATRIUM_UPSTREAM_* 与社交登录定义账号服务器自身。直连 MAS 的提供方请在“上游提供方”页面管理，由部署控制脚本渲染。"}}</p>
+  </div>
+</section>
+
+<section class="panel scrollspy-target" id="matrix-users">
+  <div class="panel-head"><h2>{{T "用户、房间与媒体"}}</h2></div>
+  <div class="panel-body">
+    <p class="muted-block">{{T "Synapse 管理 API 用于列出用户、房间与媒体。停用、删除与清理操作会写入审计。"}}</p>
+    <div class="actions">
+      <a class="btn secondary" href="/console/matrix/users">{{T "用户"}}</a>
+      <a class="btn secondary" href="/console/matrix/rooms">{{T "房间"}}</a>
+      <a class="btn secondary" href="/console/matrix/media">{{T "媒体"}}</a>
+      <a class="btn secondary" href="/console/matrix/server">{{T "服务器版本"}}</a>
+    </div>
+  </div>
+</section>
+
+<section class="panel scrollspy-target" id="matrix-control">
+  <div class="panel-head"><h2>{{T "控制面信息"}}</h2></div>
+  <div class="panel-body">
+    <dl class="dl">
+      <dt>{{T "服务器名称"}}</dt><dd class="mono">{{if .ServerName}}{{.ServerName}}{{else}}{{T "未知"}}{{end}}</dd>
+      <dt>{{T "Synapse 管理 API"}}</dt><dd>{{if .AdminEnabled}}{{T "已配置"}}{{else}}{{T "未配置"}}{{end}}</dd>
+      <dt>{{T "环境文件"}}</dt><dd class="mono">{{if .EnvFile}}{{.EnvFile}}{{else}}{{T "无"}}{{end}}</dd>
+    </dl>
+  </div>
+</section>
+{{end}}
+{{end}}
+
+{{define "settings_saml"}}
+<div class="page-head">
+  <div>
+    <p class="page-kicker">{{T "应用接入"}}</p>
+    <h1>{{T "SAML 应用"}}</h1>
+    <p>{{T "SAML 2.0 服务提供方通过 IdP 元数据与单点登录接入，回调地址必须精确登记。"}}</p>
+  </div>
+  <div class="actions">{{if .Allow "saml.sp.manage"}}<a class="btn primary" href="#create-saml">{{T "登记应用"}}</a>{{end}}</div>
+</div>
+
+{{if not .IdPEnabled}}<div class="notice">{{T "SAML 身份提供方未启用：未找到可用的签名证书与私钥。设置 ATRIUM_SAML_CERT_FILE/ATRIUM_SAML_KEY_FILE 或 TLS 证书后重启。"}}</div>{{end}}
+
+<section class="panel" id="idp-metadata">
+  <div class="panel-head"><h2>{{T "身份提供方"}}</h2><span class="muted">{{T "SAML 2.0 元数据"}}</span></div>
+  <div class="panel-body">
+    <dl class="dl">
+      <dt>{{T "元数据地址"}}</dt><dd>{{if .MetadataURL}}<code id="samlMetadataURL">{{.MetadataURL}}</code> <a class="btn small secondary" href="{{.MetadataURL}}" target="_blank" rel="noopener">{{T "打开"}}</a> <button class="btn small secondary" type="button" data-copy="#samlMetadataURL">{{T "复制"}}</button>{{else}}—{{end}}</dd>
+      <dt>{{T "SSO 地址"}}</dt><dd><code>{{.SSOURL}}</code></dd>
+      <dt>{{T "SLO 地址"}}</dt><dd><code>{{.SLOURL}}</code></dd>
+      <dt>{{T "签名证书"}}</dt><dd>{{if .SigningCert}}<pre id="samlSigningCert">{{.SigningCert}}</pre><button class="btn small secondary" type="button" data-copy="#samlSigningCert">{{T "复制证书"}}</button>{{else}}—{{end}}</dd>
+    </dl>
+    <p class="muted-block">{{T "服务提供方应导入元数据，或在对方配置中填写 IdP Entity ID、SSO/SLO 地址与签名证书。元数据已签名，签名算法为 RSA/ECDSA SHA-256。"}}</p>
+  </div>
+</section>
+
+<form class="toolbar" method="get" action="/console/saml">
+  <input type="search" name="q" value="{{.Query}}" placeholder="{{T "搜索"}}" aria-label="{{T "SAML 应用"}}" autocomplete="off">
+  <select name="status" aria-label="{{T "状态"}}">
+    <option value="" {{if eq .Status ""}}selected{{end}}>{{T "全部状态"}}</option>
+    <option value="enabled" {{if eq .Status "enabled"}}selected{{end}}>{{T "启用"}}</option>
+    <option value="disabled" {{if eq .Status "disabled"}}selected{{end}}>{{T "停用"}}</option>
+  </select>
+  <button class="btn secondary" type="submit">{{T "搜索"}}</button>
+  {{if or .Query .Status}}<a class="btn ghost" href="/console/saml">{{T "清除"}}</a>{{end}}
+</form>
+
+<section class="panel">
+  <div class="panel-head"><h2>{{T "已登记应用"}}</h2><span class="muted">{{Tf "%d 个" .Total}}</span></div>
+  <div class="panel-body flush table-wrap">
+    <table class="table-cards table-wide">
+      <thead><tr><th>{{T "Entity ID"}}</th><th>{{T "名称"}}</th><th>{{T "ACS"}}</th><th>{{T "NameID"}}</th><th>{{T "状态"}}</th><th></th></tr></thead>
+      <tbody>
+      {{range .Providers}}<tr data-status="{{if .ServiceProvider.Enabled}}enabled{{else}}disabled{{end}}">
+        <td class="mono" data-label="{{T "Entity ID"}}"><a class="table-link" href="/console/saml/{{.ServiceProvider.ID}}">{{.ServiceProvider.EntityID}}</a></td>
+        <td data-label="{{T "名称"}}">{{if .ServiceProvider.DisplayName}}{{.ServiceProvider.DisplayName}}{{else}}—{{end}}</td>
+        <td class="muted mono" data-label="{{T "ACS"}}">{{.ServiceProvider.ACSURL}}</td>
+        <td data-label="{{T "NameID"}}">{{.ServiceProvider.NameIDFormat}}</td>
+        <td data-label="{{T "状态"}}">{{if .ServiceProvider.Enabled}}<span class="badge success">{{T "启用"}}</span>{{else}}<span class="badge neutral">{{T "停用"}}</span>{{end}}</td>
+        <td><div class="actions">
+          <a class="btn small secondary" href="/console/saml/{{.ServiceProvider.ID}}">{{T "编辑"}}</a>
+          {{if $.Allow "saml.sp.manage"}}<form method="post" action="/console/saml/{{.ServiceProvider.ID}}/delete" data-confirm="{{Tf "确认删除 SAML 应用 %s？" .ServiceProvider.EntityID}}"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="btn danger small" type="submit">{{T "删除"}}</button></form>{{end}}
+        </div></td>
+      </tr>
+      {{else}}<tr><td colspan="6" class="empty">
+        {{if or .Query .Status}}<p>{{T "没有匹配的记录"}}</p><a class="btn small secondary" href="/console/saml">{{T "清除"}}</a>{{else}}{{T "尚未登记 SAML 应用"}}{{end}}
+      </td></tr>{{end}}
+      </tbody>
+    </table>
+  </div>
+  {{template "console_pager" .}}
+</section>
+
+{{if .Allow "saml.sp.manage"}}
+<details class="panel" id="create-saml">
+  <summary>{{T "登记 SAML 应用"}}</summary>
+  <div class="panel-body">
+    <form method="post" action="/console/saml" data-dirty-guard>
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <section class="form-section">
+        <h2>{{T "应用配置"}}</h2>
+        <div class="form-grid two">
+          <label class="field required"><span>{{T "Entity ID"}}</span><input name="entity_id" required autocomplete="off" placeholder="https://sp.example.com/saml/metadata"></label>
+          <label class="field"><span>{{T "名称"}}</span><input name="display_name" autocomplete="off"></label>
+        </div>
+      </section>
+      <section class="form-section">
+        <h2>{{T "接入信息"}}</h2>
+        <div class="form-grid two">
+          <label class="field required"><span>{{T "ACS 地址（HTTP-POST）"}}</span><input name="acs_url" type="url" required autocomplete="off" placeholder="https://sp.example.com/saml/acs"><small class="field-hint">{{T "只向登记的 ACS 发送断言"}}</small></label>
+          <label class="field"><span>{{T "SLO 地址"}}</span><input name="slo_url" type="url" autocomplete="off" placeholder="https://sp.example.com/saml/slo"></label>
+        </div>
+      </section>
+      <section class="form-section">
+        <h2>{{T "身份提供方"}}</h2>
+        <div class="form-grid two">
+          <label class="field"><span>{{T "NameID 格式"}}</span><select name="name_id_format"><option value="persistent">{{T "持久标识（账号 UUID）"}}</option><option value="email">{{T "邮箱"}}</option><option value="username">{{T "用户名"}}</option></select></label>
+          <label class="field"><span>{{T "状态"}}</span><select name="enabled"><option value="true">{{T "启用"}}</option><option value="false">{{T "停用"}}</option></select></label>
+        </div>
+        <label class="field"><span>{{T "SP 签名证书 PEM（配置后强制校验 AuthnRequest 签名）"}}</span><textarea name="sp_certificate_pem" class="mono" placeholder="-----BEGIN CERTIFICATE-----"></textarea></label>
+        <label class="field"><span>{{T "属性映射预设"}}</span>
+          <select name="attribute_mapping_preset">
+            <option value="standard" selected>{{T "标准映射（推荐）"}}</option>
+            <option value="email_only">{{T "仅邮箱"}}</option>
+            <option value="custom">{{T "自定义映射"}}</option>
+          </select>
+          <small class="field-hint">{{T "标准映射会填充邮箱、显示名称、角色与组织单元。"}}</small>
+        </label>
+        <div class="field" data-show-when="attribute_mapping_preset=custom" hidden>
+          <span>{{T "属性映射 JSON"}}</span>
+          <textarea name="attribute_mapping" class="mono" data-validate-json placeholder='{"email":"mail","display_name":"displayName","roles":"roles","org_units":"orgUnits"}'></textarea>
+        </div>
+      </section>
+      <div class="form-actions sticky"><button class="btn primary" type="submit">{{T "登记应用"}}</button></div>
+    </form>
+  </div>
+</details>
+{{end}}
+{{end}}
+
+{{define "settings_archive"}}
+<div class="page-head">
+  <div>
+    <p class="page-kicker">{{T "系统"}}</p>
+    <h1>{{T "归档法律保留"}}</h1>
+    <p>{{T "法律保留会阻止归档消息与附件的保留期清理，请先确认合规流程。"}}</p>
+  </div>
+</div>
+<div class="split">
+  <section class="panel">
+    <div class="panel-head"><h2>{{T "当前状态"}}</h2></div>
+    <div class="panel-body">
+      {{if .Enabled}}
+      <div class="alert" role="status"><span class="flash-text">{{T "法律保留已启用"}}</span></div>
+      {{else}}
+      <div class="notice" role="status"><span class="flash-text">{{T "当前未启用法律保留"}}</span></div>
+      {{end}}
+      <p class="muted-block">{{T "法律保留会阻止归档消息与附件的保留期清理，请先确认合规流程。"}}</p>
+      {{if .UpdatedAt}}
+      <dl class="dl mt">
+        <dt>{{T "原因"}}</dt><dd>{{.Reason}}</dd>
+        <dt>{{T "操作人"}}</dt><dd class="mono">{{.ActorType}}:{{.ActorID}}</dd>
+        <dt>{{T "最近更新"}}</dt><dd>{{timeptr .UpdatedAt}}</dd>
+      </dl>
+      {{end}}
+    </div>
+  </section>
+
+  <section class="form-danger-zone">
+    <h2>{{T "变更保留状态"}}</h2>
+    <form method="post" action="/console/archive/legal-hold" data-dirty-guard>
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <label class="field required"><span>{{T "原因"}}</span><textarea name="reason" rows="3" required maxlength="500" {{if not ($.Allow "archive.legal_hold.manage")}}disabled{{end}}>{{.Reason}}</textarea><p class="field-hint">{{T "原因不能为空且不能超过 500 个字符"}}</p></label>
+      {{if $.Allow "archive.legal_hold.manage"}}
+      <div class="form-actions"><button class="btn {{if .Enabled}}danger{{else}}primary{{end}}" type="submit" name="enabled" value="{{if .Enabled}}false{{else}}true{{end}}">{{if .Enabled}}{{T "解除法律保留"}}{{else}}{{T "启用法律保留"}}{{end}}</button></div>
+      {{else}}<p class="muted">{{T "当前账号没有修改权限。"}}</p>{{end}}
+    </form>
+  </section>
+</div>
+{{end}}

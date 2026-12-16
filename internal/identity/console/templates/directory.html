@@ -12,8 +12,20 @@
     {{if .Units}}
     <div class="panel-body">
       <div data-tree aria-label="{{T "组织单元"}}">
-        {{range .Units}}<a class="tree-leaf" href="#directory-units" data-path="{{.Path}}">{{.Name}}{{if not .ParentID}} <span class="badge neutral">{{T "根节点"}}</span>{{end}}</a>{{end}}
+        {{range .Units}}
+        <div class="tree-leaf" data-path="{{.Path}}">
+          <span>{{.Name}}{{if not .ParentID}} <span class="badge neutral">{{T "根节点"}}</span>{{end}}</span>
+          <span class="badge neutral">{{TN "%d 位成员" .MemberTotal}}</span>
+        </div>
+        {{end}}
       </div>
+      {{range .Units}}{{if .Members}}
+      <details class="mt-sm">
+        <summary class="muted">{{T "查看成员"}} · {{.Name}}</summary>
+        <div class="inline">{{range .Members}}<span class="badge neutral">{{.Username}}</span>{{end}}</div>
+        {{if .More}}<p class="field-hint">{{Tf "另有 %d 位成员未列出。" .More}}</p>{{end}}
+      </details>
+      {{end}}{{end}}
     </div>
     {{else}}
     <p class="empty">{{T "还没有组织单元"}}</p>
@@ -36,9 +48,21 @@
   <section class="panel">
     <div class="panel-head"><h2>{{T "用户组"}}</h2><span class="muted">{{Tf "%d 个" (len .Groups)}}</span></div>
     <div class="panel-body flush table-wrap">
-      <table class="table-cards"><thead><tr><th>{{T "标识"}}</th><th>{{T "名称"}}</th></tr></thead><tbody>
-      {{range .Groups}}<tr><td class="mono" data-label="{{T "标识"}}">{{.Key}}</td><td data-label="{{T "名称"}}">{{.Name}}</td></tr>
-      {{else}}<tr><td colspan="2" class="empty">{{T "还没有用户组"}}</td></tr>{{end}}
+      <table class="table-cards"><thead><tr><th>{{T "标识"}}</th><th>{{T "名称"}}</th><th>{{T "成员"}}</th></tr></thead><tbody>
+      {{range .Groups}}<tr>
+        <td class="mono" data-label="{{T "标识"}}">{{.Key}}</td><td data-label="{{T "名称"}}">{{.Name}}</td>
+        <td data-label="{{T "成员"}}">
+          <span class="muted">{{TN "%d 位成员" .MemberTotal}}</span>
+          {{if .Members}}
+          <details class="mt-sm">
+            <summary class="muted">{{T "查看成员"}}</summary>
+            <div class="inline">{{range .Members}}<span class="badge neutral">{{.Username}}</span>{{end}}</div>
+            {{if .More}}<p class="field-hint">{{Tf "另有 %d 位成员未列出。" .More}}</p>{{end}}
+          </details>
+          {{end}}
+        </td>
+      </tr>
+      {{else}}<tr><td colspan="3" class="empty">{{T "还没有用户组"}}</td></tr>{{end}}
       </tbody></table>
     </div>
     {{if .Allow "directory.group.manage"}}

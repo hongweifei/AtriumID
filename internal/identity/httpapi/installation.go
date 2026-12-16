@@ -169,7 +169,7 @@ func (s *Server) installationRollback(w http.ResponseWriter, r *http.Request) {
 		s.log.Warn("record rollback audit", "error", err)
 	}
 	s.scheduleRestart()
-	consoleRedirect(w, r, "/console/settings", "已回滚到上一版配置，服务将在数秒后重启")
+	consoleRedirect(w, r, "/console/settings?tab=site", "已回滚到上一版配置，服务将在数秒后重启")
 }
 
 // resolveMatrixCredentialUpdates keeps existing tokens when the form field is
@@ -365,7 +365,7 @@ func (s *Server) finishInstallationSave(ctx context.Context, w http.ResponseWrit
 		s.renderConsole(w, http.StatusBadGateway, "console_message", view)
 		return
 	}
-	consoleRedirect(w, r, "/console/settings", s.installationSavedNotice(matrixMode))
+	consoleRedirect(w, r, "/console/settings?tab=site", s.installationSavedNotice(matrixMode))
 }
 
 // reconcileInstallationMatrix applies the Matrix deployment only when the

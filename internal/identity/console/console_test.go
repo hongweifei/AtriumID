@@ -193,6 +193,12 @@ type rolesPage struct {
 	Roles       []rolesRow
 	Builtin     []rolesRow
 	Permissions []store.Permission
+	Query       string
+	Total       int
+	Page        int
+	PageCount   int
+	PrevURL     string
+	NextURL     string
 }
 
 func (p rolesPage) LocaleCode() string { return p.Locale }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
@@ -29,7 +30,15 @@ type consoleRolesData struct {
 	Roles       []consoleRoleView
 	Builtin     []consoleRoleView
 	Permissions []store.Permission
+	Query       string
+	Total       int
+	Page        int
+	PageCount   int
+	PrevURL     string
+	NextURL     string
 }
+
+const consoleRolesPageSize = 20
 
 func consoleRoleViews(roles []store.Role, index map[uuid.UUID][]string, actor policy.PermissionSet) []consoleRoleView {
 	out := make([]consoleRoleView, 0, len(roles))
@@ -44,9 +53,21 @@ func consoleRoleViews(roles []store.Role, index map[uuid.UUID][]string, actor po
 	return out
 }
 
-// consoleRolesView loads the role catalogue scoped to the operator's tenant.
-func (s *Server) consoleRolesView(ctx context.Context, state *consoleContext) (consoleRolesData, error) {
-	roles, err := s.st.ListRoles(ctx, state.Tenant.ID)
+// consoleRolesView loads one page of the role catalogue scoped to the operator's tenant.
+func (s *Server) consoleRolesView(ctx context.Context, state *consoleContext, term string, page int) (consoleRolesData, error) {
+	term = strings.TrimSpace(term)
+	filters := url.Values{}
+	if term != "" {
+		filters.Set("q", term)
+	}
+	roles, pageState, err := loadConsolePage("/console/roles", filters, page, consoleRolesPageSize,
+		func(limit, offset int) ([]store.Role, int, error) {
+			return s.st.ListRolesPage(ctx, state.Tenant.ID, term, limit, offset)
+		})
+	if err != nil {
+		return consoleRolesData{}, err
+	}
+	allRoles, err := s.st.ListRoles(ctx, state.Tenant.ID)
 	if err != nil {
 		return consoleRolesData{}, err
 	}
@@ -68,7 +89,10 @@ func (s *Server) consoleRolesView(ctx context.Context, state *consoleContext) (c
 	for _, role := range roles {
 		if role.TenantDefined() {
 			tenantRoles = append(tenantRoles, role)
-		} else {
+		}
+	}
+	for _, role := range allRoles {
+		if !role.TenantDefined() {
 			builtinRoles = append(builtinRoles, role)
 		}
 	}
@@ -76,6 +100,12 @@ func (s *Server) consoleRolesView(ctx context.Context, state *consoleContext) (c
 		Roles:       consoleRoleViews(tenantRoles, index, state.Permissions),
 		Builtin:     consoleRoleViews(builtinRoles, index, state.Permissions),
 		Permissions: grantable,
+		Query:       term,
+		Total:       pageState.Total,
+		Page:        pageState.Page,
+		PageCount:   pageState.PageCount,
+		PrevURL:     pageState.PrevURL,
+		NextURL:     pageState.NextURL,
 	}, nil
 }
 
@@ -85,7 +115,7 @@ func (s *Server) consoleRoles(w http.ResponseWriter, r *http.Request) {
 	if !s.consoleRequireView(w, r, state, "identity.role.read") {
 		return
 	}
-	data, err := s.consoleRolesView(ctx, state)
+	data, err := s.consoleRolesView(ctx, state, r.URL.Query().Get("q"), parsePageParam(r.URL.Query().Get("page")))
 	if err != nil {
 		platform.InternalError(w, r, s.log, err)
 		return
@@ -99,7 +129,7 @@ func (s *Server) consoleRoles(w http.ResponseWriter, r *http.Request) {
 func (s *Server) renderConsoleRoleError(w http.ResponseWriter, r *http.Request, message string) {
 	ctx := r.Context()
 	state := consoleFrom(ctx)
-	data, err := s.consoleRolesView(ctx, state)
+	data, err := s.consoleRolesView(ctx, state, r.URL.Query().Get("q"), parsePageParam(r.URL.Query().Get("page")))
 	if err != nil {
 		platform.InternalError(w, r, s.log, err)
 		return

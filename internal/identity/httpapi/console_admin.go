@@ -26,10 +26,41 @@ func (s *Server) consoleRequireView(w http.ResponseWriter, r *http.Request, stat
 	return false
 }
 
+// directoryMemberPreviewSize bounds the member list shown inline for one directory
+// subject; the page reports how many further accounts were not listed.
+const directoryMemberPreviewSize = 20
+
+type consoleDirectoryMember struct {
+	Username string
+}
+
+type consoleDirectoryUnit struct {
+	store.OrgUnit
+	Members     []consoleDirectoryMember
+	MemberTotal int
+	More        int
+}
+
+type consoleDirectoryGroup struct {
+	store.Group
+	Members     []consoleDirectoryMember
+	MemberTotal int
+	More        int
+}
+
 type consoleDirectoryData struct {
 	consoleView
-	Units  []store.OrgUnit
-	Groups []store.Group
+	Units  []consoleDirectoryUnit
+	Groups []consoleDirectoryGroup
+}
+
+// directoryMemberRows maps the store's bounded member preview into page rows.
+func directoryMemberRows(members []store.DirectoryMember) []consoleDirectoryMember {
+	rows := make([]consoleDirectoryMember, 0, len(members))
+	for _, member := range members {
+		rows = append(rows, consoleDirectoryMember{Username: member.Username})
+	}
+	return rows
 }
 
 func (s *Server) consoleDirectory(w http.ResponseWriter, r *http.Request) {
@@ -40,15 +71,49 @@ func (s *Server) consoleDirectory(w http.ResponseWriter, r *http.Request) {
 		platform.InternalError(w, r, s.log, err)
 		return
 	}
+	unitIDs := make([]uuid.UUID, 0, len(units))
+	for _, unit := range units {
+		unitIDs = append(unitIDs, unit.ID)
+	}
+	unitMembers, err := s.st.OrgUnitMembers(ctx, state.Tenant.ID, unitIDs, directoryMemberPreviewSize)
+	if err != nil {
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
 	groups, err := s.st.ListGroups(ctx, state.Tenant.ID)
 	if err != nil {
 		platform.InternalError(w, r, s.log, err)
 		return
 	}
+	groupIDs := make([]uuid.UUID, 0, len(groups))
+	for _, group := range groups {
+		groupIDs = append(groupIDs, group.ID)
+	}
+	groupMembers, err := s.st.GroupMembers(ctx, state.Tenant.ID, groupIDs, directoryMemberPreviewSize)
+	if err != nil {
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	unitRows := make([]consoleDirectoryUnit, 0, len(units))
+	for _, unit := range units {
+		set := unitMembers[unit.ID]
+		unitRows = append(unitRows, consoleDirectoryUnit{
+			OrgUnit: unit, Members: directoryMemberRows(set.Members),
+			MemberTotal: set.Total, More: set.Total - len(set.Members),
+		})
+	}
+	groupRows := make([]consoleDirectoryGroup, 0, len(groups))
+	for _, group := range groups {
+		set := groupMembers[group.ID]
+		groupRows = append(groupRows, consoleDirectoryGroup{
+			Group: group, Members: directoryMemberRows(set.Members),
+			MemberTotal: set.Total, More: set.Total - len(set.Members),
+		})
+	}
 	view := s.newConsoleView(ctx, "目录", "directory")
 	view.Notice = i18n.FromContext(r.Context()).T(r.URL.Query().Get("notice"))
 	s.renderConsole(w, http.StatusOK, "console_directory", consoleDirectoryData{
-		consoleView: view, Units: units, Groups: groups,
+		consoleView: view, Units: unitRows, Groups: groupRows,
 	})
 }
 
@@ -517,16 +582,17 @@ func (s *Server) consoleDeleteClient(w http.ResponseWriter, r *http.Request) {
 
 type consoleSpacesData struct {
 	consoleView
-	Spaces    []store.Space
-	Query     string
-	Status    string
-	Page      int
-	PageSize  int
-	Total     int
-	PageCount int
-	PrevURL   string
-	NextURL   string
-	Units     []store.OrgUnit
+	Spaces        []store.Space
+	Query         string
+	Status        string
+	Page          int
+	PageSize      int
+	Total         int
+	PageCount     int
+	PrevURL       string
+	NextURL       string
+	Units         []store.OrgUnit
+	MatrixEnabled bool
 }
 
 func (s *Server) spacesPageData(ctx context.Context, state *consoleContext, query, status string, page int) (consoleSpacesData, error) {
@@ -553,6 +619,7 @@ func (s *Server) spacesPageData(ctx context.Context, state *consoleContext, quer
 		consoleView: view, Spaces: spaces, Query: query, Status: status,
 		Page: pager.Page, PageSize: pager.PageSize, Total: pager.Total, PageCount: pager.PageCount,
 		PrevURL: pager.PrevURL, NextURL: pager.NextURL, Units: units,
+		MatrixEnabled: s.matrix != nil,
 	}, nil
 }
 
@@ -583,7 +650,7 @@ func (s *Server) consoleCreateSpace(w http.ResponseWriter, r *http.Request) {
 	key := strings.TrimSpace(r.PostFormValue("key"))
 	name := strings.TrimSpace(r.PostFormValue("name"))
 	if key == "" || name == "" {
-		s.consoleFormRejected(w, r, "空间标识与名称均为必填")
+		s.consoleFormRejected(w, r, "协作空间标识与名称均为必填")
 		return
 	}
 	level, err := s.st.E2EEPolicy(ctx, state.Tenant.ID, nil)
@@ -593,7 +660,7 @@ func (s *Server) consoleCreateSpace(w http.ResponseWriter, r *http.Request) {
 	}
 	encryption, err := policy.EncryptionContent(level, r.PostFormValue("encrypt") == "true")
 	if err != nil {
-		s.consoleFormRejected(w, r, "当前租户策略禁止创建加密空间")
+		s.consoleFormRejected(w, r, "当前租户策略禁止创建加密协作空间")
 		return
 	}
 	now := s.now().UTC()
@@ -635,13 +702,13 @@ func (s *Server) consoleCreateSpace(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		if store.IsUniqueViolation(err) {
-			s.consoleFormRejected(w, r, "空间标识已存在")
+			s.consoleFormRejected(w, r, "协作空间标识已存在")
 			return
 		}
 		platform.InternalError(w, r, s.log, err)
 		return
 	}
-	consoleRedirect(w, r, consoleCreatedSpaceURL(key), "空间已创建，等待同步服务开通房间")
+	consoleRedirect(w, r, consoleCreatedSpaceURL(key), "协作空间已创建，等待同步服务开通房间")
 }
 
 type consoleAuditData struct {

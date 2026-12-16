@@ -45,6 +45,9 @@ type platformListPage struct {
 	ResetHref     string
 	ExportHref    string
 	BulkAction    string
+	Total         int
+	Page          int
+	PageCount     int
 }
 
 func (p platformListPage) LocaleCode() string           { return p.Locale }
@@ -111,6 +114,9 @@ func TestRenderPlatformIdentityList(t *testing.T) {
 		NextHref:   "/console/platform/identities?cursor=next",
 		ExportHref: "/console/platform/identities/export.csv?q=alice",
 		BulkAction: "/console/platform/identities?q=alice&status=suspended",
+		Total:      1,
+		Page:       1,
+		PageCount:  1,
 		Identities: []store.PlatformIdentity{{
 			ID: identityID, PrimaryEmail: "alice@example.test", DisplayName: "Alice",
 			Status: "suspended", CreatedAt: now, UpdatedAt: now,

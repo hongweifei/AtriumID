@@ -44,6 +44,9 @@ type consolePlatformIdentitiesData struct {
 	ExportHref    string
 	BulkAction    string
 	StatusOptions []string
+	Total         int
+	Page          int
+	PageCount     int
 }
 
 type consolePlatformMergePreviewData struct {
@@ -200,6 +203,24 @@ func (s *Server) consolePlatformIdentities(w http.ResponseWriter, r *http.Reques
 	if cursor := platformIdentityNextCursor(identities, consolePlatformIdentityPageSize); cursor != nil {
 		nextHref = consolePlatformIdentityHref(query, status, *cursor, "")
 	}
+	total, err := s.st.CountPlatformIdentities(ctx, query, status)
+	if err != nil {
+		platform.InternalError(w, r, s.log, err)
+		return
+	}
+	pageCount := 0
+	if total > 0 {
+		pageCount = (total + consolePlatformIdentityPageSize - 1) / consolePlatformIdentityPageSize
+	}
+	page := 1
+	if len(identities) > 0 {
+		beforeCount, err := s.st.CountPlatformIdentitiesBefore(ctx, query, status, identities[0].ID)
+		if err != nil {
+			platform.InternalError(w, r, s.log, err)
+			return
+		}
+		page = beforeCount/consolePlatformIdentityPageSize + 1
+	}
 	view := s.newConsoleView(ctx, "平台身份", "platform")
 	view.Notice = i18n.FromContext(ctx).T(r.URL.Query().Get("notice"))
 	s.renderConsole(w, http.StatusOK, "console_platform_identities", consolePlatformIdentitiesData{
@@ -214,6 +235,9 @@ func (s *Server) consolePlatformIdentities(w http.ResponseWriter, r *http.Reques
 		ExportHref:    consolePlatformIdentityExportHref(query, status),
 		BulkAction:    consolePlatformIdentityHref(query, status, "", ""),
 		StatusOptions: []string{"", "active", "suspended", "merged"},
+		Total:         total,
+		Page:          page,
+		PageCount:     pageCount,
 	})
 }
 

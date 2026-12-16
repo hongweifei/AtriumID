@@ -32,8 +32,13 @@
 </details>
 {{end}}
 
+<form class="toolbar" method="get" action="/console/roles">
+  <input type="search" name="q" value="{{.Query}}" placeholder="{{T "按角色标识或名称搜索"}}" aria-label="{{T "搜索角色"}}" autocomplete="off">
+  <button class="btn secondary" type="submit">{{T "搜索"}}</button>
+  {{if .Query}}<a class="btn ghost" href="/console/roles">{{T "清除"}}</a>{{end}}
+</form>
 <section class="panel">
-  <div class="panel-head"><h2>{{T "租户角色"}}</h2><span class="muted">{{TN "%d 个角色" (len .Roles)}}</span></div>
+  <div class="panel-head"><h2>{{T "租户角色"}}</h2><span class="muted">{{TN "%d 个角色" .Total}}</span></div>
   <div class="panel-body">
     <div class="grid two">
       {{range .Roles}}{{$role := .}}
@@ -82,9 +87,10 @@
           {{end}}
         </div>
       </article>
-      {{else}}<p class="muted">{{T "还没有自定义角色"}}</p>{{end}}
+      {{else}}<p class="muted">{{if .Query}}{{T "没有匹配的角色"}}{{else}}{{T "还没有自定义角色"}}{{end}}</p>{{end}}
     </div>
   </div>
+  {{if gt .PageCount 0}}{{template "console_pager" .}}{{end}}
 </section>
 
 <section class="panel">

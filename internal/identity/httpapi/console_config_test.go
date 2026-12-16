@@ -92,18 +92,18 @@ func TestConsoleConfigSaveRequiresCSRF(t *testing.T) {
 	}
 }
 
-func TestConsoleConfigNavRequiresReadPermission(t *testing.T) {
+func TestConsoleSettingsNavRequiresReadPermission(t *testing.T) {
 	server, ctx := newConfigConsoleTestServer(t, "zh-CN", nil)
 	without := server.newConsoleView(configConsoleContext(ctx, "identity.user.read"), "总览", "dashboard")
 	for _, entry := range without.Nav {
-		if entry.Key == "config" {
-			t.Fatal("nav exposes runtime settings without permission")
+		if entry.Key == "settings" {
+			t.Fatal("nav exposes the settings center without permission")
 		}
 	}
 	with := server.newConsoleView(configConsoleContext(ctx, "deployment.settings.read"), "总览", "dashboard")
 	for _, entry := range with.Nav {
-		if entry.Key == "config" {
-			if entry.Href != "/console/config" || entry.Label != "应用配置" {
+		if entry.Key == "settings" {
+			if entry.Href != "/console/settings" || entry.Label != "设置" {
 				t.Fatalf("nav = %#v", entry)
 			}
 			return

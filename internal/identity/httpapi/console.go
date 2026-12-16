@@ -16,6 +16,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/atrium-platform/atrium/internal/identity/auth"
+	consoleui "github.com/atrium-platform/atrium/internal/identity/console"
 	"github.com/atrium-platform/atrium/internal/identity/detect"
 	"github.com/atrium-platform/atrium/internal/identity/policy"
 	"github.com/atrium-platform/atrium/internal/identity/store"
@@ -74,6 +75,7 @@ type consoleView struct {
 	Error     string
 	Nav       []navEntry
 	NavGroups []navGroup
+	Tabs      []consoleui.SettingsTab
 	User      *store.User
 	Tenant    *store.Tenant
 	Perms     policy.PermissionSet
@@ -86,6 +88,8 @@ type consoleView struct {
 func (v consoleView) Allow(permission string) bool { return v.Perms.Has(permission) }
 
 func (v consoleView) LocaleCode() string { return v.Locale }
+
+func (v consoleView) SettingsTabsView() []consoleui.SettingsTab { return v.Tabs }
 
 // consoleNavGroupSpecs is the operator-facing order of the sidebar. Empty groups
 // are removed after permission filtering so a section never renders a bare label.
@@ -108,14 +112,8 @@ func (s *Server) consoleNav() []navEntry {
 		{Key: "directory", Href: "/console/directory", Label: "目录", Group: "identity"},
 		{Key: "platform", Href: "/console/platform/identities", Label: "平台身份", Group: "identity"},
 		{Key: "clients", Href: "/console/clients", Label: "OIDC 客户端", Group: "apps"},
-		{Key: "saml", Href: "/console/saml", Label: "SAML 应用", Group: "apps"},
-		{Key: "spaces", Href: "/console/spaces", Label: "空间", Group: "collab"},
-		{Key: "matrix", Href: "/console/matrix", Label: "Matrix", Group: "collab"},
-		{Key: "policies", Href: "/console/policies", Label: "策略", Group: "system"},
-		{Key: "branding", Href: "/console/branding", Label: "品牌", Group: "system"},
-		{Key: "installation", Href: "/console/settings", Label: "安装配置", Group: "system"},
-		{Key: "config", Href: "/console/config", Label: "应用配置", Group: "system"},
-		{Key: "archive", Href: "/console/archive", Label: "归档", Group: "system"},
+		{Key: "spaces", Href: "/console/spaces", Label: "协作空间", Group: "collab"},
+		{Key: "settings", Href: "/console/settings", Label: "设置", Group: "system"},
 	}
 }
 
@@ -129,21 +127,21 @@ func (s *Server) newConsoleView(ctx context.Context, title, active string) conso
 		view.Perms = state.Permissions
 		view.CSRF = s.consoleCSRF(state.Session.ID)
 	}
+	if consoleSettingsSectionActive(active) {
+		view.Active = "settings"
+	}
+	if tabs, ok := ctx.Value(consoleSettingsTabsKey{}).([]consoleui.SettingsTab); ok && len(tabs) > 0 {
+		view.Tabs = tabs
+		view.Active = "settings"
+	}
 	required := map[string]string{
-		"users":        "identity.user.read",
-		"roles":        "identity.role.read",
-		"directory":    "identity.user.read",
-		"policies":     "policy.e2ee.read",
-		"archive":      "archive.legal_hold.manage",
-		"clients":      "oidc.client.manage",
-		"saml":         "saml.sp.read",
-		"branding":     "deployment.settings.read",
-		"matrix":       "deployment.settings.read",
-		"installation": "deployment.settings.read",
-		"config":       "deployment.settings.read",
-		"spaces":       "collab.space.manage",
-		"audit":        "audit.read",
-		"platform":     "platform.identity.read",
+		"users":     "identity.user.read",
+		"roles":     "identity.role.read",
+		"directory": "identity.user.read",
+		"clients":   "oidc.client.manage",
+		"spaces":    "collab.space.manage",
+		"audit":     "audit.read",
+		"platform":  "platform.identity.read",
 	}
 	groups := make([]navGroup, 0, len(consoleNavGroupSpecs()))
 	groupIndex := make(map[string]int, len(groups))
@@ -153,8 +151,11 @@ func (s *Server) newConsoleView(ctx context.Context, title, active string) conso
 	}
 	for _, entry := range s.consoleNav() {
 		entry.Label = localizer.T(entry.Label)
-		permission, restricted := required[entry.Key]
-		if restricted && !view.Perms.Has(permission) {
+		if entry.Key == "settings" {
+			if len(consoleReadableSettings(view.Perms)) == 0 {
+				continue
+			}
+		} else if permission, restricted := required[entry.Key]; restricted && !view.Perms.Has(permission) {
 			continue
 		}
 		view.Nav = append(view.Nav, entry)

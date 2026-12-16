@@ -124,6 +124,21 @@
         </div>
       </div>
     </section>
+
+    <section class="panel">
+      <div class="panel-head"><h2>{{T "最近操作"}}</h2><span class="muted">{{T "针对此应用"}}</span></div>
+      <div class="panel-body flush table-wrap">
+        <table class="table-cards"><thead><tr><th>{{T "时间"}}</th><th>{{T "操作者"}}</th><th>{{T "操作"}}</th><th>{{T "结果"}}</th></tr></thead><tbody>
+        {{range .Audit}}<tr>
+          <td class="muted" data-label="{{T "时间"}}">{{timefmt .OccurredAt}}</td>
+          <td data-label="{{T "操作者"}}">{{.Actor}}</td>
+          <td data-label="{{T "操作"}}">{{actionName .Action}}</td>
+          <td data-label="{{T "结果"}}"><span class="badge {{statusTone .Outcome}}">{{statusName .Outcome}}</span></td>
+        </tr>
+        {{else}}<tr><td colspan="4" class="empty">{{T "没有相关操作"}}</td></tr>{{end}}
+        </tbody></table>
+      </div>
+    </section>
   </div>
 
   <div>

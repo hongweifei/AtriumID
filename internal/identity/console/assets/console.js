@@ -717,11 +717,17 @@
   const paletteTrigger = document.getElementById("commandTrigger");
   const paletteClose = document.getElementById("commandClose");
   let paletteReturnFocus = null;
-  let paletteItems = [];
+  let paletteBuilt = false;
+  let paletteEntityItems = [];
   let paletteActive = -1;
+  let paletteSearchTimer = null;
+  let paletteSearchToken = 0;
+  let paletteSearching = false;
+
+  if (paletteEmpty) paletteEmpty.textContent = translate("没有匹配的结果");
 
   function buildPalette() {
-    if (!paletteList || paletteItems.length > 0) return;
+    if (!paletteList || paletteBuilt) return;
     document.querySelectorAll("#sidebar .nav-link").forEach(function (link) {
       const item = document.createElement("a");
       item.className = "command-item";
@@ -739,16 +745,21 @@
       item.dataset.label = text.toLowerCase();
       paletteList.appendChild(item);
     });
-    paletteItems = Array.prototype.slice.call(paletteList.querySelectorAll(".command-item"));
+    paletteBuilt = true;
+  }
+
+  function paletteItemNodes() {
+    if (!paletteList) return [];
+    return Array.prototype.slice.call(paletteList.querySelectorAll(".command-item"));
   }
 
   function visiblePaletteItems() {
-    return paletteItems.filter(function (item) { return !item.hidden; });
+    return paletteItemNodes().filter(function (item) { return !item.hidden; });
   }
 
   function setPaletteActive(index) {
     const visible = visiblePaletteItems();
-    paletteItems.forEach(function (item) {
+    paletteItemNodes().forEach(function (item) {
       item.classList.remove("active");
       item.setAttribute("aria-selected", "false");
     });
@@ -766,12 +777,119 @@
   function filterPalette() {
     if (!paletteInput) return;
     const query = paletteInput.value.trim().toLowerCase();
-    paletteItems.forEach(function (item) {
+    paletteItemNodes().forEach(function (item) {
+      if (item.dataset.entity === "1") {
+        item.hidden = false;
+        return;
+      }
       item.hidden = query !== "" && item.dataset.label.indexOf(query) === -1;
     });
     const visible = visiblePaletteItems();
-    if (paletteEmpty) paletteEmpty.hidden = visible.length !== 0;
+    if (paletteEmpty) {
+      paletteEmpty.hidden = visible.length !== 0 || (paletteSearching && query !== "");
+    }
     setPaletteActive(0);
+  }
+
+  const paletteKindLabels = {
+    user: "用户",
+    client: "OIDC 客户端",
+    role: "角色",
+    space: "协作空间",
+    org_unit: "组织单元",
+    group: "用户组"
+  };
+
+  function resetPaletteEntities() {
+    paletteEntityItems.forEach(function (item) {
+      if (item.parentNode) item.parentNode.removeChild(item);
+    });
+    paletteEntityItems = [];
+  }
+
+  function stopPaletteSearch() {
+    paletteSearchToken += 1;
+    paletteSearching = false;
+    if (paletteSearchTimer) {
+      clearTimeout(paletteSearchTimer);
+      paletteSearchTimer = null;
+    }
+    if (paletteList) paletteList.removeAttribute("aria-busy");
+  }
+
+  function renderPaletteEntities(results) {
+    resetPaletteEntities();
+    if (!paletteList || results.length === 0) return;
+    const fragment = document.createDocumentFragment();
+    results.forEach(function (result) {
+      if (!result || !result.href) return;
+      const item = document.createElement("a");
+      item.className = "command-item";
+      item.href = result.href;
+      item.setAttribute("role", "option");
+      item.setAttribute("aria-selected", "false");
+      item.tabIndex = -1;
+      item.dataset.entity = "1";
+      const kind = document.createElement("span");
+      kind.className = "badge neutral";
+      kind.textContent = translate(paletteKindLabels[result.kind] || result.kind);
+      const label = document.createElement("span");
+      label.textContent = result.label;
+      item.appendChild(kind);
+      item.appendChild(label);
+      if (result.meta) {
+        const meta = document.createElement("span");
+        meta.className = "muted-block";
+        meta.textContent = result.meta;
+        item.appendChild(meta);
+      }
+      fragment.appendChild(item);
+      paletteEntityItems.push(item);
+    });
+    const firstNav = paletteList.querySelector(".command-item:not([data-entity])");
+    paletteList.insertBefore(fragment, firstNav || null);
+  }
+
+  function applyPaletteSearch(query) {
+    const token = paletteSearchToken;
+    fetch("/console/search?q=" + encodeURIComponent(query), {
+      headers: { Accept: "application/json" },
+      credentials: "same-origin"
+    }).then(function (response) {
+      if (!response.ok) throw new Error("search failed");
+      return response.json();
+    }).then(function (payload) {
+      if (token !== paletteSearchToken) return;
+      if (!paletteInput || paletteInput.value.trim() !== query) return;
+      paletteSearching = false;
+      if (paletteList) paletteList.removeAttribute("aria-busy");
+      const results = payload && Array.isArray(payload.results) ? payload.results : [];
+      renderPaletteEntities(results);
+      filterPalette();
+    }).catch(function () {
+      if (token !== paletteSearchToken) return;
+      paletteSearching = false;
+      if (paletteList) paletteList.removeAttribute("aria-busy");
+      filterPalette();
+    });
+  }
+
+  function paletteSearchInput() {
+    if (!paletteInput) return;
+    const query = paletteInput.value.trim();
+    stopPaletteSearch();
+    resetPaletteEntities();
+    if (query.length < 2) {
+      filterPalette();
+      return;
+    }
+    paletteSearching = true;
+    if (paletteList) paletteList.setAttribute("aria-busy", "true");
+    paletteSearchTimer = setTimeout(function () {
+      paletteSearchTimer = null;
+      applyPaletteSearch(query);
+    }, 150);
+    filterPalette();
   }
 
   function openPalette(trigger) {
@@ -780,6 +898,8 @@
     buildPalette();
     paletteReturnFocus = trigger || document.activeElement;
     paletteInput.value = "";
+    stopPaletteSearch();
+    resetPaletteEntities();
     filterPalette();
     if (typeof palette.showModal === "function") palette.showModal();
     else palette.setAttribute("open", "");
@@ -798,7 +918,7 @@
     paletteClose.addEventListener("click", closePalette);
   }
   if (paletteInput) {
-    paletteInput.addEventListener("input", filterPalette);
+    paletteInput.addEventListener("input", paletteSearchInput);
     paletteInput.addEventListener("keydown", function (event) {
       if (event.key === "ArrowDown") {
         event.preventDefault();
@@ -820,6 +940,8 @@
   }
   if (palette) {
     palette.addEventListener("close", function () {
+      stopPaletteSearch();
+      resetPaletteEntities();
       if (paletteReturnFocus && paletteReturnFocus.focus) paletteReturnFocus.focus();
     });
     palette.addEventListener("keydown", function (event) {

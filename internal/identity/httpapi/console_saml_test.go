@@ -74,23 +74,23 @@ func TestConsoleSAMLNavRequiresReadPermission(t *testing.T) {
 	ctx := context.WithValue(context.Background(), consoleContextKey{}, state)
 	view := server.newConsoleView(ctx, "总览", "dashboard")
 	for _, entry := range view.Nav {
-		if entry.Key == "saml" {
-			t.Fatal("operator without saml.sp.read sees SAML navigation")
+		if entry.Key == "settings" {
+			t.Fatal("operator without saml.sp.read sees the settings navigation")
 		}
 	}
 	state.Permissions = policy.NewPermissionSet("saml.sp.read")
 	view = server.newConsoleView(ctx, "总览", "dashboard")
 	found := false
 	for _, entry := range view.Nav {
-		if entry.Key == "saml" {
-			if entry.Href != "/console/saml" || entry.Label == "" {
-				t.Fatalf("SAML nav entry = %+v", entry)
+		if entry.Key == "settings" {
+			if entry.Href != "/console/settings" || entry.Label == "" {
+				t.Fatalf("settings nav entry = %+v", entry)
 			}
 			found = true
 		}
 	}
 	if !found {
-		t.Fatal("saml.sp.read does not reveal the SAML navigation entry")
+		t.Fatal("saml.sp.read does not reveal the settings navigation entry")
 	}
 }
 

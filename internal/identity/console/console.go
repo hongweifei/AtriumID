@@ -41,12 +41,13 @@ func New(bundle *i18n.Bundle) (*Renderer, error) {
 			"asset": func(name string) string {
 				return "/console/assets/" + name + "?v=" + version
 			},
-			"T":       localizer.T,
-			"Tf":      localizer.Tf,
-			"TN":      localizer.TN,
-			"locales": func() []i18n.Locale { return bundle.Locales() },
-			"locale":  localizer.Locale,
-			"timefmt": localizer.FormatTime,
+			"T":            localizer.T,
+			"settingsTabs": settingsTabs,
+			"Tf":           localizer.Tf,
+			"TN":           localizer.TN,
+			"locales":      func() []i18n.Locale { return bundle.Locales() },
+			"locale":       localizer.Locale,
+			"timefmt":      localizer.FormatTime,
 			"timeptr": func(value *time.Time) string {
 				if value == nil {
 					return "—"
@@ -97,6 +98,26 @@ func New(bundle *i18n.Bundle) (*Renderer, error) {
 
 type localeProvider interface {
 	LocaleCode() string
+}
+
+// SettingsTab is one section link of the administrative settings center.
+type SettingsTab struct {
+	Slug   string
+	Label  string
+	Active bool
+}
+
+// settingsTabProvider is implemented by page data that carries the settings center
+// tab bar. Pages without tabs keep rendering without one.
+type settingsTabProvider interface {
+	SettingsTabsView() []SettingsTab
+}
+
+func settingsTabs(data any) []SettingsTab {
+	if provider, ok := data.(settingsTabProvider); ok {
+		return provider.SettingsTabsView()
+	}
+	return nil
 }
 
 func (r *Renderer) templateFor(data any) *template.Template {
@@ -363,6 +384,7 @@ func navIcon(key string) template.HTML {
 		"audit":        `<path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5M9 12h6M9 16h6"/>`,
 		"platform":     `<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/>`,
 		"matrix":       `<path d="M4 4h4v16H4zM16 4h4v16h-4zM8 12h8"/><path d="M8 7h8M8 17h8"/>`,
+		"settings":     `<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H10a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V10a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>`,
 	}
 	path, ok := icons[key]
 	if !ok {

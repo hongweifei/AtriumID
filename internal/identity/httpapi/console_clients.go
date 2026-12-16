@@ -11,6 +11,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
+	"github.com/atrium-platform/atrium/internal/identity/aggregate"
 	"github.com/atrium-platform/atrium/internal/identity/store"
 	"github.com/atrium-platform/atrium/internal/platform"
 	"github.com/atrium-platform/atrium/internal/platform/i18n"
@@ -27,6 +28,9 @@ func (s *Server) discoveryURL() string {
 // clientUserPickerSize bounds the account picker; the search box above it narrows the
 // tenant instead of relying on an arbitrary first-page slice.
 const clientUserPickerSize = 20
+
+// clientAuditLimit is the size of the recent-activity window on the client page.
+const clientAuditLimit = 10
 
 type consoleClientBindingRow struct {
 	UserID    uuid.UUID
@@ -46,6 +50,7 @@ type consoleClientData struct {
 	UserTotal    int
 	DiscoveryURL string
 	NewSecret    string
+	Audit        []auditRow
 }
 
 func (s *Server) tenantClient(ctx context.Context, state *consoleContext, clientID string) (*store.Client, error) {
@@ -60,15 +65,7 @@ func (s *Server) tenantClient(ctx context.Context, state *consoleContext, client
 }
 
 func (s *Server) clientPageData(ctx context.Context, state *consoleContext, clientID, userQuery string) (consoleClientData, error) {
-	client, err := s.tenantClient(ctx, state, clientID)
-	if err != nil {
-		return consoleClientData{}, err
-	}
-	roles, err := s.st.ListClientRoles(ctx, clientID)
-	if err != nil {
-		return consoleClientData{}, err
-	}
-	bindings, err := s.st.ListClientRoleBindings(ctx, clientID)
+	loaded, err := aggregate.LoadClient(ctx, s.st, state.Tenant.ID, clientID, clientAuditLimit)
 	if err != nil {
 		return consoleClientData{}, err
 	}
@@ -78,32 +75,27 @@ func (s *Server) clientPageData(ctx context.Context, state *consoleContext, clie
 	if err != nil {
 		return consoleClientData{}, err
 	}
-	roleKeys := make(map[uuid.UUID]string, len(roles))
-	for _, role := range roles {
+	roleKeys := make(map[uuid.UUID]string, len(loaded.Roles))
+	for _, role := range loaded.Roles {
 		roleKeys[role.ID] = role.Key
 	}
-	userNames := make(map[uuid.UUID]string, len(users))
-	for _, user := range users {
-		userNames[user.ID] = user.Username
-	}
-	rows := make([]consoleClientBindingRow, 0, len(bindings))
-	for _, binding := range bindings {
-		name, ok := userNames[binding.UserID]
-		if !ok {
-			if user, err := s.st.UserByID(ctx, binding.UserID); err == nil && user.TenantID == state.Tenant.ID {
-				name = user.Username
-			}
-		}
+	rows := make([]consoleClientBindingRow, 0, len(loaded.Bindings))
+	for _, binding := range loaded.Bindings {
 		rows = append(rows, consoleClientBindingRow{
-			UserID: binding.UserID, RoleID: binding.ClientRoleID,
-			Username: name, RoleKey: roleKeys[binding.ClientRoleID], CreatedAt: binding.CreatedAt,
+			UserID: binding.Binding.UserID, RoleID: binding.Binding.ClientRoleID,
+			Username: binding.Username, RoleKey: roleKeys[binding.Binding.ClientRoleID],
+			CreatedAt: binding.Binding.CreatedAt,
 		})
+	}
+	audit, err := s.auditRows(ctx, state.Tenant.ID, loaded.Audit)
+	if err != nil {
+		return consoleClientData{}, err
 	}
 	view := s.newConsoleView(ctx, "客户端", "clients")
 	return consoleClientData{
-		consoleView: view, Client: client, Roles: roles, Bindings: rows, Users: users,
+		consoleView: view, Client: loaded.Client, Roles: loaded.Roles, Bindings: rows, Users: users,
 		UserQuery: strings.TrimSpace(userQuery), UserTotal: userTotal,
-		DiscoveryURL: s.discoveryURL(),
+		DiscoveryURL: s.discoveryURL(), Audit: audit,
 	}, nil
 }
 
