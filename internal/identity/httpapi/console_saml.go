@@ -131,12 +131,12 @@ func (s *Server) consoleSAMLProvider(w http.ResponseWriter, r *http.Request) {
 	}
 	spID, err := uuid.Parse(chi.URLParam(r, "spID"))
 	if err != nil {
-		s.consoleForbidden(w, r, "SAML 应用标识无效")
+		s.consoleFormRejected(w, r, "SAML 应用标识无效")
 		return
 	}
 	provider, err := s.st.SAMLServiceProviderByID(ctx, state.Tenant.ID, spID)
 	if err != nil {
-		s.consoleForbidden(w, r, "SAML 应用不存在")
+		s.consoleFormRejected(w, r, "SAML 应用不存在")
 		return
 	}
 	data, err := s.samlPageData(ctx, state)
@@ -309,12 +309,12 @@ func (s *Server) consoleUpdateSAMLProvider(w http.ResponseWriter, r *http.Reques
 	}
 	spID, err := uuid.Parse(chi.URLParam(r, "spID"))
 	if err != nil {
-		s.consoleForbidden(w, r, "SAML 应用标识无效")
+		s.consoleFormRejected(w, r, "SAML 应用标识无效")
 		return
 	}
 	existing, err := s.st.SAMLServiceProviderByID(ctx, state.Tenant.ID, spID)
 	if err != nil {
-		s.consoleForbidden(w, r, "SAML 应用不存在")
+		s.consoleFormRejected(w, r, "SAML 应用不存在")
 		return
 	}
 	provider, err := s.samlProviderFromForm(r, state.Tenant.ID, existing)
@@ -355,7 +355,7 @@ func (s *Server) consoleDeleteSAMLProvider(w http.ResponseWriter, r *http.Reques
 	}
 	spID, err := uuid.Parse(chi.URLParam(r, "spID"))
 	if err != nil {
-		s.consoleForbidden(w, r, "SAML 应用标识无效")
+		s.consoleFormRejected(w, r, "SAML 应用标识无效")
 		return
 	}
 	err = s.st.InTx(ctx, func(tx *store.Store) error {
@@ -370,7 +370,7 @@ func (s *Server) consoleDeleteSAMLProvider(w http.ResponseWriter, r *http.Reques
 	})
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			s.consoleForbidden(w, r, "SAML 应用不存在")
+			s.consoleFormRejected(w, r, "SAML 应用不存在")
 			return
 		}
 		platform.InternalError(w, r, s.log, err)

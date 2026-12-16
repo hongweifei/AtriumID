@@ -91,7 +91,7 @@ func (s *Server) consoleBrandingSave(w http.ResponseWriter, r *http.Request) {
 	if file, header, err := r.FormFile("logo"); err == nil {
 		defer file.Close()
 		if header.Size > maxLogoUploadBytes {
-			s.consoleForbidden(w, r, "Logo 上传文件不能超过 10 MiB")
+			s.consoleFormRejected(w, r, "Logo 上传文件不能超过 10 MiB")
 			return
 		}
 		raw, err := io.ReadAll(io.LimitReader(file, maxLogoUploadBytes+1))
@@ -102,14 +102,14 @@ func (s *Server) consoleBrandingSave(w http.ResponseWriter, r *http.Request) {
 		normalized, contentType, err := normalizeLogo(raw)
 		if err != nil {
 			if err == errLogoTooManyPixels {
-				s.consoleForbidden(w, r, "Logo 像素尺寸超过限制（最多 1600 万像素）")
+				s.consoleFormRejected(w, r, "Logo 像素尺寸超过限制（最多 1600 万像素）")
 				return
 			}
 			if err == errLogoTooLarge {
-				s.consoleForbidden(w, r, "Logo 压缩后仍超过 256 KiB")
+				s.consoleFormRejected(w, r, "Logo 压缩后仍超过 256 KiB")
 				return
 			}
-			s.consoleForbidden(w, r, "Logo 不是支持的图片文件")
+			s.consoleFormRejected(w, r, "Logo 不是支持的图片文件")
 			return
 		}
 		logoData = "data:" + contentType + ";base64," + base64.StdEncoding.EncodeToString(normalized)
@@ -120,20 +120,20 @@ func (s *Server) consoleBrandingSave(w http.ResponseWriter, r *http.Request) {
 	supportEmail := strings.TrimSpace(r.PostFormValue("support_email"))
 	locale := strings.TrimSpace(r.PostFormValue("locale"))
 	if !s.i18n.Bundle.Supports(locale) {
-		s.consoleForbidden(w, r, "默认语言无效")
+		s.consoleFormRejected(w, r, "默认语言无效")
 		return
 	}
 	if brandName == "" || len(brandName) > 80 {
-		s.consoleForbidden(w, r, "品牌名称不能为空且不能超过 80 个字符")
+		s.consoleFormRejected(w, r, "品牌名称不能为空且不能超过 80 个字符")
 		return
 	}
 	if brandColor != "" && !brandColorPattern.MatchString(brandColor) {
-		s.consoleForbidden(w, r, "品牌颜色必须是 #rrggbb")
+		s.consoleFormRejected(w, r, "品牌颜色必须是 #rrggbb")
 		return
 	}
 	if supportEmail != "" {
 		if _, err := mail.ParseAddress(supportEmail); err != nil {
-			s.consoleForbidden(w, r, "支持邮箱格式不正确")
+			s.consoleFormRejected(w, r, "支持邮箱格式不正确")
 			return
 		}
 	}

@@ -52,12 +52,12 @@ func (s *Server) consoleArchiveLegalHold(w http.ResponseWriter, r *http.Request)
 	}
 	enabled, err := strconv.ParseBool(r.PostFormValue("enabled"))
 	if err != nil {
-		s.consoleForbidden(w, r, "法律保留操作无效")
+		s.consoleFormRejected(w, r, "法律保留操作无效")
 		return
 	}
 	reason := strings.TrimSpace(r.PostFormValue("reason"))
 	if reason == "" || len(reason) > 500 {
-		s.consoleForbidden(w, r, "原因不能为空且不能超过 500 个字符")
+		s.consoleFormRejected(w, r, "原因不能为空且不能超过 500 个字符")
 		return
 	}
 	if _, err := s.saveArchiveLegalHold(ctx, r, state.Tenant.ID, enabled, reason, "user", state.User.ID.String()); err != nil {

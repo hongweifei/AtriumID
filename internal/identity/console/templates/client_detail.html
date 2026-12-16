@@ -90,6 +90,12 @@
       <div class="panel-head"><h2>{{T "角色分配"}}</h2><span class="muted">{{TN "%d 个绑定" (len .Bindings)}}</span></div>
       <div class="panel-body">
         {{if .Roles}}
+        <form class="toolbar" method="get" action="/console/clients/{{.Client.ClientID}}">
+          <input name="user_q" value="{{.UserQuery}}" placeholder="{{T "按账号或姓名搜索用户"}}" aria-label="{{T "搜索用户"}}" autocomplete="off">
+          <button class="btn secondary" type="submit">{{T "搜索"}}</button>
+          {{if .UserQuery}}<a class="btn ghost" href="/console/clients/{{.Client.ClientID}}">{{T "清除"}}</a>{{end}}
+        </form>
+        {{if gt .UserTotal (len .Users)}}<p class="field-hint">{{Tf "只显示前 %d 个匹配用户，请用上方搜索缩小范围。" (len .Users)}}</p>{{end}}
         <form method="post" action="/console/clients/{{.Client.ClientID}}/bindings" data-dirty-guard>
           <input type="hidden" name="csrf" value="{{.CSRF}}">
           <div class="form-grid two">

@@ -79,6 +79,8 @@ type consoleView struct {
 	Perms     policy.PermissionSet
 	LoginCSRF string
 	ReturnTo  string
+	Link      string
+	LinkText  string
 }
 
 func (v consoleView) Allow(permission string) bool { return v.Perms.Has(permission) }

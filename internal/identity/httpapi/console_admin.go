@@ -61,7 +61,7 @@ func (s *Server) consoleCreateOrgUnit(w http.ResponseWriter, r *http.Request) {
 	key := strings.TrimSpace(r.PostFormValue("key"))
 	name := strings.TrimSpace(r.PostFormValue("name"))
 	if key == "" || name == "" {
-		s.consoleForbidden(w, r, "组织单元标识与名称均为必填")
+		s.consoleFormRejected(w, r, "组织单元标识与名称均为必填")
 		return
 	}
 	path := "/" + key
@@ -69,7 +69,7 @@ func (s *Server) consoleCreateOrgUnit(w http.ResponseWriter, r *http.Request) {
 	if parentKey := r.PostFormValue("parent"); parentKey != "" {
 		parent, err := s.st.OrgUnitByKey(ctx, state.Tenant.ID, parentKey)
 		if err != nil {
-			s.consoleForbidden(w, r, "上级组织单元不存在")
+			s.consoleFormRejected(w, r, "上级组织单元不存在")
 			return
 		}
 		parentID = &parent.ID
@@ -92,7 +92,7 @@ func (s *Server) consoleCreateOrgUnit(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		if store.IsUniqueViolation(err) {
-			s.consoleForbidden(w, r, "组织单元标识已存在")
+			s.consoleFormRejected(w, r, "组织单元标识已存在")
 			return
 		}
 		platform.InternalError(w, r, s.log, err)
@@ -110,7 +110,7 @@ func (s *Server) consoleCreateGroup(w http.ResponseWriter, r *http.Request) {
 	key := strings.TrimSpace(r.PostFormValue("key"))
 	name := strings.TrimSpace(r.PostFormValue("name"))
 	if key == "" || name == "" {
-		s.consoleForbidden(w, r, "用户组标识与名称均为必填")
+		s.consoleFormRejected(w, r, "用户组标识与名称均为必填")
 		return
 	}
 	now := s.now().UTC()
@@ -127,7 +127,7 @@ func (s *Server) consoleCreateGroup(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		if store.IsUniqueViolation(err) {
-			s.consoleForbidden(w, r, "用户组标识已存在")
+			s.consoleFormRejected(w, r, "用户组标识已存在")
 			return
 		}
 		platform.InternalError(w, r, s.log, err)
@@ -147,12 +147,12 @@ func (s *Server) consoleGroupMember(w http.ResponseWriter, r *http.Request) {
 	action := r.PostFormValue("action")
 	group, err := s.st.GroupByKey(ctx, state.Tenant.ID, groupKey)
 	if err != nil {
-		s.consoleForbidden(w, r, "用户组不存在")
+		s.consoleFormRejected(w, r, "用户组不存在")
 		return
 	}
 	user, err := s.st.UserByUsername(ctx, state.Tenant.ID, username)
 	if err != nil {
-		s.consoleForbidden(w, r, "账号不存在")
+		s.consoleFormRejected(w, r, "账号不存在")
 		return
 	}
 	now := s.now().UTC()
@@ -240,7 +240,7 @@ func (s *Server) consolePutE2EE(w http.ResponseWriter, r *http.Request) {
 	}
 	level, err := policy.ParseLevel(r.PostFormValue("policy"))
 	if err != nil {
-		s.consoleForbidden(w, r, "加密策略取值无效")
+		s.consoleFormRejected(w, r, "加密策略取值无效")
 		return
 	}
 	now := s.now().UTC()
@@ -278,14 +278,14 @@ func (s *Server) consolePutMFA(w http.ResponseWriter, r *http.Request) {
 	}
 	requirement, err := policy.ParseRequirement(r.PostFormValue("requirement"))
 	if err != nil {
-		s.consoleForbidden(w, r, "多因素策略取值无效")
+		s.consoleFormRejected(w, r, "多因素策略取值无效")
 		return
 	}
 	valid := map[string]struct{}{"new_device": {}, "geo_anomaly": {}, "sensitive_operation": {}}
 	var triggers []string
 	for _, trigger := range r.PostForm["triggers"] {
 		if _, ok := valid[trigger]; !ok {
-			s.consoleForbidden(w, r, "触发条件无效")
+			s.consoleFormRejected(w, r, "触发条件无效")
 			return
 		}
 		triggers = append(triggers, trigger)
@@ -426,7 +426,7 @@ func (s *Server) consoleCreateClient(w http.ResponseWriter, r *http.Request) {
 	clientID := strings.TrimSpace(r.PostFormValue("client_id"))
 	redirects := splitLines(r.PostFormValue("redirect_uris"))
 	if clientID == "" {
-		s.consoleForbidden(w, r, "客户端标识为必填")
+		s.consoleFormRejected(w, r, "客户端标识为必填")
 		return
 	}
 	name := strings.TrimSpace(r.PostFormValue("name"))
@@ -475,7 +475,7 @@ func (s *Server) consoleCreateClient(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		if store.IsUniqueViolation(err) {
-			s.consoleForbidden(w, r, "客户端标识已存在")
+			s.consoleFormRejected(w, r, "客户端标识已存在")
 			return
 		}
 		platform.InternalError(w, r, s.log, err)
@@ -583,7 +583,7 @@ func (s *Server) consoleCreateSpace(w http.ResponseWriter, r *http.Request) {
 	key := strings.TrimSpace(r.PostFormValue("key"))
 	name := strings.TrimSpace(r.PostFormValue("name"))
 	if key == "" || name == "" {
-		s.consoleForbidden(w, r, "空间标识与名称均为必填")
+		s.consoleFormRejected(w, r, "空间标识与名称均为必填")
 		return
 	}
 	level, err := s.st.E2EEPolicy(ctx, state.Tenant.ID, nil)
@@ -593,7 +593,7 @@ func (s *Server) consoleCreateSpace(w http.ResponseWriter, r *http.Request) {
 	}
 	encryption, err := policy.EncryptionContent(level, r.PostFormValue("encrypt") == "true")
 	if err != nil {
-		s.consoleForbidden(w, r, "当前租户策略禁止创建加密空间")
+		s.consoleFormRejected(w, r, "当前租户策略禁止创建加密空间")
 		return
 	}
 	now := s.now().UTC()
@@ -605,11 +605,11 @@ func (s *Server) consoleCreateSpace(w http.ResponseWriter, r *http.Request) {
 	for _, raw := range r.PostForm["units"] {
 		id, err := uuid.Parse(raw)
 		if err != nil {
-			s.consoleForbidden(w, r, "组织单元标识无效")
+			s.consoleFormRejected(w, r, "组织单元标识无效")
 			return
 		}
 		if _, err := s.st.OrgUnitByID(ctx, state.Tenant.ID, id); err != nil {
-			s.consoleForbidden(w, r, "组织单元不存在")
+			s.consoleFormRejected(w, r, "组织单元不存在")
 			return
 		}
 		bindings = append(bindings, store.SpaceBinding{SpaceID: space.ID, SubjectKind: "org_unit", SubjectID: id, PowerLevel: 50})
@@ -635,7 +635,7 @@ func (s *Server) consoleCreateSpace(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		if store.IsUniqueViolation(err) {
-			s.consoleForbidden(w, r, "空间标识已存在")
+			s.consoleFormRejected(w, r, "空间标识已存在")
 			return
 		}
 		platform.InternalError(w, r, s.log, err)

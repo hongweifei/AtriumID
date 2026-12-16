@@ -210,24 +210,24 @@ func (s *Server) consoleCreateRole(w http.ResponseWriter, r *http.Request) {
 func (s *Server) consoleRoleForMutation(w http.ResponseWriter, r *http.Request, state *consoleContext) (*store.Role, bool) {
 	roleID, err := uuid.Parse(chi.URLParam(r, "roleID"))
 	if err != nil {
-		s.consoleForbidden(w, r, "角色标识无效")
+		s.consoleFormRejected(w, r, "角色标识无效")
 		return nil, false
 	}
 	role, err := s.st.RoleByID(r.Context(), roleID)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			s.consoleForbidden(w, r, "角色不存在")
+			s.consoleFormRejected(w, r, "角色不存在")
 			return nil, false
 		}
 		platform.InternalError(w, r, s.log, err)
 		return nil, false
 	}
 	if !role.TenantDefined() {
-		s.consoleForbidden(w, r, "平台内置角色不可修改")
+		s.consoleFormRejected(w, r, "平台内置角色不可修改")
 		return nil, false
 	}
 	if *role.TenantID != state.Tenant.ID {
-		s.consoleForbidden(w, r, "角色不存在")
+		s.consoleFormRejected(w, r, "角色不存在")
 		return nil, false
 	}
 	return role, true
@@ -276,7 +276,7 @@ func (s *Server) consoleUpdateRole(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			s.consoleForbidden(w, r, "角色不存在")
+			s.consoleFormRejected(w, r, "角色不存在")
 			return
 		}
 		platform.InternalError(w, r, s.log, err)
@@ -359,7 +359,7 @@ func (s *Server) consoleDeleteRole(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			s.consoleForbidden(w, r, "角色不存在")
+			s.consoleFormRejected(w, r, "角色不存在")
 			return
 		}
 		platform.InternalError(w, r, s.log, err)

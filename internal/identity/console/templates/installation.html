@@ -26,9 +26,11 @@
     <div class="panel-head"><h2>{{T "HTTPS 证书"}}</h2>{{if .HasCertificate}}<span class="badge success">{{T "已配置"}}</span>{{else}}<span class="badge neutral">{{T "未配置"}}</span>{{end}}</div>
     <div class="panel-body">
       <div class="choice-grid">
-        <label class="choice"><input type="radio" name="tls_mode" value="self_signed" checked> <span>{{T "为当前域名生成自签名证书"}}</span></label>
+        {{if .HasCertificate}}<label class="choice"><input type="radio" name="tls_mode" value="keep"{{if eq .TLSMode "keep"}} checked{{end}}> <span>{{T "保留现有证书"}}</span></label>{{end}}
+        <label class="choice"><input type="radio" name="tls_mode" value="self_signed"{{if eq .TLSMode "self_signed"}} checked{{end}}> <span>{{T "为当前域名生成自签名证书"}}</span></label>
         <label class="choice"><input type="radio" name="tls_mode" value="upload"> <span>{{T "上传证书与私钥 PEM"}}</span></label>
       </div>
+      {{if .HasCertificate}}<p class="field-hint">{{T "选择生成或上传才会替换现有证书；修改域名后自签名证书需要重新签发，否则浏览器会提示域名不匹配。"}}</p>{{end}}
       <div class="form-grid two mt-sm" data-show-when="tls_mode=upload" hidden>
         <label class="field"><span>{{T "证书 PEM"}}</span><textarea name="tls_cert_pem" rows="5" data-required-when="tls_mode=upload" placeholder="-----BEGIN CERTIFICATE-----" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></textarea></label>
         <label class="field"><span>{{T "私钥 PEM"}}</span><textarea name="tls_key_pem" rows="5" data-required-when="tls_mode=upload" placeholder="-----BEGIN PRIVATE KEY-----" {{if not ($.Allow "deployment.settings.write")}}disabled{{end}}></textarea></label>

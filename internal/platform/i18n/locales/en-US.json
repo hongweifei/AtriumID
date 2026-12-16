@@ -2,6 +2,12 @@
   "locale": "en-US",
   "name": "English",
   "messages": {
+    "按账号或姓名搜索用户": "Search users by account or name",
+    "只显示前 %d 个匹配用户，请用上方搜索缩小范围。": "Only the first %d matching users are listed; narrow it with the search above.",
+    "保留现有证书": "Keep the current certificate",
+    "选择生成或上传才会替换现有证书；修改域名后自签名证书需要重新签发，否则浏览器会提示域名不匹配。": "Only generating or uploading replaces the current certificate; after a domain change a self-signed certificate must be reissued or browsers will report a name mismatch.",
+    "请求无法继续": "The request cannot continue",
+    "返回修改": "Back to the form",
     "确认密码": "Confirm password",
     "或在本机点击链接直接添加：": "Or add it directly on this device:",
     "在验证器应用中打开": "Open in the authenticator app",

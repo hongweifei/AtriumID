@@ -24,6 +24,10 @@ func (s *Server) discoveryURL() string {
 	return strings.TrimSuffix(s.issuer.IssuerURL(), "/") + "/.well-known/openid-configuration"
 }
 
+// clientUserPickerSize bounds the account picker; the search box above it narrows the
+// tenant instead of relying on an arbitrary first-page slice.
+const clientUserPickerSize = 20
+
 type consoleClientBindingRow struct {
 	UserID    uuid.UUID
 	RoleID    uuid.UUID
@@ -38,6 +42,8 @@ type consoleClientData struct {
 	Roles        []store.ClientRole
 	Bindings     []consoleClientBindingRow
 	Users        []store.User
+	UserQuery    string
+	UserTotal    int
 	DiscoveryURL string
 	NewSecret    string
 }
@@ -53,7 +59,7 @@ func (s *Server) tenantClient(ctx context.Context, state *consoleContext, client
 	return client, nil
 }
 
-func (s *Server) clientPageData(ctx context.Context, state *consoleContext, clientID string) (consoleClientData, error) {
+func (s *Server) clientPageData(ctx context.Context, state *consoleContext, clientID, userQuery string) (consoleClientData, error) {
 	client, err := s.tenantClient(ctx, state, clientID)
 	if err != nil {
 		return consoleClientData{}, err
@@ -66,15 +72,11 @@ func (s *Server) clientPageData(ctx context.Context, state *consoleContext, clie
 	if err != nil {
 		return consoleClientData{}, err
 	}
-	users, err := s.st.SearchUsers(ctx, state.Tenant.ID, "", 500)
+	// The picker lists one search window instead of a silently truncated tenant dump; an
+	// operator narrows it with the search box.
+	users, userTotal, err := s.st.SearchUsersPage(ctx, state.Tenant.ID, strings.TrimSpace(userQuery), "active", clientUserPickerSize, 0)
 	if err != nil {
 		return consoleClientData{}, err
-	}
-	activeUsers := make([]store.User, 0, len(users))
-	for _, user := range users {
-		if user.Status == "active" {
-			activeUsers = append(activeUsers, user)
-		}
 	}
 	roleKeys := make(map[uuid.UUID]string, len(roles))
 	for _, role := range roles {
@@ -99,7 +101,8 @@ func (s *Server) clientPageData(ctx context.Context, state *consoleContext, clie
 	}
 	view := s.newConsoleView(ctx, "客户端", "clients")
 	return consoleClientData{
-		consoleView: view, Client: client, Roles: roles, Bindings: rows, Users: activeUsers,
+		consoleView: view, Client: client, Roles: roles, Bindings: rows, Users: users,
+		UserQuery: strings.TrimSpace(userQuery), UserTotal: userTotal,
 		DiscoveryURL: s.discoveryURL(),
 	}, nil
 }
@@ -110,10 +113,10 @@ func (s *Server) consoleClient(w http.ResponseWriter, r *http.Request) {
 	if !s.consoleRequireView(w, r, state, "oidc.client.manage") {
 		return
 	}
-	data, err := s.clientPageData(ctx, state, chi.URLParam(r, "clientID"))
+	data, err := s.clientPageData(ctx, state, chi.URLParam(r, "clientID"), r.URL.Query().Get("user_q"))
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			s.consoleForbidden(w, r, "客户端不存在")
+			s.consoleFormRejected(w, r, "客户端不存在")
 			return
 		}
 		platform.InternalError(w, r, s.log, err)
@@ -132,7 +135,7 @@ func (s *Server) consoleUpdateClient(w http.ResponseWriter, r *http.Request) {
 	clientID := chi.URLParam(r, "clientID")
 	existing, err := s.tenantClient(ctx, state, clientID)
 	if err != nil {
-		s.consoleForbidden(w, r, "客户端不存在")
+		s.consoleFormRejected(w, r, "客户端不存在")
 		return
 	}
 	updated := *existing
@@ -179,7 +182,7 @@ func (s *Server) consoleUpdateClient(w http.ResponseWriter, r *http.Request) {
 		platform.InternalError(w, r, s.log, err)
 		return
 	}
-	data, err := s.clientPageData(ctx, state, clientID)
+	data, err := s.clientPageData(ctx, state, clientID, "")
 	if err != nil {
 		platform.InternalError(w, r, s.log, err)
 		return
@@ -190,7 +193,7 @@ func (s *Server) consoleUpdateClient(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) renderClientError(w http.ResponseWriter, r *http.Request, state *consoleContext, clientID, message string) {
-	data, err := s.clientPageData(r.Context(), state, clientID)
+	data, err := s.clientPageData(r.Context(), state, clientID, "")
 	if err != nil {
 		platform.InternalError(w, r, s.log, err)
 		return
@@ -208,11 +211,11 @@ func (s *Server) consoleRotateClientSecret(w http.ResponseWriter, r *http.Reques
 	clientID := chi.URLParam(r, "clientID")
 	client, err := s.tenantClient(ctx, state, clientID)
 	if err != nil {
-		s.consoleForbidden(w, r, "客户端不存在")
+		s.consoleFormRejected(w, r, "客户端不存在")
 		return
 	}
 	if client.IsPublic {
-		s.consoleForbidden(w, r, "公共客户端不使用密钥")
+		s.consoleFormRejected(w, r, "公共客户端不使用密钥")
 		return
 	}
 	generated, err := randomToken()
@@ -235,7 +238,7 @@ func (s *Server) consoleRotateClientSecret(w http.ResponseWriter, r *http.Reques
 		platform.InternalError(w, r, s.log, err)
 		return
 	}
-	data, err := s.clientPageData(ctx, state, clientID)
+	data, err := s.clientPageData(ctx, state, clientID, "")
 	if err != nil {
 		platform.InternalError(w, r, s.log, err)
 		return
@@ -271,7 +274,7 @@ func (s *Server) consoleCreateClientRole(w http.ResponseWriter, r *http.Request)
 	}
 	clientID := chi.URLParam(r, "clientID")
 	if _, err := s.tenantClient(ctx, state, clientID); err != nil {
-		s.consoleForbidden(w, r, "客户端不存在")
+		s.consoleFormRejected(w, r, "客户端不存在")
 		return
 	}
 	key := strings.TrimSpace(r.PostFormValue("key"))
@@ -316,12 +319,12 @@ func (s *Server) consoleDeleteClientRole(w http.ResponseWriter, r *http.Request)
 	}
 	clientID := chi.URLParam(r, "clientID")
 	if _, err := s.tenantClient(ctx, state, clientID); err != nil {
-		s.consoleForbidden(w, r, "客户端不存在")
+		s.consoleFormRejected(w, r, "客户端不存在")
 		return
 	}
 	roleID, err := uuid.Parse(chi.URLParam(r, "roleID"))
 	if err != nil {
-		s.consoleForbidden(w, r, "角色标识无效")
+		s.consoleFormRejected(w, r, "角色标识无效")
 		return
 	}
 	err = s.st.InTx(ctx, func(tx *store.Store) error {
@@ -336,7 +339,7 @@ func (s *Server) consoleDeleteClientRole(w http.ResponseWriter, r *http.Request)
 	})
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			s.consoleForbidden(w, r, "角色不存在")
+			s.consoleFormRejected(w, r, "角色不存在")
 			return
 		}
 		platform.InternalError(w, r, s.log, err)
@@ -355,7 +358,7 @@ func (s *Server) consoleBindClientRole(w http.ResponseWriter, r *http.Request) {
 	userID, userErr := uuid.Parse(r.PostFormValue("user_id"))
 	roleID, roleErr := uuid.Parse(r.PostFormValue("role_id"))
 	if userErr != nil || roleErr != nil {
-		s.consoleForbidden(w, r, "用户或角色标识无效")
+		s.consoleFormRejected(w, r, "用户或角色标识无效")
 		return
 	}
 	err := s.st.InTx(ctx, func(tx *store.Store) error {
@@ -370,7 +373,7 @@ func (s *Server) consoleBindClientRole(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			s.consoleForbidden(w, r, "用户或角色不属于该租户客户端")
+			s.consoleFormRejected(w, r, "用户或角色不属于该租户客户端")
 			return
 		}
 		platform.InternalError(w, r, s.log, err)
@@ -387,13 +390,13 @@ func (s *Server) consoleUnbindClientRole(w http.ResponseWriter, r *http.Request)
 	}
 	clientID := chi.URLParam(r, "clientID")
 	if _, err := s.tenantClient(ctx, state, clientID); err != nil {
-		s.consoleForbidden(w, r, "客户端不存在")
+		s.consoleFormRejected(w, r, "客户端不存在")
 		return
 	}
 	userID, userErr := uuid.Parse(r.PostFormValue("user_id"))
 	roleID, roleErr := uuid.Parse(r.PostFormValue("role_id"))
 	if userErr != nil || roleErr != nil {
-		s.consoleForbidden(w, r, "用户或角色标识无效")
+		s.consoleFormRejected(w, r, "用户或角色标识无效")
 		return
 	}
 	err := s.st.InTx(ctx, func(tx *store.Store) error {
@@ -462,7 +465,7 @@ func (s *Server) consoleRevokeRegistrationToken(w http.ResponseWriter, r *http.R
 	}
 	tokenID, err := uuid.Parse(chi.URLParam(r, "tokenID"))
 	if err != nil {
-		s.consoleForbidden(w, r, "令牌标识无效")
+		s.consoleFormRejected(w, r, "令牌标识无效")
 		return
 	}
 	err = s.st.InTx(ctx, func(tx *store.Store) error {
@@ -477,7 +480,7 @@ func (s *Server) consoleRevokeRegistrationToken(w http.ResponseWriter, r *http.R
 	})
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			s.consoleForbidden(w, r, "令牌不存在")
+			s.consoleFormRejected(w, r, "令牌不存在")
 			return
 		}
 		platform.InternalError(w, r, s.log, err)

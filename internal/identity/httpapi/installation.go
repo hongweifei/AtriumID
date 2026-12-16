@@ -3,6 +3,8 @@ package httpapi
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"net/http"
@@ -38,6 +40,7 @@ type installationData struct {
 	Domain                  string
 	TLSMode                 string
 	HasCertificate          bool
+	CertificateSelfSigned   bool
 	Mode                    string
 	Matrix                  bool
 	MatrixManage            bool
@@ -90,9 +93,15 @@ func (s *Server) installationPage(w http.ResponseWriter, r *http.Request) {
 		data.HasBackup = true
 	}
 	data.Domain = s.cfg.Issuer.Hostname()
-	data.TLSMode = "self_signed"
+	data.TLSMode = "keep"
 	if _, err := os.Stat(s.cfg.TLSCertFile); err == nil {
 		data.HasCertificate = true
+		data.CertificateSelfSigned = certificateIsSelfSigned(s.cfg.TLSCertFile)
+		if data.CertificateSelfSigned {
+			data.TLSMode = "self_signed"
+		}
+	} else {
+		data.TLSMode = "self_signed"
 	}
 	if installationMatrixMode(env, s.cfg.Matrix) {
 		data.Mode = "matrix"
@@ -264,6 +273,9 @@ func (s *Server) installationSave(w http.ResponseWriter, r *http.Request) {
 
 	tlsMode := r.PostFormValue("tls_mode")
 	switch tlsMode {
+	case "keep":
+		// Keep the certificate the process already loads. Saving unrelated settings must
+		// never replace an operator's certificate with a generated one.
 	case "self_signed":
 		if _, err := setup.EnsureSelfSignedCertificate(s.installationDataDir(), domain); err != nil {
 			s.renderInstallationErrorf(w, r, "生成自签名证书失败：%s", err)
@@ -551,4 +563,22 @@ func validateInstallationHTTPS(raw string) error {
 func restartWindowsService(name string) {
 	_ = exec.Command("sc.exe", "stop", name).Run()
 	_ = exec.Command("sc.exe", "start", name).Run()
+}
+
+// certificateIsSelfSigned reports whether a certificate signs itself, which is how the
+// console distinguishes a generated certificate from an uploaded one.
+func certificateIsSelfSigned(path string) bool {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	block, _ := pem.Decode(raw)
+	if block == nil {
+		return false
+	}
+	cert, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		return false
+	}
+	return cert.Issuer.String() == cert.Subject.String()
 }

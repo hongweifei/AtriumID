@@ -65,6 +65,44 @@ func (s *Server) consoleForbiddenf(w http.ResponseWriter, r *http.Request, forma
 	s.renderConsole(w, http.StatusForbidden, "console_message", view)
 }
 
+// consoleFormRejected answers a rejected form with what was wrong and the way back to
+// the page it came from. Input problems are never reported as permissions problems.
+func (s *Server) consoleFormRejected(w http.ResponseWriter, r *http.Request, message string) {
+	ctx := r.Context()
+	localizer := i18n.FromContext(ctx)
+	view := s.newConsoleView(ctx, "请求无法继续", "")
+	view.Error = localizer.T(message)
+	view.Link = consoleFormBackPath(r.URL.Path)
+	view.LinkText = localizer.T("返回修改")
+	s.renderConsole(w, http.StatusBadRequest, "console_message", view)
+}
+
+// consoleFormBackPath maps a mutation route to the page that renders its form.
+func consoleFormBackPath(path string) string {
+	switch {
+	case strings.HasPrefix(path, "/console/clients"):
+		return "/console/clients"
+	case strings.HasPrefix(path, "/console/users/"):
+		return path[:strings.LastIndex(path, "/")]
+	case strings.HasPrefix(path, "/console/org-units"), strings.HasPrefix(path, "/console/groups"):
+		return "/console/directory"
+	case strings.HasPrefix(path, "/console/spaces"):
+		return "/console/spaces"
+	case strings.HasPrefix(path, "/console/policies"):
+		return "/console/policies"
+	case strings.HasPrefix(path, "/console/branding"):
+		return "/console/branding"
+	case strings.HasPrefix(path, "/console/archive"):
+		return "/console/archive"
+	case strings.HasPrefix(path, "/console/roles"):
+		return "/console/roles"
+	case strings.HasPrefix(path, "/console/saml"):
+		return "/console/saml"
+	default:
+		return "/console/"
+	}
+}
+
 // consoleMutation enforces permission, multi-factor strength and the CSRF token.
 func (s *Server) consoleMutation(w http.ResponseWriter, r *http.Request, state *consoleContext, permission string) bool {
 	if !state.Permissions.Has(permission) {
@@ -297,13 +335,13 @@ func (s *Server) consoleUser(w http.ResponseWriter, r *http.Request) {
 	state := consoleFrom(ctx)
 	targetID, err := uuid.Parse(chi.URLParam(r, "userID"))
 	if err != nil {
-		s.consoleForbidden(w, r, "用户标识无效")
+		s.consoleFormRejected(w, r, "用户标识无效")
 		return
 	}
 	data, err := s.userPageData(ctx, state, targetID)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			s.consoleForbidden(w, r, "用户不存在")
+			s.consoleFormRejected(w, r, "用户不存在")
 			return
 		}
 		platform.InternalError(w, r, s.log, err)
@@ -353,12 +391,12 @@ func (s *Server) consoleUserProfile(w http.ResponseWriter, r *http.Request) {
 	}
 	targetID, err := uuid.Parse(chi.URLParam(r, "userID"))
 	if err != nil {
-		s.consoleForbidden(w, r, "用户标识无效")
+		s.consoleFormRejected(w, r, "用户标识无效")
 		return
 	}
 	target, err := s.st.UserByID(ctx, targetID)
 	if err != nil || target.TenantID != state.Tenant.ID {
-		s.consoleForbidden(w, r, "用户不存在")
+		s.consoleFormRejected(w, r, "用户不存在")
 		return
 	}
 	if target.Status == "archived" {
@@ -419,7 +457,7 @@ func (s *Server) renderUserError(w http.ResponseWriter, r *http.Request, state *
 	data, err := s.userPageData(ctx, state, targetID)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			s.consoleForbidden(w, r, "用户不存在")
+			s.consoleFormRejected(w, r, "用户不存在")
 			return
 		}
 		platform.InternalError(w, r, s.log, err)
@@ -445,7 +483,7 @@ func (s *Server) consoleUserStatus(w http.ResponseWriter, r *http.Request) {
 	state := consoleFrom(ctx)
 	targetID, err := uuid.Parse(chi.URLParam(r, "userID"))
 	if err != nil {
-		s.consoleForbidden(w, r, "用户标识无效")
+		s.consoleFormRejected(w, r, "用户标识无效")
 		return
 	}
 	status := ""
@@ -457,7 +495,7 @@ func (s *Server) consoleUserStatus(w http.ResponseWriter, r *http.Request) {
 	case "archived":
 		status = "archived"
 	default:
-		s.consoleForbidden(w, r, "不支持的账号状态")
+		s.consoleFormRejected(w, r, "不支持的账号状态")
 		return
 	}
 	permission := "identity.user.modify"
@@ -472,7 +510,7 @@ func (s *Server) consoleUserStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	target, err := s.st.UserByID(ctx, targetID)
 	if err != nil || target.TenantID != state.Tenant.ID {
-		s.consoleForbidden(w, r, "用户不存在")
+		s.consoleFormRejected(w, r, "用户不存在")
 		return
 	}
 	now := s.now().UTC()
@@ -523,7 +561,7 @@ func (s *Server) consoleUserRole(w http.ResponseWriter, r *http.Request) {
 	state := consoleFrom(ctx)
 	targetID, err := uuid.Parse(chi.URLParam(r, "userID"))
 	if err != nil {
-		s.consoleForbidden(w, r, "用户标识无效")
+		s.consoleFormRejected(w, r, "用户标识无效")
 		return
 	}
 	if !s.consoleMutation(w, r, state, "identity.user.role.assign") {
@@ -531,7 +569,7 @@ func (s *Server) consoleUserRole(w http.ResponseWriter, r *http.Request) {
 	}
 	target, err := s.st.UserByID(ctx, targetID)
 	if err != nil || target.TenantID != state.Tenant.ID {
-		s.consoleForbidden(w, r, "用户不存在")
+		s.consoleFormRejected(w, r, "用户不存在")
 		return
 	}
 	roleKey := strings.TrimSpace(r.PostFormValue("role_key"))
@@ -546,21 +584,21 @@ func (s *Server) consoleUserRole(w http.ResponseWriter, r *http.Request) {
 		raw := r.PostFormValue("scope_id")
 		id, err := uuid.Parse(raw)
 		if err != nil {
-			s.consoleForbidden(w, r, "选择组织单元作为范围")
+			s.consoleFormRejected(w, r, "选择组织单元作为范围")
 			return
 		}
 		if _, err := s.st.OrgUnitByID(ctx, state.Tenant.ID, id); err != nil {
-			s.consoleForbidden(w, r, "组织单元不存在")
+			s.consoleFormRejected(w, r, "组织单元不存在")
 			return
 		}
 		scopeID = &id
 	default:
-		s.consoleForbidden(w, r, "范围只能是租户或组织单元")
+		s.consoleFormRejected(w, r, "范围只能是租户或组织单元")
 		return
 	}
 	role, err := s.st.RoleByKey(ctx, state.Tenant.ID, roleKey)
 	if err != nil {
-		s.consoleForbidden(w, r, "角色不存在")
+		s.consoleFormRejected(w, r, "角色不存在")
 		return
 	}
 	permissions, err := s.st.RolePermissions(ctx, role.ID)
@@ -609,12 +647,12 @@ func (s *Server) consoleUserRoleRevoke(w http.ResponseWriter, r *http.Request) {
 	state := consoleFrom(ctx)
 	targetID, err := uuid.Parse(chi.URLParam(r, "userID"))
 	if err != nil {
-		s.consoleForbidden(w, r, "用户标识无效")
+		s.consoleFormRejected(w, r, "用户标识无效")
 		return
 	}
 	bindingID, err := uuid.Parse(chi.URLParam(r, "bindingID"))
 	if err != nil {
-		s.consoleForbidden(w, r, "角色绑定标识无效")
+		s.consoleFormRejected(w, r, "角色绑定标识无效")
 		return
 	}
 	if !s.consoleMutation(w, r, state, "identity.user.role.assign") {
@@ -622,7 +660,7 @@ func (s *Server) consoleUserRoleRevoke(w http.ResponseWriter, r *http.Request) {
 	}
 	target, err := s.st.UserByID(ctx, targetID)
 	if err != nil || target.TenantID != state.Tenant.ID {
-		s.consoleForbidden(w, r, "用户不存在")
+		s.consoleFormRejected(w, r, "用户不存在")
 		return
 	}
 	bindings, err := s.st.BindingsForUser(ctx, state.Tenant.ID, target.ID)
@@ -638,7 +676,7 @@ func (s *Server) consoleUserRoleRevoke(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if binding == nil || binding.SubjectKind != "user" || binding.SubjectID != target.ID {
-		s.consoleForbidden(w, r, "角色绑定不存在")
+		s.consoleFormRejected(w, r, "角色绑定不存在")
 		return
 	}
 	role, permissions, err := s.roleForGrant(w, r, state.Tenant.ID, binding.RoleKey)
@@ -677,7 +715,7 @@ func (s *Server) consoleUserMemberships(w http.ResponseWriter, r *http.Request) 
 	state := consoleFrom(ctx)
 	targetID, err := uuid.Parse(chi.URLParam(r, "userID"))
 	if err != nil {
-		s.consoleForbidden(w, r, "用户标识无效")
+		s.consoleFormRejected(w, r, "用户标识无效")
 		return
 	}
 	if !s.consoleMutation(w, r, state, "identity.user.modify") {
@@ -685,7 +723,7 @@ func (s *Server) consoleUserMemberships(w http.ResponseWriter, r *http.Request) 
 	}
 	target, err := s.st.UserByID(ctx, targetID)
 	if err != nil || target.TenantID != state.Tenant.ID {
-		s.consoleForbidden(w, r, "用户不存在")
+		s.consoleFormRejected(w, r, "用户不存在")
 		return
 	}
 	var unitIDs []uuid.UUID
@@ -695,7 +733,7 @@ func (s *Server) consoleUserMemberships(w http.ResponseWriter, r *http.Request) 
 			continue
 		}
 		if _, err := s.st.OrgUnitByID(ctx, state.Tenant.ID, id); err != nil {
-			s.consoleForbidden(w, r, "组织单元不存在")
+			s.consoleFormRejected(w, r, "组织单元不存在")
 			return
 		}
 		unitIDs = append(unitIDs, id)
@@ -704,7 +742,7 @@ func (s *Server) consoleUserMemberships(w http.ResponseWriter, r *http.Request) 
 	if raw := r.PostFormValue("primary"); raw != "" {
 		id, err := uuid.Parse(raw)
 		if err != nil {
-			s.consoleForbidden(w, r, "主组织单元无效")
+			s.consoleFormRejected(w, r, "主组织单元无效")
 			return
 		}
 		for _, candidate := range unitIDs {
@@ -713,7 +751,7 @@ func (s *Server) consoleUserMemberships(w http.ResponseWriter, r *http.Request) 
 			}
 		}
 		if primary == uuid.Nil {
-			s.consoleForbidden(w, r, "主组织单元必须在已选范围内")
+			s.consoleFormRejected(w, r, "主组织单元必须在已选范围内")
 			return
 		}
 	}
@@ -745,7 +783,7 @@ func (s *Server) consoleRevokeSession(w http.ResponseWriter, r *http.Request) {
 	state := consoleFrom(ctx)
 	sessionID, err := uuid.Parse(chi.URLParam(r, "sessionID"))
 	if err != nil {
-		s.consoleForbidden(w, r, "会话标识无效")
+		s.consoleFormRejected(w, r, "会话标识无效")
 		return
 	}
 	if !s.consoleMutation(w, r, state, "identity.user.session.revoke") {
@@ -753,7 +791,7 @@ func (s *Server) consoleRevokeSession(w http.ResponseWriter, r *http.Request) {
 	}
 	session, err := s.st.SessionByID(ctx, sessionID)
 	if err != nil || session.TenantID != state.Tenant.ID {
-		s.consoleForbidden(w, r, "会话不存在")
+		s.consoleFormRejected(w, r, "会话不存在")
 		return
 	}
 	now := s.now().UTC()

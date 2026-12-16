@@ -1,4 +1,4 @@
 {{define "console_message"}}{{template "console_start" .}}
 <div class="page-head"><div><h1>{{T .Title}}</h1><p>{{T .Error}}</p></div></div>
-<div class="actions"><a class="btn" href="/console/">{{T "返回总览"}}</a></div>
+<div class="actions">{{if .Link}}<a class="btn" href="{{.Link}}">{{T .LinkText}}</a>{{else}}<a class="btn" href="/console/">{{T "返回总览"}}</a>{{end}}</div>
 {{template "console_end" .}}{{end}}
